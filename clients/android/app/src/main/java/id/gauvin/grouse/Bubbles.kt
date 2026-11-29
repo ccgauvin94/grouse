@@ -118,8 +118,8 @@ import kotlinx.serialization.json.contentOrNull
 fun MessageBubble(
     m: ChatMessage,
     streaming: Boolean = false,
-    // The text to draw for a STREAMING row instead of the message's own: the reader scrolled
-    // away from the bottom and the row is held still (ChatScreen.heldStream), because a row
+    // The text to draw for a STREAMING row instead of the message's own: the reader took the
+    // list and the row is held still (ChatTranscript.heldStream), because a row
     // that grows is a row that drags a reading position with it. Null = draw the live text.
     heldText: String? = null,
     usage: AcpEvent.MessageUsage? = null,

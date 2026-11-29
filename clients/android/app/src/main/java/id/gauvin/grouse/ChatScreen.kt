@@ -407,7 +407,8 @@ internal fun RoamSubtitle(peer: String, status: String?, onClick: () -> Unit) {
 /** One measurement of what the transcript's END is doing: how many rows there are, how tall
  *  the viewport is, and — when a reply is streaming — that row's id and measured height.
  *  A data class so [androidx.compose.runtime.snapshotFlow] conflates equal frames instead of
- *  emitting for every unrelated layout pass. */
+ *  emitting for every unrelated layout pass. The streaming row's height is part of it because
+ *  a row that grows moves the end without changing the count or the viewport. */
 internal data class EndFrame(
     val count: Int,
     val viewport: Int,
@@ -415,14 +416,32 @@ internal data class EndFrame(
     val size: Int,
 )
 
-/** Whether the follower must unpin because the streaming row has just outgrown a screen.
- *  Pure so the crossing rule can be tested without a Compose hierarchy; the latch is on the
- *  CROSSING, not on "is over one screen", so a reader who re-pins is not immediately
- *  un-pinned again by the next token. */
-internal fun crossedStreamingViewport(frame: EndFrame, wasOverScreen: Boolean): Boolean {
-    if (frame.streamId == null || frame.viewport <= 0 || frame.size <= 0) return false
-    return frame.size >= frame.viewport && !wasOverScreen
+/** What a finger takes hold of when the list is grabbed: the live reply as it stands, its
+ *  already-held text unchanged (re-capturing would re-freeze it at the newest token and move
+ *  the text under the reader), and nothing at all when no reply is in flight — an idle chat
+ *  needs no freeze, so scrolling back through it keeps rendering in full.
+ *
+ *  This is the ONLY way a hold is created. The follower used to capture one whenever it
+ *  unpinned itself, which is how a reply that outgrew a screen stopped arriving for a reader
+ *  who was watching it, and how a reply that STARTED while the reader was scrolled away got
+ *  frozen at its first chunk. */
+internal fun holdAt(
+    streamingRowId: Long?,
+    held: Pair<Long, String>?,
+    textOf: (Long) -> String?,
+): Pair<Long, String>? {
+    val id = streamingRowId ?: return held
+    if (held?.first == id) return held
+    // A row with nothing written yet has nothing to hold still, and freezing it there would
+    // make the whole reply arrive in one jump at the end.
+    return textOf(id)?.takeIf { it.isNotEmpty() }?.let { id to it }
 }
+
+/** Whether a turn ending lets go of the hold: `streamingRowId` is null and the reader is at the
+ *  bottom, i.e. is not sitting on held text. A reader who scrolled away keeps the row frozen
+ *  where they left it, so a finished reply never reflows under someone reading its start. */
+internal fun releaseHold(streamingRowId: Long?, atBottom: Boolean): Boolean =
+    streamingRowId == null && atBottom
 
 /** A reader's place in ONE chat, encoded as a saveable string (only primitive types survive
  *  `rememberSaveable` across process death). Index 0/offset 0 is the bottom of this reversed

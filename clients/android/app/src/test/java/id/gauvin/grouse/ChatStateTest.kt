@@ -8,12 +8,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The two pure decisions behind the chat's scroll behaviour: where a returning reader was,
- *  and when a live reply outgrowing the screen unpins the follower. No Compose here. */
+/** The pure decisions behind the chat's scroll behaviour: where a returning reader was, what a
+ *  finger takes hold of while a reply streams, and when that hold is released. No Compose here. */
 class ChatStateTest {
 
-    private fun frame(size: Int, viewport: Int = 100, streamId: Long? = 7L) =
-        EndFrame(count = 10, viewport = viewport, streamId = streamId, size = size)
+    private val texts = mapOf(11L to "half a repl", 12L to "")
+    private fun text(id: Long): String? = texts[id]
 
     @Test
     fun `reading position round trips through its saveable form`() {
@@ -39,18 +39,34 @@ class ChatStateTest {
     }
 
     @Test
-    fun `the follower latches on the crossing, not on being over a screen`() {
-        assertFalse(crossedStreamingViewport(frame(90), false))
-        assertTrue(crossedStreamingViewport(frame(100), false))
-        assertFalse(crossedStreamingViewport(frame(140), true))
-        // Re-pinned by a tap: the next token must not immediately unpin again.
-        assertTrue(crossedStreamingViewport(frame(140), false))
+    fun `a finger takes the live reply as it stands`() {
+        assertEquals(11L to "half a repl", holdAt(11L, null, ::text))
     }
 
     @Test
-    fun `no stream, no measured row and no viewport cannot latch`() {
-        assertFalse(crossedStreamingViewport(frame(200, streamId = null), false))
-        assertFalse(crossedStreamingViewport(frame(-1), false))
-        assertFalse(crossedStreamingViewport(frame(200, viewport = 0), false))
+    fun `grabbing again does not re-freeze the row at the newest token`() {
+        val held = 11L to "half a repl"
+        assertEquals(held, holdAt(11L, held, ::text))
+        // The message has grown since; the held text is what the reader is on.
+        assertEquals("half a repl", holdAt(11L, held) { "half a reply, and more" }?.second)
+    }
+
+    @Test
+    fun `an idle chat takes no hold, and a drag keeps the one it has`() {
+        assertNull(holdAt(null, null, ::text))
+        assertEquals(11L to "half a repl", holdAt(null, 11L to "half a repl", ::text))
+    }
+
+    @Test
+    fun `a reply with nothing written yet is not held`() {
+        assertNull(holdAt(12L, null, ::text))
+    }
+
+    @Test
+    fun `a turn ending at the bottom releases the hold`() {
+        assertTrue(releaseHold(null, atBottom = true))
+        assertFalse(releaseHold(null, atBottom = false))
+        // Still streaming: nothing to release yet.
+        assertFalse(releaseHold(11L, atBottom = true))
     }
 }

@@ -6,14 +6,21 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a streaming reply no longer stops arriving, or freezes itself
+
+- **Following now means following.** The transcript used to unlatch the follower the moment a live reply outgrew one screen, freezing that row at the text it had. For a reader who was only *watching* the reply arrive that read as truncated text: the rest existed only in state, and any scroll that settled at the bottom made it all appear at once. The auto-latch is gone; following keeps pinning to the newest text for the whole turn.
+- **The freeze is armed by a finger and nothing else.** A drag still takes the row as it stands, so working through the top of a long reply does not creep under you, and grabbing again keeps the text you are on rather than re-freezing at the newest token. A reply that starts while you are scrolled away is never captured — that used to hold a *new* turn at its first chunk, which is why a reply could sit blank until a scroll.
+- **A turn ending at the bottom releases the hold**, so a finished reply can never be left frozen mid-stream; a reader who scrolled away keeps the row where they left it.
+- Pinned by `ChatStateTest` (`holdAt`/`releaseHold`): capture-what-is-there, keep-what-is-held, no capture for an idle chat or an empty row, and release only at the bottom. The `crossedStreamingViewport` latch and its two cases are gone with it.
+
+## [0.3] - 2026-11-24
+
 ### Fixed — voice now stops and speaks within a single generation
 
 - **Conversation mode has one cleanup path.** Lock, background, wire loss, permission denial, Stop and leaving the mic all run through `stopVoice`: the recorder is released, queued/spoken TTS is invalidated, the one-shot transcription request is discarded, and the bounded voice wake owner is released immediately. Starting voice now requires unlocked + foreground + microphone permission instead of failing silently inside `AudioRecord`.
 - **Spoken replies can no longer outlive the turn that produced them.** The Android `Speaker` tags every utterance with a monotonic generation and ignores callbacks from an invalidated generation; Stop, barge-in, chat switch, send, lock/background and wire loss all bump it. A posted `on_speak` chunk captured before the bump is dropped instead of being spoken into another screen.
 - **Dictation has one pending request.** A retake, timeout, error, Stop or wire drop supersedes the older request. The callback still carries no id — strict wire-level correlation would need a core contract change — so the residual ambiguity is recorded in [`docs/VOICE_AUDIT_2026-11-24.md`](docs/VOICE_AUDIT_2026-11-24.md). Empty transcripts and permission denials now show a visible notice while the voice UI is active.
 - **Parity:** new `ui.voice-conversation` row records Android as the voice client and desktop as an explicit exclusion; the exclusion pin moves 26 → 27. No core surface, C ABI or uniffi binding changed.
-
-## [0.3] - 2026-11-24
 
 ### Fixed — the desktop builds and tests again on current Qt 6/KF6
 

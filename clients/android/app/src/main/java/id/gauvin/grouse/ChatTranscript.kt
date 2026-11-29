@@ -167,36 +167,36 @@ internal fun ColumnScope.ChatTranscript(
     // reader took over" would unpin itself and then never recover.
     var fingerOnList by remember(sessionKey) { mutableStateOf(false) }
 
-    // The FREEZE: the text a live reply is held at, while the reader is not following it.
+    // The FREEZE: the text a live reply is held at, while the reader has taken the list.
     //
     // A row that grows is the one thing that can drag a reading position with it. The newest
     // bubble is anchored at the bottom of this reversed list, so every token it gains pushes
-    // everything above it up the screen — including a reader who scrolled up mid-reply, and a
-    // reader who is simply reading the first lines of a reply that has grown past the screen
-    // (which is why the follower stops following at that crossing rather than waiting for a
-    // drag). Nothing is lost: the turn keeps arriving in the core, and the row catches up —
-    // jumping to the newest text, with the list re-pinning — the moment the reader asks for
-    // it. The held text lives HERE rather than in the bubble because the bubble is disposed
-    // when it scrolls out of view, and a re-created one would silently reanimate mid-read.
+    // everything above it up the screen — which is why a reader who is working through the top
+    // of a long reply stops the row growing at the text they took hold of. Nothing is lost: the
+    // turn keeps arriving in the core, and the row catches up — jumping to the newest text,
+    // with the list re-pinning — the moment the reader settles back at the bottom.
+    //
+    // ONLY A FINGER ARMS IT. The follower used to unpin itself the moment a reply outgrew one
+    // screen, which meant a reply you were simply watching stopped mid-sentence: the rest of it
+    // existed only in state until some scroll cleared the hold, so it read as truncated text
+    // that "magically" appeared. It also captured any reply that STARTED while `follow` was
+    // false, freezing a new turn at its first chunk. Neither is possible now — following keeps
+    // following, and the drag site is the only writer.
+    //
+    // The held text lives HERE rather than in the bubble because the bubble is disposed when it
+    // scrolls out of view, and a re-created one would silently reanimate mid-read.
     var heldStream by remember(sessionKey) {
         mutableStateOf<Pair<Long, String>?>(null)
     }
-    LaunchedEffect(sessionKey, follow, cm.streamingRowId.value) {
-        val id = cm.streamingRowId.value
-        heldStream = when {
-            // Back at the bottom: the row catches up and the follower re-pins.
-            follow -> null
-            // No reply in flight and nothing held: an idle chat needs no freeze, so scrolling
-            // back through an old conversation keeps rendering it in full.
-            id == null -> heldStream
-            // A row that was already captured stays as captured — re-reading it here would
-            // re-freeze at the newest token and defeat the point.
-            heldStream?.first == id -> heldStream
-            // Otherwise capture NOW, in the effect and not in composition: `messages` is the
-            // whole transcript, and subscribing the screen to it would recompose everything
-            // once per token.
-            else -> cm.messages.firstOrNull { it.id == id }?.let { it.id to it.text }
-        }
+    // Back at the bottom releases it: the row catches up and the follower re-pins.
+    LaunchedEffect(sessionKey, follow) {
+        if (follow) heldStream = null
+    }
+    // A turn ENDING at the bottom releases it too, so a finished reply can never be left frozen
+    // at the text it had mid-stream. A reader who scrolled away keeps the row where they left
+    // it: that is the whole point of the hold.
+    LaunchedEffect(cm.streamingRowId.value) {
+        if (releaseHold(cm.streamingRowId.value, atBottom)) heldStream = null
     }
 
     // Scroll-back: ask the core for older items when the oldest end nears. With
@@ -219,36 +219,21 @@ internal fun ColumnScope.ChatTranscript(
     // viewport resizing all move the end without any scroll, so any of them re-pins. Not keyed
     // on `messages` content: that recomposed the whole screen per token.
     //
-    // …until the live reply outgrows the SCREEN. Four lines into a long answer, "pinned to the
-    // bottom" and "keeping the reader's line still" are opposites: every token pushes the text
-    // they are reading off the top, which is what "it's still scrolling the replies" was.
-    //
-    // So the crossing of one viewport is a latch: the follower stops following, and the hold in
-    // `heldStream` freezes the row at the text it has — the reader's line cannot move because
-    // the row stops growing, and the jump-to-bottom button appears (a held row counts as "not
-    // at the bottom") carrying the busy dot, which is how the rest of the reply is reachable.
-    // Tapping it follows again, and there is no re-latch until the next reply, because the
-    // latch fires on the CROSSING rather than on "is over one screen".
+    // It does NOT unpin itself. It used to unlatch the moment the live reply outgrew one
+    // screen, to keep a reader on the first lines from being pushed off the top — but that
+    // fired just as hard for a reader who was only watching the reply arrive, and the rest of
+    // it then looked missing until a scroll. Reading from the top is the drag hold's job (it
+    // stays exactly where it was taken); following means following.
     LaunchedEffect(listState) {
-        var overScreen = false
         snapshotFlow {
             val info = listState.layoutInfo
             val id = cm.streamingRowId.value
             val row = if (id == null) null else info.visibleItemsInfo.firstOrNull { it.key == id }
+            // The frame carries the streaming row's height as well as the count and the
+            // viewport: a growing row moves the end without changing either of those, and it
+            // is the reason this flow emits again for every token.
             EndFrame(info.totalItemsCount, info.viewportSize.height, id, row?.size ?: -1)
-        }.collect { f ->
-            if (f.streamId == null) {
-                overScreen = false
-                if (follow && !listState.isScrollInProgress) listState.scrollToItem(0)
-                return@collect
-            }
-            val nowOverScreen = f.viewport > 0 && f.size >= f.viewport
-            val crossed = crossedStreamingViewport(f, overScreen)
-            overScreen = nowOverScreen
-            if (follow && crossed) {
-                onFollowChange(false)   // freezes the row via heldStream, below
-                return@collect
-            }
+        }.collect {
             if (follow && !listState.isScrollInProgress) listState.scrollToItem(0)
         }
     }
@@ -265,12 +250,15 @@ internal fun ColumnScope.ChatTranscript(
     // A FINGER on the list stops following at once, settle or no settle. A drag lasts about a
     // second, and a reply that gained a line during it made the follower's own emission fire
     // while `follow` was still true — snapping the reader back to the end they were leaving.
-    // It is also what arms the text hold below (`heldStream`), so the bubble freezes as the
-    // reader takes over rather than racing them.
+    // It is also the ONLY thing that arms the text hold: the row is taken as it stands, at the
+    // instant the finger lands, so what freezes is the reply the reader was looking at.
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { i ->
             if (i is DragInteraction.Start) {
                 fingerOnList = true
+                heldStream = holdAt(cm.streamingRowId.value, heldStream) { id ->
+                    cm.messages.firstOrNull { it.id == id }?.text
+                }
                 onFollowChange(false)
             }
         }
