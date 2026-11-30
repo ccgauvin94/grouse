@@ -6,6 +6,20 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — the advisor lost its slot to the run-labeller on every turn
+
+- **The review and the tool-run labeller shared one per-endpoint "side channel busy"
+  slot, and the labeller is scheduled by the same run-end** — so when the review checked the
+  slot it was already held, and the review returned without a word. A dev chat with the
+  switch on therefore logged `reviewing` at the trigger and then nothing, turn after turn,
+  with the model never called. Each side channel now has its own slot
+  (`advisor:<endpoint>`, `labels:<endpoint>`) and its own hidden session, which is what the
+  busy flag was protecting anyway: two prompts on one hidden session would cross.
+- **A mint with no cwd is refused, so it is no longer attempted.** `session/new` rejects a
+  cwd that is not absolute, and the empty string was the silent version of that: the mint
+  failed, the purpose cooled off, and the side channel read as "never ran". It now logs
+  `hidden-session <purpose>: no cwd for <session> — not minting`.
+
 ### Fixed — a panicking side channel could brick the advisor for the whole session
 
 - **The per-endpoint "side channel busy" slot was released after the await, not on

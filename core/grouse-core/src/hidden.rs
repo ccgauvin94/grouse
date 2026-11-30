@@ -467,9 +467,13 @@ impl Core {
         key: String,
         run_ids: Vec<String>,
     ) {
-        let slot = owner.label().unwrap_or_default();
-        // One review per endpoint at a time: the reply is collected by position, so
-        // two concurrent prompts on the same hidden session would cross.
+        // Its OWN slot, never the endpoint's: the run-labeller shares this busy set and
+        // is still running when the turn ends (it is scheduled by the same run-end), so
+        // one slot for both meant the review lost the race every single time — measured
+        // 2026-11-30, a dev chat with the switch on logged `reviewing` and then nothing,
+        // turn after turn. Two side channels need two slots anyway: the reply is
+        // collected by position, so two prompts on one hidden session would cross.
+        let slot = format!("advisor:{}", owner.label().unwrap_or_default());
         {
             let mut state = self.inner.state.lock();
             if !state.summarizer_busy.insert(slot.clone()) {
@@ -518,7 +522,7 @@ impl Core {
             .find(|message| message.role == "user")
             .map(|message| message.content)
             .unwrap_or_default();
-        let purpose = format!("advisor:{slot}");
+        let purpose = slot.clone();
         let Some((hidden, wire)) = self.hidden_session(&owner, &key, &slot, &purpose).await
         else {
             self.note(format!("advisor {key}: no hidden session"));
@@ -771,6 +775,16 @@ impl Core {
                     String::new()
                 }
             });
+        // `session/new` REFUSES a cwd that is not absolute, and an empty one is the
+        // silent version of that failure: the mint is refused, the purpose cools off,
+        // and the side channel reads as "never ran". Say so instead of sending "".
+        if cwd.is_empty() {
+            self.note(format!(
+                "hidden-session {purpose}: no cwd for {key} — not minting"
+            ));
+            self.hidden_failed(purpose);
+            return None;
+        }
         let params = json!({
             "cwd": cwd,
             "mcpServers": [],
@@ -817,7 +831,10 @@ impl Core {
         key: String,
         runs: Vec<(String, String, Vec<String>)>,
     ) {
-        let slot = owner.label().unwrap_or_default();
+        // `labels:<endpoint>`: separate from the advisor's slot for the reason above,
+        // and the same string it already used as its PURPOSE, so its cool-off and the
+        // `hidden-session labels:… created` line are unchanged.
+        let slot = format!("labels:{}", owner.label().unwrap_or_default());
         if !self.inner.state.lock().summarizer_busy.insert(slot.clone()) {
             return; // the pass in flight will cover these at the turn's end
         }
@@ -833,7 +850,7 @@ impl Core {
         runs: Vec<(String, String, Vec<String>)>,
         slot: String,
     ) {
-        let purpose = format!("labels:{slot}");
+        let purpose = slot.clone();
         let Some((hidden, wire)) = self.hidden_session(&owner, &key, &slot, &purpose).await
         else {
             return;
