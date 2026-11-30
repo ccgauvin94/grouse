@@ -359,9 +359,28 @@ fun RoamBrowse(cm: ConnectionManager, nav: NavController, onOpen: () -> Unit,
                                     .padding(start = 30.dp, end = 12.dp).padding(vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(s.title.ifBlank { "Untitled chat" },
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            // The same readout the drawer draws: "</>" for a dev
+                                            // session, the bubble for a chat. It is shown, not
+                                            // toggled — the mode is a tag written at creation and
+                                            // goose cannot change one afterwards. Without it a dev
+                                            // chat is indistinguishable here.
+                                            if (s.isDev) {
+                                                Icon(painterResource(R.drawable.ic_dev_mode),
+                                                    contentDescription = "dev session",
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.primary)
+                                            } else {
+                                                Icon(Icons.AutoMirrored.Filled.Chat,
+                                                    contentDescription = "chat session",
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.outline)
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(s.title.ifBlank { "Untitled chat" },
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                         if (s.snippet.isNotBlank())
                                             Text(s.snippet, style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.outline,

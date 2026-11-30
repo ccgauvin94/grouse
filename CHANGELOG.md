@@ -6,6 +6,14 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — roam chats show their mode in the endpoint list too
+
+- Selecting an endpoint's sessions (Roam tab → tap the peer, or the endpoint card's expanded
+  rows) drew titles only, so a `dev` chat looked exactly like a plain one there while the
+  drawer marked it with `</>`. Same readout, same place: `</>` in the accent colour for a dev
+  session, the chat bubble otherwise. A readout, not a toggle — the mode is a tag written at
+  creation and goose cannot change one afterwards.
+
 ### Fixed — a streaming reply no longer stops arriving, or freezes itself
 
 - **Following now means following.** The transcript used to unlatch the follower the moment a live reply outgrew one screen, freezing that row at the text it had. For a reader who was only *watching* the reply arrive that read as truncated text: the rest existed only in state, and any scroll that settled at the bottom made it all appear at once. The auto-latch is gone; following keeps pinning to the newest text for the whole turn.
