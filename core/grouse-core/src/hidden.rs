@@ -429,6 +429,23 @@ impl Core {
                 state.turn_runs.get(&key).cloned().unwrap_or_default(),
             )
         };
+        // A declined review is SILENT to the reader, which is right — but it left no
+        // way to tell "declined at a gate" from "ran and answered nothing material",
+        // and the three gates live in two different pieces of client state. One line
+        // in the turn log whenever the switch is ON is the whole diagnostic: a dev
+        // chat with `dev=false` is a mode the client never learned, `runs=0` a turn
+        // with no tool calls, and a line with neither means it started.
+        if enabled {
+            self.note(format!(
+                "advisor {key}: dev={is_dev} runs={} {}",
+                run_ids.len(),
+                if is_dev && !run_ids.is_empty() {
+                    "reviewing"
+                } else {
+                    "skipped"
+                }
+            ));
+        }
         if !enabled || !is_dev || run_ids.is_empty() {
             return;
         }
@@ -473,6 +490,10 @@ impl Core {
         let store = self.store_for(&key);
         let calls = store.run_calls(&run_ids);
         if calls.is_empty() {
+            self.note(format!(
+                "advisor {key}: no calls for {} run ids",
+                run_ids.len()
+            ));
             self.inner.state.lock().summarizer_busy.remove(&slot);
             return;
         }
@@ -487,6 +508,7 @@ impl Core {
         let purpose = format!("advisor:{slot}");
         let Some((hidden, wire)) = self.hidden_session(&owner, &key, &slot, &purpose).await
         else {
+            self.note(format!("advisor {key}: no hidden session"));
             return;
         };
         self.inner
@@ -522,13 +544,18 @@ impl Core {
             }
         }
         if !sent || !truncated {
+            self.note(format!(
+                "advisor {key}: sent={sent} truncated={truncated} — cooling off"
+            ));
             self.hidden_failed(&purpose);
             return;
         }
         let text = text.trim().to_string();
         if text.is_empty() || crate::advisor::nothing_material(&text) {
+            self.note(format!("advisor {key}: nothing material ({} chars)", text.len()));
             return;
         }
+        self.note(format!("advisor {key}: {} chars", text.len()));
         self.inner
             .listener
             .on_advisor_report(key, text);

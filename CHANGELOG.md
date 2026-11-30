@@ -6,6 +6,16 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — the advisor says why it declined
+
+- A dev chat with the advisor switch on that never produces a review gave no way to tell
+  why: the three gates (the global switch, the chat's dev mode, whether the turn ran any
+  tool) live in two different pieces of client state, and a decline is silent by design.
+  Each is now recorded in the core's turn log — `advisor <session>: dev=<bool> runs=<n>
+  reviewing|skipped`, then `no hidden session` / `sent=… truncated=…` / `nothing material` /
+  `<n> chars` once it starts. The log is Settings → Developer diagnostics, then long-press
+  the chat title.
+
 ### Fixed — roam chats show their mode in the endpoint list too
 
 - Selecting an endpoint's sessions (Roam tab → tap the peer, or the endpoint card's expanded
