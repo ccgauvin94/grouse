@@ -1197,7 +1197,27 @@ pub(crate) fn install_panic_log() {
                 if log.len() >= 20 {
                     log.remove(0);
                 }
-                log.push(info.to_string());
+                // The LOCATION names the innermost frame, which for a panic inside a
+                // dependency is the dependency — not the caller that has to change. A
+                // phone has no RUST_BACKTRACE to ask again, so capture the frames here
+                // and keep the numbered ones (the call chain) on the same line.
+                let mut message = info.to_string();
+                let trace = std::backtrace::Backtrace::force_capture().to_string();
+                let frames: Vec<&str> = trace
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| {
+                        line.chars()
+                            .next()
+                            .is_some_and(|first| first.is_ascii_digit())
+                    })
+                    .take(16)
+                    .collect();
+                if !frames.is_empty() {
+                    message.push_str(" | ");
+                    message.push_str(&frames.join(" < "));
+                }
+                log.push(message);
             }
             previous(info);
         }));

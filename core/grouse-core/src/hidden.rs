@@ -473,11 +473,23 @@ impl Core {
         {
             let mut state = self.inner.state.lock();
             if !state.summarizer_busy.insert(slot.clone()) {
+                self.note(format!("advisor {key}: side channel busy ({slot})"));
                 return;
             }
         }
+        // Release on EVERY exit, including an unwind. This used to be a plain
+        // `remove` after the await, so one panic here left the slot held for the life
+        // of the process: every later review on that endpoint returned at this `if`
+        // and said nothing at all (2026-11-30 — the review "never ran" while the
+        // trigger kept logging `reviewing`).
+        struct ReleaseSlot(crate::Core, String);
+        impl Drop for ReleaseSlot {
+            fn drop(&mut self) {
+                self.0.inner.state.lock().summarizer_busy.remove(&self.1);
+            }
+        }
+        let _release = ReleaseSlot(self.clone(), slot.clone());
         self.review_turn_serial(owner, key, run_ids, slot.clone()).await;
-        self.inner.state.lock().summarizer_busy.remove(&slot);
     }
 
     pub(crate) async fn review_turn_serial(
@@ -498,6 +510,7 @@ impl Core {
             return;
         }
         // What the user asked, because "unfinished work" is measured against it.
+        self.note(format!("advisor {key}: {} calls to review", calls.len()));
         let ask = store
             .transcript()
             .into_iter()

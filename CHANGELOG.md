@@ -6,6 +6,21 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a panicking side channel could brick the advisor for the whole session
+
+- **The per-endpoint "side channel busy" slot was released after the await, not on
+  unwinding.** One panic inside a review therefore left the slot held for the life of the
+  process, and every later review on that endpoint returned at the `if` and said nothing —
+  the trigger kept logging `reviewing` while nothing ever reached the model. The release is
+  now a `Drop` guard, so it happens on every exit, and a refusal says so in the turn log
+  (`side channel busy (<endpoint>)`).
+- **The panic log keeps the call chain, not just the location.** A location alone names the
+  innermost frame, which for a panic inside a dependency is the dependency; a phone has no
+  `RUST_BACKTRACE` to ask again. The hook now captures the numbered frames and appends them
+  to the same line.
+- The review also logs how far it got (`<n> calls to review`), so a task that dies before
+  the request is distinguishable from one that died after it.
+
 ### Added — the advisor says why it declined
 
 - A dev chat with the advisor switch on that never produces a review gave no way to tell
