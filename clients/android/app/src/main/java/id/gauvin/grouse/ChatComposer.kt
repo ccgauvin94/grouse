@@ -143,6 +143,8 @@ internal fun ChatComposer(
     onShowComposer: () -> Unit,
     onShowModelSheet: () -> Unit,
     onSend: () -> Unit,
+    /** Take the transcript to a row — an advisor review names the turn it advises. */
+    onJumpTo: (Long?) -> Unit,
     delegateStrip: @Composable () -> Unit,
 ) {
     // The same snapshot list the parent hands to cm.send: the cards below are the drafts
@@ -222,16 +224,29 @@ internal fun ChatComposer(
                     }
                 }
 
-                // The dev advisor's review of the turn that just ended (Settings → Dev).
-                // A card above the composer, not a bubble: a review is ABOUT the turn, so
-                // putting it in the transcript would replay it into the conversation and
-                // send it back to the model as history next turn — the advisor would end
-                // up reviewing itself.
-                cm.currentSession.value?.let { reviewSession ->
-                    cm.advisorReports[reviewSession]?.let { review ->
-                        AdvisorCard(
-                            text = review,
-                            onDismiss = { cm.dismissAdvisorReport(reviewSession) },
+                // In a DEV chat the advisor's surface is ALWAYS here, whatever its state.
+                // A card that only exists once a review has landed made a working advisor
+                // look exactly like a broken one: the review races the reader, and "nothing
+                // material" is silent by design — a dozen reviews in, no card was ever seen
+                // (2026-11-30). So the card's own text is the answer: a review, "off", or
+                // "waiting for a turn that does something". Reviews also collect in a
+                // dialog, because a card holds one and each names the turn it advises.
+                val reviewSession = cm.currentSession.value
+                if (reviewSession != null && cm.devChat) {
+                    val reviews = cm.advisorReviews[reviewSession]
+                    var showAllReviews by remember(reviewSession) { mutableStateOf(false) }
+                    AdvisorCard(
+                        reviews = reviews,
+                        advisorOn = cm.store.advisor,
+                        onJumpTo = onJumpTo,
+                        onDismiss = { cm.dismissAdvisorReviews(reviewSession) },
+                        onOpenAll = { showAllReviews = true },
+                    )
+                    if (showAllReviews && reviews != null) {
+                        AdvisorReviewsDialog(
+                            reviews = reviews,
+                            onJumpTo = onJumpTo,
+                            onDismiss = { showAllReviews = false },
                         )
                     }
                 }

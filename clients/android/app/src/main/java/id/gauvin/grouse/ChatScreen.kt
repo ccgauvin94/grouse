@@ -641,6 +641,9 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
     var follow by remember(sessionKey) {
         mutableStateOf((ReadingPosition.decode(savedPositions[sessionKey]) ?: ReadingPosition(0, 0)).atBottom)
     }
+    // A row the reader asked to be taken to (an advisor review names the turn it advises).
+    // The transcript resolves the id against its own list, then clears it.
+    var jumpTo by remember(sessionKey) { mutableStateOf<Long?>(null) }
     fun reallySend() {
         // Sending is the reader asking to see the reply: follow it even if they had scrolled
         // up to re-read something first. (The desktop pins on send for the same reason.)
@@ -761,6 +764,8 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                     savedPositions = savedPositions,
                     ui = ui,
                     pins = pins,
+                    jumpTo = jumpTo,
+                    onJumped = { jumpTo = null },
                 )
                 ChatComposer(
                     cm = cm,
@@ -769,6 +774,7 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                     onShowComposer = { showComposer = true },
                     onShowModelSheet = { showModelSheet = true },
                     onSend = { doSend() },
+                    onJumpTo = { id -> jumpTo = id },
                     delegateStrip = { ChatDelegateStrip(cm, listState) },
                 )
             }
@@ -1057,7 +1063,14 @@ fun PermissionSheet(
  *  outside `messages` entirely and disappears when the next turn starts.
  */
 @Composable
-fun AdvisorCard(text: String, onDismiss: () -> Unit) {
+fun AdvisorCard(
+    reviews: List<ConnectionManager.AdvisorReview>?,
+    advisorOn: Boolean,
+    onJumpTo: (Long?) -> Unit,
+    onDismiss: () -> Unit,
+    onOpenAll: () -> Unit,
+) {
+    val newest = reviews?.firstOrNull()
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
@@ -1071,23 +1084,91 @@ fun AdvisorCard(text: String, onDismiss: () -> Unit) {
                 Text("Advisor", style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "dismiss review",
-                        modifier = Modifier.size(16.dp))
+                // More than one review waiting: the rest live behind this count.
+                if ((reviews?.size ?: 0) > 1) {
+                    Text(
+                        "${reviews!!.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenAll)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                if (newest != null) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "dismiss review",
+                            modifier = Modifier.size(16.dp))
+                    }
                 }
             }
             Spacer(Modifier.height(4.dp))
-            // Scrollable and capped: six long bullets must not push the composer off
-            // the screen, and the text is selectable so it can be copied.
+            // Scrollable and capped: six long bullets must not push the composer off the
+            // screen, and the text is selectable so it can be copied. Tapping it takes the
+            // reader back to the turn it reviewed.
             Text(
-                text,
+                newest?.text ?: when {
+                    !advisorOn ->
+                        "Off. Settings → Dev → \"Review each dev turn with an advisor\" adds " +
+                            "a second opinion after each turn here."
+                    else ->
+                        "On. It reviews each turn that did work — files touched, commands " +
+                            "run. A turn that only talks has nothing to review."
+                },
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
+                color = if (newest == null) MaterialTheme.colorScheme.outline
+                else MaterialTheme.colorScheme.onSurface,
+                modifier = if (newest == null) Modifier
+                else Modifier
                     .heightIn(max = 200.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .clickable { onJumpTo(newest.anchor) },
             )
         }
     }
+}
+
+/** Every review held for this chat, newest first. Tapping one scrolls the transcript to the
+ *  turn it advises and closes this; the card above the composer only has room for one. */
+@Composable
+fun AdvisorReviewsDialog(
+    reviews: List<ConnectionManager.AdvisorReview>,
+    onJumpTo: (Long?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Advisor") },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                reviews.forEach { review ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clickable { onJumpTo(review.anchor); onDismiss() },
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(
+                                java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                    .format(java.util.Date(review.at)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(review.text, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 /** mapSaver adapters for the form's two maps: only primitive values survive a Bundle, so

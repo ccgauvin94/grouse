@@ -6,6 +6,24 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — the advisor lives on screen in a dev chat, and its reviews are tappable
+
+- **A dev chat always shows the advisor card**, whatever its state: the review, or `On. It
+  reviews each turn that did work…`, or `Off. Settings → Dev …`. A card that only existed
+  once a review had landed made a working advisor indistinguishable from a broken one — the
+  review races the reader (10–40 s) and "nothing material" is silent by design, so a dozen
+  real reviews could go by with nothing ever seen (2026-11-30).
+- **Reviews collect in a dialog.** The card holds the newest; the count chip beside its title
+  (e.g. `4`) opens every review held for this chat, newest first, with the time each arrived.
+  Twenty are kept per chat; a chat's next turn retires them, and dismissing one drops them.
+- **Tapping a review scrolls the chat to the turn it advises.** Every review is stored with
+  the transcript row its turn ended on (captured when the run ended, since the review only
+  arrives later), so the jump lands on the actual turn instead of describing it. Following is
+  dropped first, or the follower would pull the view straight back to the bottom.
+- **The app's turn log now stamps the running build** (`app: grouse 0.3.x (NNN)`) at startup.
+  There is no About screen, several sideloads ship a day, and "which build is installed" was
+  unanswerable from the app.
+
 ### Fixed — a review waits for its own chat instead of being thrown away
 
 - **The advisor's report lived in ONE slot and was dropped whenever the chat on screen

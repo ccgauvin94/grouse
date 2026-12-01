@@ -148,12 +148,33 @@ internal fun ColumnScope.ChatTranscript(
     savedPositions: SnapshotStateMap<String, String>,
     ui: ChatUiState,
     pins: String?,
+    /** A row to bring into view, or null. Resolved here because this is where the list is
+     *  built; cleared through [onJumped] whether or not the row is still on screen. */
+    jumpTo: Long? = null,
+    onJumped: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val link = ui.link
     val debugTools = ui.debugTools
     val scope = rememberCoroutineScope()
     val chatRows = groupChatItems(cm.messages)
+    // An advisor review names the turn it is about. With reverseLayout a row's list index
+    // counts from the newest end, so the target is found in chronological order and then
+    // flipped — and following is dropped first, or the follower pulls it straight back.
+    LaunchedEffect(jumpTo, chatRows) {
+        val target = jumpTo ?: return@LaunchedEffect
+        val index = chatRows.indexOfFirst { item ->
+            when (item) {
+                is ChatItem.Msg -> item.m.id == target
+                is ChatItem.Tools -> item.items.any { it.id == target }
+            }
+        }
+        if (index >= 0) {
+            onFollowChange(false)
+            listState.animateScrollToItem(chatRows.size - 1 - index)
+        }
+        onJumped()
+    }
     // "At bottom" = the last item is visible; drives autoscroll + the jump-to-bottom button.
     // With reverseLayout the bottom is index 0; we're at the bottom when it's fully shown.
     val atBottom by remember {

@@ -178,6 +178,10 @@ internal fun lockPermits(unlocked: Boolean, intent: AgentIntent): Boolean = unlo
  * Threading: the uniffi listeners fire on the core's worker thread; every callback marshals
  * onto the main looper before touching Compose state.
  */
+/** How many of a chat's advisor reviews are kept for the dialog. A dev chat can review
+ *  every turn; the newest twenty are what anyone would read back. */
+private const val MAX_ADVISOR_REVIEWS = 20
+
 class ConnectionManager private constructor(context: Context) {
     val store = SecureStore(context)
     private val appContext = context.applicationContext
@@ -459,6 +463,18 @@ class ConnectionManager private constructor(context: Context) {
     private var voiceWakeOwner: String? = null
     /** Raw JSON of goose's dictation provider status (backs an eventual STT picker). */
     val dictationProviders = mutableStateOf("")
+    // Which build is actually installed is a question the app could not answer: there is
+    // no About screen, and CI ships several sideloads a day (2026-11-30, four of them). The
+    // turn log is where such questions get asked, so it says so once, at startup.
+    init {
+        runCatching {
+            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode
+            else @Suppress("DEPRECATION") info.versionCode.toLong()
+            noteApp("app: grouse ${info.versionName} ($code)")
+        }
+    }
+
     // The core owns the socket, reconnect/backoff, the transcript, and the caches. `unstable`
     // is the _goose/unstable/* shim (recipes, schedules, skills, extensions, tools, config).
     private val core: Core = Core(object : CoreListener {
@@ -576,8 +592,13 @@ class ConnectionManager private constructor(context: Context) {
             // into the transcript would be sent back to the model as history next turn.
             // Held for its OWN chat, so a review that lands while the reader is elsewhere
             // is waiting when they come back instead of being thrown away.
-            noteApp("app: advisor report ${text.length} chars for $sessionId")
-            main.post { advisorReports[sessionId] = text }
+            val anchor = advisorAnchors[sessionId]
+            noteApp("app: advisor report ${text.length} chars for $sessionId anchor=$anchor")
+            main.post {
+                val list = listOf(AdvisorReview(text, anchor, System.currentTimeMillis())) +
+                    advisorReviews[sessionId].orEmpty()
+                advisorReviews[sessionId] = list.take(MAX_ADVISOR_REVIEWS)
+            }
         }
         override fun onFile(event: uniffi.grouse_core.FileEvent) {
             // The core now stamps every file event with the requesting session, so
@@ -1351,15 +1372,24 @@ class ConnectionManager private constructor(context: Context) {
      *  design, and off until asked for: each review costs one inference. */
     fun setAdvisor(v: Boolean) { store.advisor = v; core.setAdvisor(v) }
 
-    /** The reviews waiting to be read, keyed by CHAT — not a single slot. A review takes
-     *  10–40 s, so switching chats while it runs is normal, and dropping it then made a
-     *  working review look exactly like a broken one (measured 2026-11-30: 980 chars
+    /** One advisor review, kept with the transcript row it is ABOUT: `anchor` is the last
+     *  row the reviewed turn produced, so tapping the review can take the reader back to
+     *  that turn instead of describing it. */
+    data class AdvisorReview(val text: String, val anchor: Long?, val at: Long)
+
+    /** Reviews waiting to be read, newest first, keyed by CHAT — not a single slot. A review
+     *  takes 10–40 s, so switching chats while it runs is normal, and dropping it then made
+     *  a working review look exactly like a broken one (measured 2026-11-30: 980 chars
      *  emitted, discarded because the reader had moved on). Cleared when that chat's next
      *  turn starts or the reader dismisses it. It is not transcript. */
-    val advisorReports = mutableStateMapOf<String, String>()
+    val advisorReviews = mutableStateMapOf<String, List<AdvisorReview>>()
 
-    fun dismissAdvisorReport(session: String) {
-        advisorReports.remove(session)
+    /** The row the last turn ended on, per chat. The review only arrives 10–40 s later, so
+     *  it cannot read the transcript itself to learn which turn it was about. */
+    private val advisorAnchors = mutableMapOf<String, Long>()
+
+    fun dismissAdvisorReviews(session: String) {
+        advisorReviews.remove(session)
     }
     /** Outbound image rescale (CONTRACT §8.1). Core policy, app toggle. */
     fun setRescaleImages(v: Boolean) { store.rescaleImages = v; core.setImageRescale(v) }
@@ -2530,7 +2560,7 @@ class ConnectionManager private constructor(context: Context) {
     fun send(text: String, images: List<ImageBlock> = emptyList(), files: List<FileBlock> = emptyList()) {
         if (!permitted(AgentIntent.SEND)) return
         // A review is about the turn that is over: starting the next one retires it.
-        currentSession.value?.let { advisorReports.remove(it) }
+        currentSession.value?.let { advisorReviews.remove(it) }
         // The core echoes the prompt into the transcript itself: the wire carries
         // no user_message_chunk for our own send, so the core keeps its own copy
         // (otherwise the question is never recorded, and a reopen that trusts the
@@ -3933,6 +3963,9 @@ class ConnectionManager private constructor(context: Context) {
         // saying "running" after the turn is over.
         refreshActivity()
         noteApp("app: runEnded $sessionId stop=$stopReason shown=${sessionId == currentSession.value} current=${currentSession.value}")
+        // The advisor's review of THIS turn arrives later; the row it ended on is what the
+        // card scrolls back to. Read here, while the turn is still the newest thing there.
+        messages.lastOrNull()?.let { advisorAnchors[sessionId] = it.id }
         // The turn is over. A queued follow-up in this same chat re-acquires below,
         // before the short release grace expires, so the CPU hold never lapses
         // between back-to-back turns.
