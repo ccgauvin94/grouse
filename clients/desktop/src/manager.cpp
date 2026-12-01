@@ -1471,7 +1471,12 @@ void Manager::coreOnAdvisorReport(const QString &sid, const QString &notesJson)
     }
     if (review.notes.isEmpty())
         return;
-    review.anchor = m_advisorAnchors.value(sid);
+    // A review can arrive WHILE the turn runs (the live advisor, docs/ADVISOR.md phase 4): its
+    // subject is the turn in flight, so the anchor is the newest row now rather than the row
+    // the last FINISHED turn ended on.
+    const bool live = !m_activeRunIds.value(sid).isEmpty() || !m_activeRunId.isEmpty();
+    review.anchor = live && m_messageModel ? m_messageModel->lastId()
+                                           : m_advisorAnchors.value(sid);
     review.at = QDateTime::currentMSecsSinceEpoch();
     QVector<AdvisorReview> &held = m_advisorReviews[sid];
     held.prepend(review);

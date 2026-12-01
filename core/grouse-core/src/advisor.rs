@@ -248,6 +248,57 @@ pub(crate) fn model_pin_params(
     out
 }
 
+/// The prompt for a review taken WHILE the turn is still running (docs/ADVISOR.md, phase 4).
+///
+/// Different job from [`prompt`]: the work is unfinished, so a note about "this is incomplete"
+/// is noise, and the same note must not be re-raised at every step. What is worth saying
+/// mid-turn is a wrong direction, a destructive step, or a claim that does not hold — and it
+/// has to be cheap enough to say three times in a long turn without costing more than the turn.
+pub(crate) fn live_prompt(ask: &str, calls: &[ToolCall], raised: &[String]) -> String {
+    let mut s = String::from(INSTRUCTIONS);
+    s.push_str(
+        "\n## This turn is STILL RUNNING\n\
+The agent has not finished: it may be part-way to a fix. Raise only what is worth interrupting \
+for — a wrong direction, a destructive or irreversible step, a claim that does not hold — and \
+say nothing about work that is merely unfinished. One or two notes at most.\n",
+    );
+    if !raised.is_empty() {
+        s.push_str("\nAlready said this turn (NEVER repeat these; only add something new):\n");
+        for note in raised.iter().take(8) {
+            s.push_str(&format!("- {}\n", clip(note, 200)));
+        }
+    }
+    s.push_str("\n## What the user asked\n");
+    if ask.trim().is_empty() {
+        s.push_str("(not available for this turn)\n");
+    } else {
+        s.push_str(&clip(ask.trim(), 800));
+        s.push('\n');
+    }
+    s.push_str("\n## What the agent has done since your last look\n");
+    for (i, call) in calls.iter().take(MAX_CALLS).enumerate() {
+        s.push_str(&format!(
+            "\n{}. {} [{}]\n",
+            i + 1,
+            clip(&call.title, 120),
+            if call.status.is_empty() { "unknown" } else { &call.status }
+        ));
+        if !call.detail.trim().is_empty() {
+            s.push_str(&format!("   args: {}\n", clip(&call.detail, ARGS_CHARS)));
+        }
+        if !call.output.trim().is_empty() {
+            s.push_str(&format!("   result: {}\n", clip(&call.output, OUTPUT_CHARS)));
+        }
+    }
+    if calls.len() > MAX_CALLS {
+        s.push_str(&format!(
+            "\n({} later calls are not shown)\n",
+            calls.len() - MAX_CALLS
+        ));
+    }
+    s
+}
+
 /// Whether the model found nothing worth saying. Matched instead of shown, so the
 /// UI can stay silent rather than print a card that says "nothing".
 pub(crate) fn nothing_material(reply: &str) -> bool {
@@ -362,7 +413,7 @@ pub(crate) fn content_free(note: &str) -> bool {
 /// What makes two notes "the same" for the purposes of dropping the second: case, spacing and
 /// trailing punctuation removed. Not a semantic comparison — a paraphrase gets through, and
 /// that is fine.
-fn fingerprint(note: &str) -> String {
+pub(crate) fn fingerprint(note: &str) -> String {
     note.chars()
         .filter(|c| c.is_alphanumeric())
         .collect::<String>()
@@ -459,6 +510,21 @@ mod tests {
         // silently dropping out of the review.
         assert_eq!(notes("concern: the retry cannot end")[0].severity, Severity::Concern);
         assert_eq!(notes("- [urgent] it explodes")[0].severity, Severity::Concern);
+    }
+
+    #[test]
+    fn a_live_prompt_is_about_the_delta_and_refuses_to_repeat() {
+        let p = live_prompt(
+            "add a retry",
+            &[call("edit", "{}", "done")],
+            &["the retry loop cannot terminate on 5xx".to_string()],
+        );
+        assert!(p.contains("STILL RUNNING"));
+        assert!(p.contains("NEVER repeat"));
+        assert!(p.contains("cannot terminate on 5xx"));
+        // No reply section: the turn has not produced one yet, and a mid-turn review that
+        // asked for it would just say "(no reply)".
+        assert!(!p.contains("What the agent told the user"));
     }
 
     #[test]

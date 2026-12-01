@@ -622,6 +622,172 @@ impl Core {
         self.inner.listener.on_advisor_report(key, wire);
     }
 
+    /// A review taken WHILE the turn is still running (docs/ADVISOR.md, phase 4).
+    ///
+    /// Called at a step boundary, like the run-labeller, so the delta is "what the agent did
+    /// since the last look". Budgeted per turn and paced, because a long agent loop closes
+    /// hundreds of steps (measured: 1,637 runs in one turn) and a review per step would cost
+    /// more than the turn it is watching.
+    ///
+    /// Deliberately a SEPARATE hidden session from the post-turn review: the two must not
+    /// collide on the side-channel slot, and the post-turn one is the authoritative read of
+    /// the finished turn.
+    pub(crate) fn schedule_live_advisor(&self, key: &str) {
+        let (owner, run_ids, raised) = {
+            let mut state = self.inner.state.lock();
+            if !state.advisor {
+                return;
+            }
+            let is_dev = state
+                .session_modes
+                .get(key)
+                .is_some_and(|mode| mode == crate::session::DEV_MODE);
+            if !is_dev || !state.in_flight.contains(key) {
+                return;
+            }
+            let runs = state.turn_runs.get(key).cloned().unwrap_or_default();
+            let live = state.live_advisor.entry(key.to_string()).or_default();
+            if live.count >= LIVE_REVIEWS_PER_TURN
+                || runs.len() <= live.reviewed_runs
+                || live
+                    .last_at
+                    .is_some_and(|at| at.elapsed() < LIVE_REVIEW_GAP)
+            {
+                return;
+            }
+            live.count += 1;
+            live.reviewed_runs = runs.len();
+            live.last_at = Some(std::time::Instant::now());
+            let raised = live.raised.iter().cloned().collect::<Vec<_>>();
+            (self.owner_for(key), runs, raised)
+        };
+        let Some(owner) = owner else {
+            return;
+        };
+        let core = self.clone();
+        let key = key.to_string();
+        crate::roam::runtime().spawn(async move {
+            let said = core.live_review(owner, key.clone(), run_ids, raised).await;
+            if said.is_empty() {
+                return;
+            }
+            let mut state = core.inner.state.lock();
+            if let Some(live) = state.live_advisor.get_mut(&key) {
+                live.raised.extend(said);
+            }
+        });
+    }
+
+    /// One mid-turn review. Returns the fingerprints it delivered, so the caller can keep the
+    /// turn's set of already-raised notes (the hidden session is truncated after each use, so
+    /// the model itself has no memory of what it said).
+    async fn live_review(
+        &self,
+        owner: Arc<dyn crate::session::ChatEndpoint>,
+        key: String,
+        run_ids: Vec<String>,
+        raised: Vec<String>,
+    ) -> Vec<String> {
+        let store = self.store_for(&key);
+        let calls = store.run_calls(&run_ids);
+        if calls.is_empty() {
+            return Vec::new();
+        }
+        let ask = store
+            .transcript()
+            .into_iter()
+            .rev()
+            .find(|message| message.role == "user")
+            .map(|message| message.content)
+            .unwrap_or_default();
+        let label = owner.label().unwrap_or_default();
+        let slot = format!("advisor-live:{label}");
+        let purpose = format!("live:{label}");
+        let Some((hidden, wire)) = self.hidden_session(&owner, &key, &slot, &purpose).await else {
+            return Vec::new();
+        };
+        self.inner
+            .state
+            .lock()
+            .summarizer_ids
+            .insert(hidden.clone());
+        let params = crate::session::prompt_params(
+            &Prompt {
+                blocks: vec![PromptBlock::Text {
+                    text: crate::advisor::live_prompt(&ask, &calls, &raised),
+                }],
+            },
+            &wire,
+        );
+        let sent_err = crate::session::request(owner.as_ref(), "session/prompt", params)
+            .await
+            .err()
+            .map(|error| error.to_string());
+        let raw = crate::session::DispatchHost::take_summarizer_reply(self, &hidden);
+        let truncated_err = crate::session::request(
+            owner.as_ref(),
+            "_goose/unstable/session/conversation/truncate",
+            json!({ "sessionId": &wire, "truncateFrom": 0 }),
+        )
+        .await
+        .err()
+        .map(|error| error.to_string());
+        {
+            let mut state = self.inner.state.lock();
+            state.summarizer_ids.remove(&hidden);
+            if sent_err.is_some() || truncated_err.is_some() {
+                state.summarizer_sessions.remove(&slot);
+                state.summarizer_replies.remove(&hidden);
+            }
+        }
+        if sent_err.is_some() || truncated_err.is_some() {
+            self.note(format!(
+                "live advisor {key}: prompt={sent_err:?} truncate={truncated_err:?} — cooling off"
+            ));
+            self.hidden_failed(&purpose);
+            return Vec::new();
+        }
+        let notes = crate::advisor::notes(&raw);
+        if notes.is_empty() {
+            self.note(format!("live advisor {key}: nothing new ({} chars)", raw.len()));
+            return Vec::new();
+        }
+        // Only what has not been said this turn: the model cannot see its own earlier notes,
+        // so the core is the only thing that can hold the turn's memory.
+        let already: std::collections::HashSet<String> =
+            raised.iter().map(|note| crate::advisor::fingerprint(note)).collect();
+        let fresh: Vec<crate::advisor::Note> = notes
+            .into_iter()
+            .filter(|note| !already.contains(&crate::advisor::fingerprint(&note.text)))
+            .collect();
+        if fresh.is_empty() {
+            self.note(format!("live advisor {key}: only repeats"));
+            return Vec::new();
+        }
+        let marks = fresh
+            .iter()
+            .map(|note| note.severity.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        self.note(format!(
+            "live advisor {key}: {} notes [{marks}] while the turn runs",
+            fresh.len()
+        ));
+        let fingerprints = fresh
+            .iter()
+            .map(|note| crate::advisor::fingerprint(&note.text))
+            .collect::<Vec<_>>();
+        let wire_notes: Vec<crate::AdvisorNote> = fresh
+            .into_iter()
+            .map(|note| crate::AdvisorNote {
+                severity: note.severity.as_str().to_string(),
+                text: note.text,
+            })
+            .collect();
+        self.inner.listener.on_advisor_report(key, wire_notes);
+        fingerprints
+    }
+
     /// Ask the model for a one-line label per tool run of the turn that just
     /// ended. The provisional label (the run's own thinking, condensed by the
     /// store) stands wherever the model does not answer, so this is pure

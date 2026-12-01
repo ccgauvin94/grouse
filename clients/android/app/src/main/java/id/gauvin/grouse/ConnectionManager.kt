@@ -596,11 +596,18 @@ class ConnectionManager private constructor(context: Context) {
             // Held for its OWN chat, so a review that lands while the reader is elsewhere
             // is waiting when they come back instead of being thrown away.
             if (notes.isEmpty()) return
-            val anchor = advisorAnchors[sessionId]
             val marks = notes.joinToString(",") { it.severity }
-            noteApp("app: advisor ${notes.size} notes [$marks] for $sessionId anchor=$anchor")
             val mapped = notes.map { AdvisorNote(it.severity, it.text) }
             main.post {
+                // A review can arrive WHILE the turn runs (the live advisor, docs/ADVISOR.md
+                // phase 4): its subject is the turn in flight, so the anchor is the newest row
+                // NOW — `advisorAnchors` holds the row the last FINISHED turn ended on.
+                val anchor = if (inFlight.contains(sessionId)) messages.lastOrNull()?.id
+                else advisorAnchors[sessionId]
+                noteApp(
+                    "app: advisor ${notes.size} notes [$marks] for $sessionId " +
+                        "anchor=$anchor live=${inFlight.contains(sessionId)}",
+                )
                 val list = listOf(
                     AdvisorReview(mapped, anchor, System.currentTimeMillis()),
                 ) + advisorReviews[sessionId].orEmpty()

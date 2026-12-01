@@ -116,13 +116,39 @@ Both are capped (2,500 chars of operator rules) and both are optional: with neit
 has no extra section at all. Notes are asked to cite the rule they rest on, which is what makes
 a project policy checkable rather than a matter of taste.
 
-**Phase 4 — mid-turn review** (the actual parity risk, and the biggest).
-Feed the turn's deltas to the advisor as they stream (batched, like the run-labeller's
-debounce), so it can flag drift while the agent still holds the change in context. Needs:
-a per-chat advisor loop with its own budget, a policy for what happens to a `blocker` when the
-agent has already stopped, and a UI that can show a note attached to a live turn. Not started;
-OMP's real value sits here, and it is a design of its own rather than a continuation of the
-end-of-turn pass.
+**Phase 4 — mid-turn review** (first slice DONE: step boundaries).
+OMP reviews every update; we review at **step boundaries**, which is the granularity the turn
+actually has a shape at (a step closes where the agent finishes a tool run and starts the next
+thing). The hook is `step_closed` — the same event the run-labeller uses.
+
+- **Delta, not transcript.** Each review gets the runs closed since the last look plus the
+  ask, under an instruction that the turn is STILL RUNNING: raise only what is worth
+  interrupting for (wrong direction, destructive step, a claim that does not hold), never
+  "this is unfinished".
+- **Budget and pacing, per turn:** at most 3 reviews, at least 20 s apart, cleared when the
+  turn ends. Measured need, not caution: one turn in this repo closed 1,637 steps.
+- **Its own hidden session** (`advisor-live:<endpoint>`, purpose `live:<endpoint>`), so a live
+  review can never collide with the post-turn one on the side-channel slot — the post-turn
+  review is the authoritative read of the finished turn and must not be dropped because a
+  live one happened to be in flight.
+- **Turn-scoped memory lives in the core**, keyed by note fingerprint: each review runs on a
+  truncated session and cannot see what it said last time, so the core holds the turn's set of
+  already-raised notes and drops repeats before they are delivered.
+- **Delivery is the same** `on_advisor_report` → the clients' card, held per chat. A live note
+  anchors to the row that exists NOW (the turn in flight), not to the previous turn's last row.
+
+Deliberately NOT done, and why: **no interrupting and no waking a finished turn.** OMP's
+`blocker` can abort in-flight work because it *is* the agent; we are a client. Two options were
+considered and both are worse than holding the note:
+
+- `session/steer` would inject the advice into the running turn — it changes what the agent is
+  producing, on a model's say-so, mid-flight, with no human in the loop. A wrong steer is a
+  wrong turn.
+- Prompting the finished turn again is not a thing goose offers; the turn is over.
+
+So a `blocker` is delivered as a note while the turn runs and as a card when it is done: the
+human decides, and the next send can carry the advice. That is a real gap against OMP, stated
+rather than papered over.
 
 ## Invariants to keep
 

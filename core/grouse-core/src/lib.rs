@@ -868,6 +868,13 @@ pub(crate) fn unlabeled_steps(turn_runs: &[String], labeled: &HashSet<String>) -
 /// hour — and short enough that a transient server restart heals by itself.
 const HIDDEN_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Live (mid-turn) advisor budget, per turn: how many reviews, and how far apart. Measured
+/// need: one turn in this repo closed 1,637 steps, so "a review per step" is not a policy, it
+/// is a bill. Three reviews across a turn is enough to catch a wrong direction early and cheap
+/// enough that the review never costs more than the work.
+const LIVE_REVIEWS_PER_TURN: usize = 3;
+const LIVE_REVIEW_GAP: std::time::Duration = std::time::Duration::from_secs(20);
+
 const MAX_SUMMARIZED_STEPS: usize = 40;
 
 /// The config keys the dev advisor's model comes from — the OPERATOR's choice, not a
@@ -1100,6 +1107,25 @@ struct CoreState {
     /// One reusable hidden summarizer per endpoint (`""` = main, else the peer
     /// label): `(display id, wire id)`. Truncated after every use.
     summarizer_sessions: HashMap<String, (String, String)>,
+    /// Mid-turn ("live") advisor bookkeeping per chat: which runs have been reviewed, how
+    /// many reviews have gone out this turn, when the last one did, and the notes already
+    /// raised — a turn where the agent keeps doing the same thing must not repeat the same
+    /// note at every step (docs/ADVISOR.md, phase 4).
+    live_advisor: HashMap<String, LiveAdvisor>,
+}
+
+/// What one turn's live advisor has done so far. Cleared when the turn ends: the post-turn
+/// review covers the whole turn and starts from nothing.
+#[derive(Default)]
+pub(crate) struct LiveAdvisor {
+    /// How many of the turn's run ids the live review has already been given.
+    pub reviewed_runs: usize,
+    pub count: usize,
+    pub last_at: Option<std::time::Instant>,
+    /// Fingerprints of the notes already delivered this turn, so the same finding is said
+    /// once. Kept here rather than in the prompt because each review runs on a truncated
+    /// hidden session — it has no memory of what it said last time.
+    pub raised: std::collections::HashSet<String>,
 }
 
 struct CoreInner {
@@ -3262,6 +3288,9 @@ impl Core {
     fn finish_turn(&self, key: &str, stop: &str, clean: bool) -> bool {
         let (ignored, remote_touched) = {
             let mut state = self.inner.state.lock();
+            // The turn is over: its live-advisor bookkeeping (budget, pacing, what was already
+            // said) dies with it. The post-turn review reads the finished turn from nothing.
+            state.live_advisor.remove(key);
             // Consume the "someone else edited this chat while we were
             // streaming" marker. Its rows are not in our store, so this turn
             // must NOT be allowed to declare the cache current (below).
@@ -4720,6 +4749,9 @@ impl crate::session::DispatchHost for Core {
     }
     fn step_closed(&self, key: &str) {
         self.schedule_step_labels(key);
+        // The same boundary the labeller uses is the one a mid-turn review needs: a step just
+        // closed, so the delta is well-formed and the agent is about to do something else.
+        self.schedule_live_advisor(key);
     }
     fn stamp_probe(&self, key: &str, persist: bool) {
         self.refresh_stamp(key, persist);

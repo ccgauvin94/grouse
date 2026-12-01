@@ -6,6 +6,26 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — the advisor can speak while the turn is still running
+
+- **A mid-turn review at each step boundary**, on the delta since the last look: what the agent
+  ran, the ask, and an instruction that the turn is STILL RUNNING — so it raises a wrong
+  direction, a destructive step or a claim that does not hold, and says nothing about work that
+  is merely unfinished.
+- **Budgeted per turn: at most three, at least 20 s apart**, cleared when the turn ends. Not
+  caution — one turn in this repo closed 1,637 steps, and a review per step would cost more
+  than the turn it watches.
+- **Its own hidden session** (`advisor-live:<endpoint>`), so a live review can never take the
+  side-channel slot from the post-turn review, which is the authoritative read of the finished
+  turn.
+- **The core remembers what was already said this turn** (by note fingerprint) and drops
+  repeats: each review runs on a truncated session and cannot see its own earlier notes.
+- **A live note anchors to the row that exists now** — in both clients — so tapping it lands on
+  the turn in flight rather than the previous turn's end.
+- No interrupting and no waking a finished turn: a `blocker` is a note to the reader, because we
+  are a client and the alternatives (steering the running turn on a model's say-so, or
+  re-entering a finished one) are worse. `docs/ADVISOR.md` says so explicitly.
+
 ### Added — the advisor reads the project's review priorities
 
 - **`GROUSE_ADVISOR_RULES`** (the chat's goose config) is read by the core and placed ABOVE the
