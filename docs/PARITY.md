@@ -208,6 +208,8 @@ excluded = 27
 | `listener.on_thread_timeline` | yes: ConnectionManager.kt#override fun onThreadTimeline | excluded: no desktop timeline surface yet — the C ABI slot and trampoline are in, the corebridge wiring is not |
 | `listener.on_sensitivity` | yes: ConnectionManager.kt#override fun onSensitivity | excluded: no desktop sensitivity surface yet — the knob is per-board and the desktop has no My Day strip to put it on |
 | `listener.on_advisor_report` | yes: ConnectionManager.kt#override fun onAdvisorReport | yes: src/corebridge.cpp#cb_on_advisor_report |
+| `note.severity` | yes: ConnectionManager.kt#data class AdvisorNote | yes: src/manager.cpp#coreOnAdvisorReport |
+| `note.text` | yes: ConnectionManager.kt#data class AdvisorNote | yes: src/manager.cpp#coreOnAdvisorReport |
 | `ui.chat-file-card` | yes: ChatScreen.kt#fun SharedFileRow | yes: ui/FileCard.qml#objectName: "cardName" |
 | `ui.fileInlineImage` | yes: Files.kt#fun isInlineImage | yes: ui/ImageCard.qml#objectName: "cardImage" |
 | `ui.chat-attachment-card` | yes: Files.kt#AttachmentCard | yes: ui/AttachmentCard.qml#objectName: "cardName" |

@@ -1241,7 +1241,7 @@ mod tests {
     }
 
     impl CoreListener for Recorder {
-    fn on_advisor_report(&self, _: String, _: String) {}
+    fn on_advisor_report(&self, _: String, _: Vec<crate::AdvisorNote>) {}
 
     fn on_sensitivity(&self, _data: String) {}
     fn on_thread_timeline(&self, _label: String, _rows: Vec<crate::TimelineRow>) {}

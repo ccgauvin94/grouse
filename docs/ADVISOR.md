@@ -77,12 +77,15 @@ schema buys nothing we cannot get from a prompt plus a parser).
 
 ## Phases
 
-**Phase 1 — notes with severity, and delivery that matches** (next).
-Parse `- [severity] text` (or the model's own `nit/concern/blocker` prefix) in `advisor::notes`,
-keep the guard, and carry severity to the clients. That is a contract change: a new listener
-event (`on_advisor_note(session_id, severity, text)`), a C-ABI slot and an ABI bump, both
-clients drawing a severity badge, and a ledger row. Delivery stays post-turn (OMP's
-`agent-end`), with `nit` collapsed into the card rather than a separate boundary.
+**Phase 1 — notes with severity** (DONE, ABI 22).
+`advisor::notes` parses `- [blocker|concern|nit] text` (and `severity: text`, and a bare line),
+never demoting an untagged or unrecognised note below `concern`; the guard still runs. The
+listener is `on_advisor_report(session_id, notes: Vec<AdvisorNote{severity, text}>)` — the
+event name and arity are unchanged, the payload is now an array, which is why the C ABI version
+went to 22 rather than the table layout changing. Both clients render a badge per note
+(`blocker` = error colour, `nit` = muted) in the card and in the reviews dialog. Delivery stays
+post-turn (OMP's `agent-end`); `nit` is not deferred to a boundary, it is simply the quiet end
+of the same card.
 
 **Phase 2 — read-only tools for the advisor.**
 Mint the hidden session with the read tools granted (and the chat's cwd, which the side channel

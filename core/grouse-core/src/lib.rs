@@ -495,6 +495,21 @@ pub struct SubagentStep {
     pub detail: String,
 }
 
+/// One piece of advice from the dev-session advisor (docs/ADVISOR.md).
+///
+/// Emitted as a LIST, because a review is several notes and the severity is per note: the
+/// reader acts on the `[blocker]` first. Never part of the transcript — it describes the work,
+/// so replaying it into the conversation would send the review back to the model as history.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AdvisorNote {
+    /// `blocker`, `concern` or `nit`, in the advisor's own vocabulary (Oh My Pi's, which a
+    /// future mid-turn mode reuses). Clients colour by it and sort by it; an unknown value is
+    /// treated as `concern` rather than trusted to be the mild one.
+    pub severity: String,
+    /// One line of advice, already stripped of its tag and de-duplicated by the core.
+    pub text: String,
+}
+
 /// One transcript mutation carried by `CoreListener::on_item`
 /// (docs/TRANSCRIPT_MODEL.md). The single stream: `Upsert` is authoritative and
 /// idempotent, the `Append*` ops are O(chunk) streaming shortcuts.
@@ -804,12 +819,12 @@ pub trait CoreListener: Send + Sync {
 
     /// The dev advisor's review of the turn that just ended, on `session_id`.
     ///
-    /// A review is advisory text written by a SECOND model call on a hidden session
-    /// (see `advisor.rs`) and is never part of the transcript: it describes the work,
-    /// so it must not be sent back to the model as history. Clients show it beside the
-    /// turn and drop it. Empty text is never emitted — that is the "nothing material"
-    /// answer, which stays silent.
-    fn on_advisor_report(&self, session_id: String, text: String);
+    /// The dev advisor's notes on the turn that just ended, from a SECOND model call on a
+    /// hidden session (see `advisor.rs`, `docs/ADVISOR.md`). Never part of the transcript: the
+    /// notes describe the work, so replaying them would send the review back to the model as
+    /// history. Clients show them beside the turn; the list is never empty (a review with
+    /// nothing to say is not emitted at all) and each note carries its own severity.
+    fn on_advisor_report(&self, session_id: String, notes: Vec<AdvisorNote>);
 }
 
 // Unstable events (CONTRACT §5). The declaration's source of truth lives in
@@ -4860,8 +4875,10 @@ mod tests {
     }
 
     impl CoreListener for Events {
-        fn on_advisor_report(&self, session_id: String, text: String) {
-            self.push(format!("advisor {session_id} {text}"));
+        fn on_advisor_report(&self, session_id: String, notes: Vec<AdvisorNote>) {
+            for note in notes {
+                self.push(format!("advisor {session_id} {} {}", note.severity, note.text));
+            }
         }
 
     fn on_sensitivity(&self, _data: String) {}
@@ -4930,8 +4947,8 @@ mod tests {
     struct ArcListener(Arc<dyn CoreListener>);
 
     impl CoreListener for ArcListener {
-        fn on_advisor_report(&self, session_id: String, text: String) {
-            self.0.on_advisor_report(session_id, text);
+        fn on_advisor_report(&self, session_id: String, notes: Vec<AdvisorNote>) {
+            self.0.on_advisor_report(session_id, notes);
         }
 
     fn on_sensitivity(&self, _data: String) {}

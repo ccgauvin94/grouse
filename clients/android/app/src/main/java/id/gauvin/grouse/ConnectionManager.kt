@@ -587,16 +587,23 @@ class ConnectionManager private constructor(context: Context) {
         // A file the SERVER shared, downloading into this device's cache. The
         // transcript only ever carried the reference (see ItemKind.FILE), so this
         // is the only place the bytes arrive.
-        override fun onAdvisorReport(sessionId: String, text: String) {
+        override fun onAdvisorReport(
+            sessionId: String,
+            notes: List<uniffi.grouse_core.AdvisorNote>,
+        ) {
             // About the TURN, not the chat: never added to `messages` — a review replayed
             // into the transcript would be sent back to the model as history next turn.
             // Held for its OWN chat, so a review that lands while the reader is elsewhere
             // is waiting when they come back instead of being thrown away.
+            if (notes.isEmpty()) return
             val anchor = advisorAnchors[sessionId]
-            noteApp("app: advisor report ${text.length} chars for $sessionId anchor=$anchor")
+            val marks = notes.joinToString(",") { it.severity }
+            noteApp("app: advisor ${notes.size} notes [$marks] for $sessionId anchor=$anchor")
+            val mapped = notes.map { AdvisorNote(it.severity, it.text) }
             main.post {
-                val list = listOf(AdvisorReview(text, anchor, System.currentTimeMillis())) +
-                    advisorReviews[sessionId].orEmpty()
+                val list = listOf(
+                    AdvisorReview(mapped, anchor, System.currentTimeMillis()),
+                ) + advisorReviews[sessionId].orEmpty()
                 advisorReviews[sessionId] = list.take(MAX_ADVISOR_REVIEWS)
             }
         }
@@ -1372,10 +1379,14 @@ class ConnectionManager private constructor(context: Context) {
      *  design, and off until asked for: each review costs one inference. */
     fun setAdvisor(v: Boolean) { store.advisor = v; core.setAdvisor(v) }
 
-    /** One advisor review, kept with the transcript row it is ABOUT: `anchor` is the last
-     *  row the reviewed turn produced, so tapping the review can take the reader back to
-     *  that turn instead of describing it. */
-    data class AdvisorReview(val text: String, val anchor: Long?, val at: Long)
+    /** One advisor note: what to say, and how hard it presses (`blocker`/`concern`/`nit`,
+     *  docs/ADVISOR.md). The severity is what tells the reader which line to act on first. */
+    data class AdvisorNote(val severity: String, val text: String)
+
+    /** One advisor review — the notes of a single turn — kept with the transcript row it is
+     *  ABOUT: `anchor` is the last row the reviewed turn produced, so tapping the review can
+     *  take the reader back to that turn instead of describing it. */
+    data class AdvisorReview(val notes: List<AdvisorNote>, val anchor: Long?, val at: Long)
 
     /** Reviews waiting to be read, newest first, keyed by CHAT — not a single slot, and not
      *  cleared by the next turn either. A review takes 10–40 s, so switching chats while it

@@ -1062,6 +1062,37 @@ fun PermissionSheet(
  *  replayed into the conversation and re-sent to the model as history — so it lives
  *  outside `messages` entirely and disappears when the next turn starts.
  */
+/** The badge an advisor note wears: its severity, coloured so the eye finds `blocker` first. */
+@Composable
+private fun SeverityBadge(severity: String) {
+    val colour = when (severity) {
+        "blocker" -> MaterialTheme.colorScheme.error
+        "nit" -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Text(
+        severity.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = colour,
+        maxLines = 1,
+        modifier = Modifier.widthIn(min = 56.dp),
+    )
+}
+
+/** The notes of one review: a severity badge and the line, in the advisor's order. */
+@Composable
+private fun AdvisorNotes(notes: List<ConnectionManager.AdvisorNote>) {
+    Column(Modifier.fillMaxWidth()) {
+        notes.forEach { note ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                SeverityBadge(note.severity)
+                Spacer(Modifier.width(2.dp))
+                Text(note.text, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
 @Composable
 fun AdvisorCard(
     reviews: List<ConnectionManager.AdvisorReview>?,
@@ -1104,27 +1135,30 @@ fun AdvisorCard(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            // Scrollable and capped: six long bullets must not push the composer off the
-            // screen, and the text is selectable so it can be copied. Tapping it takes the
-            // reader back to the turn it reviewed.
-            Text(
-                newest?.text ?: when {
-                    !advisorOn ->
+            if (newest != null) {
+                // Scrollable and capped: six notes must not push the composer off the screen.
+                // Tapping takes the reader back to the turn these notes are about.
+                Box(
+                    Modifier
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState())
+                        .clickable { onJumpTo(newest.anchor) },
+                ) {
+                    AdvisorNotes(newest.notes)
+                }
+            } else {
+                Text(
+                    if (!advisorOn) {
                         "Off. Settings → Dev → \"Review each dev turn with an advisor\" adds " +
                             "a second opinion after each turn here."
-                    else ->
+                    } else {
                         "On. It reviews each turn that did work — files touched, commands " +
                             "run. A turn that only talks has nothing to review."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (newest == null) MaterialTheme.colorScheme.outline
-                else MaterialTheme.colorScheme.onSurface,
-                modifier = if (newest == null) Modifier
-                else Modifier
-                    .heightIn(max = 200.dp)
-                    .verticalScroll(rememberScrollState())
-                    .clickable { onJumpTo(newest.anchor) },
-            )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
         }
     }
 }
@@ -1159,7 +1193,7 @@ fun AdvisorReviewsDialog(
                                 color = MaterialTheme.colorScheme.outline,
                             )
                             Spacer(Modifier.height(2.dp))
-                            Text(review.text, style = MaterialTheme.typography.bodySmall)
+                            AdvisorNotes(review.notes)
                         }
                     }
                 }

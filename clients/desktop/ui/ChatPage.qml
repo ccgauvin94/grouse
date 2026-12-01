@@ -2671,23 +2671,46 @@ Kirigami.Page {
                         onClicked: Mgr.dismissAdvisorReview()
                     }
                 }
-                // The review itself is selectable prose meant to be acted on, so it stays
-                // copyable and scrollable rather than stretching the composer downwards.
+                // The notes, each with its severity: `blocker` is the line to act on first, so
+                // the badge is what the eye sorts by. Scrollable and capped — six notes must not
+                // push the composer off the screen.
                 Controls.ScrollView {
                     Layout.fillWidth: true
                     visible: advisorCard.newest !== null
-                    Layout.preferredHeight: Math.min(advisorText.implicitHeight,
+                    Layout.preferredHeight: Math.min(advisorNotes.implicitHeight,
                                                      Kirigami.Units.gridUnit * 9)
                     clip: true
-                    Controls.TextArea {
-                        id: advisorText
-                        text: advisorCard.newest !== null ? advisorCard.newest.text : ""
-                        textFormat: Text.MarkdownText
-                        readOnly: true
-                        selectByMouse: true
-                        wrapMode: TextEdit.Wrap
-                        background: null
-                        font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+
+                    ColumnLayout {
+                        id: advisorNotes
+                        width: advisorCard.width - Kirigami.Units.largeSpacing * 2
+                        spacing: 2
+                        Repeater {
+                            model: advisorCard.newest !== null ? advisorCard.newest.notes : []
+                            delegate: RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+                                Controls.Label {
+                                    text: String(modelData.severity || "").toUpperCase()
+                                    font.bold: true
+                                    font.pixelSize: Math.max(9, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.75))
+                                    color: modelData.severity === "blocker"
+                                           ? Kirigami.Theme.negativeTextColor
+                                           : modelData.severity === "nit"
+                                             ? Kirigami.Theme.disabledTextColor
+                                             : Kirigami.Theme.highlightColor
+                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 3
+                                    renderType: Text.NativeRendering
+                                }
+                                Controls.Label {
+                                    text: modelData.text
+                                    wrapMode: Text.Wrap
+                                    Layout.fillWidth: true
+                                    font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                                }
+                            }
+                        }
                     }
                 }
                 Controls.Label {
@@ -3085,14 +3108,33 @@ Kirigami.Page {
                             color: Kirigami.Theme.disabledTextColor
                             renderType: Text.NativeRendering
                         }
-                        Controls.Label {
-                            Layout.fillWidth: true
-                            text: modelData.text
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 4
-                            elide: Text.ElideRight
-                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                        Repeater {
+                            model: modelData.notes
+                            delegate: RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: Kirigami.Units.smallSpacing
+                                Controls.Label {
+                                    text: String(modelData.severity || "").toUpperCase()
+                                    font.bold: true
+                                    font.pixelSize: Math.max(9, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.75))
+                                    color: modelData.severity === "blocker"
+                                           ? Kirigami.Theme.negativeTextColor
+                                           : modelData.severity === "nit"
+                                             ? Kirigami.Theme.disabledTextColor
+                                             : Kirigami.Theme.highlightColor
+                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 3
+                                    renderType: Text.NativeRendering
+                                }
+                                Controls.Label {
+                                    Layout.fillWidth: true
+                                    text: modelData.text
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                    font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                                }
+                            }
                         }
                     }
 

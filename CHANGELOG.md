@@ -6,6 +6,20 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — advisor notes carry a severity, and both clients draw it
+
+- **Every note is tagged `blocker`, `concern` or `nit`** and the card sorts by it, because the
+  reader needs to know which line to act on first. The prompt demands the tag, the parser
+  understands `[concern] …`, `concern: …` and a bare line, and an untagged or misspelt tag
+  stays a `concern` — a typo must never demote a finding to a nit.
+- **The listener payload is a list now**: `on_advisor_report(session_id, notes)` with
+  `AdvisorNote { severity, text }`. Same event name and arity, different shape, so the C ABI
+  version is 22 and the desktop refuses an older core instead of reading the array as text.
+- **Android and the desktop both render a badge per note** in the band/card and in the reviews
+  dialog: `blocker` in the error colour, `nit` muted, `concern` in the accent.
+- `docs/ADVISOR.md` phase 1 is marked done. Params for phase 2 (read-only tools) and phase 4
+  (mid-turn review) are unchanged.
+
 ### Added — the advisor's notes are filtered, and its parity plan is written down
 
 - **Emission guard.** A review is delivered as its *notes*: bullets only, with acknowledgements

@@ -720,7 +720,7 @@ internal interface UniffiCallbackInterfaceCoreListenerMethod22 : com.sun.jna.Cal
     fun callback(`uniffiHandle`: Long,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceCoreListenerMethod23 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
@@ -2175,7 +2175,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_file() and 0xFFFF) != 515) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_advisor_report() and 0xFFFF) != 38501) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_advisor_report() and 0xFFFF) != 27852) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_export() and 0xFFFF) != 3482) {
@@ -6651,6 +6651,59 @@ public object FfiConverterTypeActiveWork: FfiConverterRustBuffer<ActiveWork> {
 
 
 /**
+ * One piece of advice from the dev-session advisor (docs/ADVISOR.md).
+ *
+ * Emitted as a LIST, because a review is several notes and the severity is per note: the
+ * reader acts on the `[blocker]` first. Never part of the transcript — it describes the work,
+ * so replaying it into the conversation would send the review back to the model as history.
+ */
+data class AdvisorNote (
+    /**
+     * `blocker`, `concern` or `nit`, in the advisor's own vocabulary (Oh My Pi's, which a
+     * future mid-turn mode reuses). Clients colour by it and sort by it; an unknown value is
+     * treated as `concern` rather than trusted to be the mild one.
+     */
+    var `severity`: kotlin.String
+    , 
+    /**
+     * One line of advice, already stripped of its tag and de-duplicated by the core.
+     */
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAdvisorNote: FfiConverterRustBuffer<AdvisorNote> {
+    override fun read(buf: ByteBuffer): AdvisorNote {
+        return AdvisorNote(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AdvisorNote) = (
+            FfiConverterString.allocationSize(value.`severity`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: AdvisorNote, buf: ByteBuffer) {
+            FfiConverterString.write(value.`severity`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
  * One selectable config choice ({value, name} from the raw reply).
  */
 data class ConfigChoice (
@@ -9597,13 +9650,13 @@ public interface CoreListener {
     /**
      * The dev advisor's review of the turn that just ended, on `session_id`.
      *
-     * A review is advisory text written by a SECOND model call on a hidden session
-     * (see `advisor.rs`) and is never part of the transcript: it describes the work,
-     * so it must not be sent back to the model as history. Clients show it beside the
-     * turn and drop it. Empty text is never emitted — that is the "nothing material"
-     * answer, which stays silent.
+     * The dev advisor's notes on the turn that just ended, from a SECOND model call on a
+     * hidden session (see `advisor.rs`, `docs/ADVISOR.md`). Never part of the transcript: the
+     * notes describe the work, so replaying them would send the review back to the model as
+     * history. Clients show them beside the turn; the list is never empty (a review with
+     * nothing to say is not emitted at all) and each note carries its own severity.
      */
-    fun `onAdvisorReport`(`sessionId`: kotlin.String, `text`: kotlin.String)
+    fun `onAdvisorReport`(`sessionId`: kotlin.String, `notes`: List<AdvisorNote>)
     
     companion object
 }
@@ -9905,12 +9958,12 @@ internal object uniffiCallbackInterfaceCoreListener {
         }
     }
     internal object `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod23 {
-        override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+        override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`onAdvisorReport`(
                     FfiConverterString.lift(`sessionId`),
-                    FfiConverterString.lift(`text`),
+                    FfiConverterSequenceTypeAdvisorNote.lift(`notes`),
                 )
             }
             val writeReturn = { _: Unit -> Unit }
@@ -10656,6 +10709,34 @@ public object FfiConverterSequenceTypeActiveWork: FfiConverterRustBuffer<List<Ac
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeActiveWork.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeAdvisorNote: FfiConverterRustBuffer<List<AdvisorNote>> {
+    override fun read(buf: ByteBuffer): List<AdvisorNote> {
+        val len = buf.getInt()
+        return List<AdvisorNote>(len) {
+            FfiConverterTypeAdvisorNote.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AdvisorNote>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAdvisorNote.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AdvisorNote>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAdvisorNote.write(it, buf)
         }
     }
 }

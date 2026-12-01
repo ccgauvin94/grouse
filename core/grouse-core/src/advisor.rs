@@ -44,6 +44,46 @@ const MAX_NOTES: usize = 6;
 /// of the first N is worth more than a request the model truncates itself.
 const MAX_CALLS: usize = 24;
 
+/// How hard a note presses. Deliberately three levels, and deliberately NOT a delivery policy:
+/// we review after the turn, so everything lands in the same card — the severity is what
+/// tells the reader which line to act on first. Oh My Pi uses the same three names for notes
+/// it can deliver mid-turn (`nit` / `concern` / `blocker`); keeping them means a future
+/// mid-turn mode does not have to re-teach the model a vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Severity {
+    Nit,
+    Concern,
+    Blocker,
+}
+
+impl Severity {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Severity::Nit => "nit",
+            Severity::Concern => "concern",
+            Severity::Blocker => "blocker",
+        }
+    }
+
+    /// The wire form clients sort and colour by, parsed back from the model's tag. Unknown
+    /// words are a `concern`: the default must never quietly demote a real finding to a nit.
+    fn parse(word: &str) -> Option<Severity> {
+        match word.to_ascii_lowercase().as_str() {
+            "nit" => Some(Severity::Nit),
+            "concern" => Some(Severity::Concern),
+            "blocker" => Some(Severity::Blocker),
+            _ => None,
+        }
+    }
+}
+
+/// One piece of advice: what to say, and how hard it presses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Note {
+    pub(crate) severity: Severity,
+    pub(crate) text: String,
+}
+
 /// Who the reviewer is, and the register it answers in.
 ///
 /// Framed as an ADVISOR on purpose: a "reviewer" reads as an authority signing off, and a
@@ -66,12 +106,17 @@ returned, and what the agent told the user. You do not see the rest of the conve
 and you must not assume anything from beyond it.
 
 Say what the turn got wrong or left undone, in at most six short bullets, most important \
-first:
+first. Tag EVERY bullet with its severity — `[blocker]`, `[concern]` or `[nit]` — and order \
+them by it:
 - a defect: a logic error, a wrong condition, an off-by-one, an unhandled failure, a broken edit
 - a missed case: an input, state or platform the change does not handle; a caller left behind
 - a risk: a destructive or irreversible action, a secret, a path that should not be there
 - an unsupported claim: the reply says it works and nothing in the turn shows that it does
 - unfinished work: a TODO left in place, part of the request evidently not done
+
+What the tags mean: `[blocker]` = do not ship this; `[concern]` = likely wrong or risky, worth \
+deciding now; `[nit]` = safe to ignore. Most reviews are `[concern]`; a review that is all \
+`[nit]` was probably better left silent.
 
 How to write it:
 - Cite what you mean: the file, the command, the line of the reply. \"`shell`: `rm -rf build` \
@@ -188,8 +233,8 @@ pub(crate) fn nothing_material(reply: &str) -> bool {
 /// filter (`emission-guard.ts`) over its notes for that reason. Cap and de-duplication are
 /// here too: the prompt asks for at most six, and a model that ignores that should not get
 /// to decide how much of the screen it takes.
-pub(crate) fn notes(reply: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+pub(crate) fn notes(reply: &str) -> Vec<Note> {
+    let mut out: Vec<Note> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     // Whether the reply was WRITTEN as bullets: set from the raw line, before the empty ones
     // are dropped. A reply that used the shape and said nothing ("- Nothing to add") must stay
@@ -206,16 +251,16 @@ pub(crate) fn notes(reply: &str) -> Vec<String> {
         if unmarked.len() != line.len() {
             saw_marker = true;
         }
-        let line = unmarked;
-        if line.is_empty() || content_free(line) {
+        let (severity, text) = split_severity(unmarked);
+        if text.is_empty() || content_free(&text) {
             continue;
         }
-        let key = fingerprint(line);
+        let key = fingerprint(&text);
         if seen.contains(&key) {
             continue;
         }
         seen.push(key);
-        out.push(line.to_string());
+        out.push(Note { severity, text });
         if out.len() >= MAX_NOTES {
             break;
         }
@@ -225,11 +270,37 @@ pub(crate) fn notes(reply: &str) -> Vec<String> {
     // formatter's.
     if out.is_empty() && !saw_marker {
         let whole = reply.trim();
-        if !whole.is_empty() && !content_free(whole) && !nothing_material(whole) {
-            out.push(whole.to_string());
+        let (severity, text) = split_severity(whole);
+        if !text.is_empty() && !content_free(&text) {
+            out.push(Note { severity, text });
         }
     }
     out
+}
+
+/// A leading `[concern]` / `concern:` / `[P1]`-free tag and the rest of the line.
+///
+/// The prompt asks for `- [severity] text`; a model that writes `concern: text` or omits the
+/// tag altogether is still understood, because losing the tag must not lose the note. An
+/// omitted or unrecognised tag is a `concern` — the middle of the scale, never a silent
+/// demotion to `nit`.
+fn split_severity(line: &str) -> (Severity, String) {
+    let trimmed = line.trim();
+    for (open, close) in [('[', ']'), ('(', ')')] {
+        if let Some(rest) = trimmed.strip_prefix(open) {
+            if let Some(end) = rest.find(close) {
+                if let Some(severity) = Severity::parse(rest[..end].trim()) {
+                    return (severity, rest[end + close.len_utf8()..].trim().to_string());
+                }
+            }
+        }
+    }
+    if let Some((head, rest)) = trimmed.split_once(':') {
+        if let Some(severity) = Severity::parse(head.trim()) {
+            return (severity, rest.trim().to_string());
+        }
+    }
+    (Severity::Concern, trimmed.to_string())
 }
 
 /// A note that says nothing, however it is spelled. Compared on letters and digits only, so
@@ -344,6 +415,21 @@ mod tests {
     }
 
     #[test]
+    fn a_severity_tag_is_read_and_never_invents_one() {
+        let got = notes("- [blocker] `/w/a.rs`: the edit drops the guard\n- [nit] rename `x`");
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].severity, Severity::Blocker);
+        assert_eq!(got[0].text, "`/w/a.rs`: the edit drops the guard");
+        assert_eq!(got[1].severity, Severity::Nit);
+        // The tag is gone from the text the reader sees: it is carried, not spelled out.
+        assert!(!got[0].text.contains("blocker"));
+        // A colon form is understood too, and a misspelt tag stays a concern rather than
+        // silently dropping out of the review.
+        assert_eq!(notes("concern: the retry cannot end")[0].severity, Severity::Concern);
+        assert_eq!(notes("- [urgent] it explodes")[0].severity, Severity::Concern);
+    }
+
+    #[test]
     fn the_prompt_is_the_one_turn_and_says_so() {
         // The review's context is one turn by CONSTRUCTION (a fresh hidden session,
         // truncated after use); the instructions have to say that, or the model assumes a
@@ -375,7 +461,10 @@ mod tests {
         // The prompt asks for bullets; a model that ignored that and wrote a sentence still
         // reviewed the turn, and dropping it would read as "nothing material".
         let got = notes("The retry loop cannot terminate on a 5xx response.");
-        assert_eq!(got, vec!["The retry loop cannot terminate on a 5xx response."]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].text, "The retry loop cannot terminate on a 5xx response.");
+        // No tag means no demotion: an untagged note is a concern, never a nit.
+        assert_eq!(got[0].severity, Severity::Concern);
     }
 
     #[test]
@@ -384,25 +473,34 @@ mod tests {
         assert!(notes("  No issues found.  ").is_empty());
         assert!(notes("- Nothing to add\n* Looks good to me.").is_empty());
         // A real note beside a padded one keeps only the real one.
-        assert_eq!(
-            notes("LGTM\n- `a.rs`: the retry loop cannot terminate on 5xx\n"),
-            vec!["`a.rs`: the retry loop cannot terminate on 5xx".to_string()]
-        );
+        let kept = notes("LGTM\n- `a.rs`: the retry loop cannot terminate on 5xx\n");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "`a.rs`: the retry loop cannot terminate on 5xx");
+        assert_eq!(kept[0].severity, Severity::Concern);
     }
 
     #[test]
     fn a_repeated_note_is_shown_once_and_the_cap_holds() {
         let reply = "- the same thing\n- The same thing.\n- two\n- three\n- four\n- five\n- six\n- seven\n";
         let got = notes(reply);
-        assert_eq!(got[0], "the same thing");
-        assert_eq!(got.iter().filter(|n| n.eq_ignore_ascii_case("the same thing")).count(), 1);
+        assert_eq!(got[0].text, "the same thing");
+        assert_eq!(
+            got.iter()
+                .filter(|n| n.text.eq_ignore_ascii_case("the same thing"))
+                .count(),
+            1
+        );
         assert_eq!(got.len(), MAX_NOTES);
-        assert_eq!(got.last().unwrap(), "six");
+        assert_eq!(got.last().unwrap().text, "six");
     }
 
     #[test]
     fn bullet_markers_and_numbering_are_stripped() {
-        assert_eq!(notes("1. first\n2) second\n* third"), vec!["first", "second", "third"]);
+        let got = notes("1. first\n2) second\n* third");
+        assert_eq!(
+            got.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
+            vec!["first", "second", "third"]
+        );
     }
 
     #[test]

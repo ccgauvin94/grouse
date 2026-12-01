@@ -101,7 +101,7 @@ use crate::{
 /// older `.so` must be refused at load.
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
 /// to 21 with the client-side declarations.
-pub const GROUSE_ABI_VERSION: u32 = 21;
+pub const GROUSE_ABI_VERSION: u32 = 22;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -346,7 +346,9 @@ pub struct GrouseCoreListener {
     /// The surfacing-sensitivity readout, as the server's JSON. Appended at the END;
     /// ABI 15.
     pub on_sensitivity: Option<extern "C" fn(*mut c_void, *const c_char)>,
-    /// The dev advisor's review of the turn that just ended: `(session_id, text)`.
+    /// The dev advisor's notes on the turn that just ended: `(session_id, notes_json)`,
+    /// where the JSON is an array of `{severity, text}` (docs/ADVISOR.md). Same arity as the
+    /// single-text form it replaces, different SHAPE — hence the ABI bump to 22.
     /// Appended at the END; ABI 16.
     pub on_advisor_report:
         Option<extern "C" fn(*mut c_void, *const c_char, *const c_char)>,
@@ -664,8 +666,12 @@ impl CoreListener for CoreCallbackForwarder {
             )
         };
     }
-    fn on_advisor_report(&self, session_id: String, text: String) {
-        unsafe { cb_str2(table_fn!(self, on_advisor_report), self.user_data, &session_id, &text) };
+    fn on_advisor_report(&self, session_id: String, notes: Vec<crate::AdvisorNote>) {
+        // The notes travel as JSON (an array of {severity, text}); the slot keeps the same
+        // arity it had for one text blob, which is why the ABI version is what catches a
+        // client reading the old shape.
+        let json = serde_json::to_string(&notes).unwrap_or_else(|_| "[]".to_string());
+        unsafe { cb_str2(table_fn!(self, on_advisor_report), self.user_data, &session_id, &json) };
     }
     fn on_session_opened(&self, session_id: String) {
         unsafe { cb_str1(table_fn!(self, on_session_opened), self.user_data, &session_id) };
@@ -2449,9 +2455,10 @@ mod capi_tests {
                 check: |e, n| expect(e, n, &[Payload::Text("slot_on_sensitivity\u{FFFD}tail")]) },
             SlotCase { name: "on_advisor_report", fire: |l, _, _|
                 CoreListener::on_advisor_report(l, "session".into(),
-                    "slot_on_advisor_report\u{0}tail".into()),
+                    vec![crate::AdvisorNote { severity: "slot_blocker".into(),
+                        text: "slot_on_advisor_report\u{0}tail".into() }]),
                 check: |e, n| expect(e, n, &[Payload::Text("session"),
-                    Payload::Text("slot_on_advisor_report\u{FFFD}tail")]) },
+                    Payload::Json("slot_blocker")]) },
             SlotCase { name: "on_session_opened", fire: |l, _, _|
                 CoreListener::on_session_opened(l,
                     "slot_on_session_opened\u{0}tail".into()),

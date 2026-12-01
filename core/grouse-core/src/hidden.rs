@@ -590,21 +590,30 @@ impl Core {
         let notes = crate::advisor::notes(&raw);
         if notes.is_empty() {
             self.note(format!(
-                "advisor {key}: only empty notes ({} chars): {}",
+                "advisor {key}: nothing material ({} chars, no notes): {}",
                 raw.len(),
                 raw.chars().take(80).collect::<String>()
             ));
             return;
         }
+        let marks = notes
+            .iter()
+            .map(|note| note.severity.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
         self.note(format!(
-            "advisor {key}: {} notes, {} chars (raw {})",
+            "advisor {key}: {} notes [{marks}] (raw {})",
             notes.len(),
-            notes.iter().map(|n| n.len()).sum::<usize>(),
             raw.len()
         ));
-        self.inner
-            .listener
-            .on_advisor_report(key, notes.join("\n"));
+        let wire: Vec<crate::AdvisorNote> = notes
+            .into_iter()
+            .map(|note| crate::AdvisorNote {
+                severity: note.severity.as_str().to_string(),
+                text: note.text,
+            })
+            .collect();
+        self.inner.listener.on_advisor_report(key, wire);
     }
 
     /// Ask the model for a one-line label per tool run of the turn that just

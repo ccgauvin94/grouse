@@ -52,7 +52,7 @@ macro_rules! record_surface {
 
 use crate::attachments::{FileEvent, UploadedFile};
 use crate::{
-    ActiveWork, ConfigChoice, ConfigOption, Item, ItemKind, PermissionOption, PermissionRequest,
+    AdvisorNote, ActiveWork, ConfigChoice, ConfigOption, Item, ItemKind, PermissionOption, PermissionRequest,
     ProjectSummary, PromptBlock, SessionOwner, SessionSummary, SubagentStep, ToolCall, TranscriptOp,
 };
 
@@ -318,6 +318,7 @@ unit_enum_surface!(
 /// call-site change. `scripts/check-parity.py` parses the trait and fails if
 /// this list and the trait disagree — so the list is a copy, not a second
 /// source of truth.
+/// One advisor note as both clients render it: severity decides the badge, text is the line.
 pub static LISTENER_EVENTS: &[&str] = &[
     "listener.on_status",
     "listener.on_sessions",
@@ -344,6 +345,9 @@ pub static LISTENER_EVENTS: &[&str] = &[
     "listener.on_advisor_report",
     "listener.on_session_opened",
 ];
+
+// One advisor note as both clients render it: severity decides the badge, text is the line.
+record_surface!(AdvisorNote, ADVISOR_NOTE_FIELDS, "note": severity, text);
 
 /// The same callbacks with their parameter types, for the signature check.
 ///
@@ -376,7 +380,7 @@ pub static LISTENER_SIGNATURES: &[&str] = &[
     "on_thread_ready(label: String, session_id: String)",
     "on_replay_progress(session_id: String, loaded: i64, total: i64, done: bool)",
     "on_file(event: crate::attachments::FileEvent)",
-    "on_advisor_report(session_id: String, text: String)",
+    "on_advisor_report(session_id: String, notes: Vec<AdvisorNote>)",
     "on_session_opened(session_id: String)",
 ];
 

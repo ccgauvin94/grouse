@@ -12,6 +12,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
+#include <QPair>
 
 #include "catalogcontroller.h"
 #include "chatcontroller.h"
@@ -591,10 +592,10 @@ public:
     bool compacting() const { return m_compacting; }
     QString compactionStatus() const { return m_compactionStatus; }
     bool devChat() const;
-    /// One review: the text, the transcript item its turn ended on (so a tap can take the
-    /// reader back there), and when it arrived.
+    /// One review: its notes (severity, text), the transcript item its turn ended on (so a
+    /// tap can take the reader back there), and when it arrived.
     struct AdvisorReview {
-        QString text;
+        QVector<QPair<QString, QString>> notes;
         QString anchor;
         qint64 at = 0;
     };

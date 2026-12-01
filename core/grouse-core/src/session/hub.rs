@@ -166,7 +166,7 @@ pub(crate) struct NullListener;
 impl crate::CoreListener for NullListener {
     fn on_session_opened(&self, _: String) {}
     fn on_file(&self, _: crate::attachments::FileEvent) {}
-    fn on_advisor_report(&self, _session_id: String, _text: String) {}
+    fn on_advisor_report(&self, _session_id: String, _notes: Vec<crate::AdvisorNote>) {}
 
     fn on_sensitivity(&self, _: String) {}
     fn on_status(&self, _: crate::ConnectionStatus) {}
@@ -245,11 +245,11 @@ impl crate::CoreListener for SessionGate {
             self.inner.on_speak(text);
         }
     }
-    fn on_advisor_report(&self, session_id: String, text: String) {
+    fn on_advisor_report(&self, session_id: String, notes: Vec<crate::AdvisorNote>) {
         // Chat-scoped paint: a review belongs beside the turn it reviews, so a
         // background chat's report is dropped rather than shown over another.
         if self.shown() {
-            self.inner.on_advisor_report(session_id, text);
+            self.inner.on_advisor_report(session_id, notes);
         }
     }
     fn on_config(&self, options: Vec<crate::ConfigOption>) {

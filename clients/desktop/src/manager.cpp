@@ -1449,17 +1449,28 @@ void Manager::coreOnConfig(const QString &json)
     onConfig(config);
 }
 
-void Manager::coreOnAdvisorReport(const QString &sid, const QString &text)
+void Manager::coreOnAdvisorReport(const QString &sid, const QString &notesJson)
 {
     // A review is about the TURN, not the chat: it is never put in the transcript, or it
     // would be replayed into the conversation and sent back to the model as history —
     // the advisor would end up reviewing itself. It is HELD per chat (a review takes
     // 10–40 s, so it often lands after the reader has moved on) and carries the item its
     // turn ended on, which is what a tap on it scrolls back to.
-    if (text.trimmed().isEmpty())
-        return;
+    //
+    // The payload is an array of {severity, text} (docs/ADVISOR.md): the core has already
+    // dropped acknowledgements, repeats and the seventh note, and the severity is what the
+    // band colours by.
     AdvisorReview review;
-    review.text = text;
+    const QJsonArray parsed = QJsonDocument::fromJson(notesJson.toUtf8()).array();
+    for (const QJsonValue &value : parsed) {
+        const QJsonObject note = value.toObject();
+        const QString text = note.value(QStringLiteral("text")).toString().trimmed();
+        if (text.isEmpty())
+            continue;
+        review.notes.append(qMakePair(note.value(QStringLiteral("severity")).toString(), text));
+    }
+    if (review.notes.isEmpty())
+        return;
     review.anchor = m_advisorAnchors.value(sid);
     review.at = QDateTime::currentMSecsSinceEpoch();
     QVector<AdvisorReview> &held = m_advisorReviews[sid];
@@ -1477,8 +1488,15 @@ QVariantList Manager::advisorReviews() const
     const QVector<AdvisorReview> held = m_advisorReviews.value(m_currentSessionId);
     out.reserve(held.size());
     for (const AdvisorReview &review : held) {
+        QVariantList notes;
+        for (const auto &[severity, text] : review.notes) {
+            QVariantMap note;
+            note.insert(QStringLiteral("severity"), severity);
+            note.insert(QStringLiteral("text"), text);
+            notes.append(note);
+        }
         QVariantMap row;
-        row.insert(QStringLiteral("text"), review.text);
+        row.insert(QStringLiteral("notes"), notes);
         row.insert(QStringLiteral("anchor"), review.anchor);
         row.insert(QStringLiteral("at"), review.at);
         out.append(row);
