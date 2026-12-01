@@ -541,28 +541,30 @@ impl Core {
             },
             &wire,
         );
-        let sent = crate::session::request(owner.as_ref(), "session/prompt", params)
+        let sent_err = crate::session::request(owner.as_ref(), "session/prompt", params)
             .await
-            .is_ok();
+            .err()
+            .map(|error| error.to_string());
         let text = crate::session::DispatchHost::take_summarizer_reply(self, &hidden);
-        let truncated = crate::session::request(
+        let truncated_err = crate::session::request(
             owner.as_ref(),
             "_goose/unstable/session/conversation/truncate",
             json!({ "sessionId": &wire, "truncateFrom": 0 }),
         )
         .await
-        .is_ok();
+        .err()
+        .map(|error| error.to_string());
         {
             let mut state = self.inner.state.lock();
             state.summarizer_ids.remove(&hidden);
-            if !sent || !truncated {
+            if sent_err.is_some() || truncated_err.is_some() {
                 state.summarizer_sessions.remove(&slot);
                 state.summarizer_replies.remove(&hidden);
             }
         }
-        if !sent || !truncated {
+        if sent_err.is_some() || truncated_err.is_some() {
             self.note(format!(
-                "advisor {key}: sent={sent} truncated={truncated} — cooling off"
+                "advisor {key}: prompt={sent_err:?} truncate={truncated_err:?} — cooling off"
             ));
             self.hidden_failed(&purpose);
             return;
@@ -790,16 +792,26 @@ impl Core {
             "mcpServers": [],
             "_meta": { "hidden": true },
         });
-        let Ok(reply) = crate::session::request(owner.as_ref(), "session/new", params).await
-        else {
-            self.hidden_failed(purpose);
-            return None;
+        let reply = match crate::session::request(owner.as_ref(), "session/new", params).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                // The server's own reason, not just "it did not work": a rejected mint
+                // (a cwd it will not take, a hidden session it refuses) is otherwise
+                // indistinguishable from a dead link, and the cool-off hides it.
+                self.note(format!("hidden-session {purpose}: session/new failed — {error}"));
+                self.hidden_failed(purpose);
+                return None;
+            }
         };
         let Some(wire) = reply
             .get("sessionId")
             .and_then(Value::as_str)
             .map(str::to_string)
         else {
+            self.note(format!(
+                "hidden-session {purpose}: no sessionId in reply — {}",
+                reply.to_string().chars().take(200).collect::<String>()
+            ));
             self.hidden_failed(purpose);
             return None;
         };
@@ -873,22 +885,24 @@ impl Core {
             },
             &wire,
         );
-        let sent = crate::session::request(owner.as_ref(), "session/prompt", params)
+        let sent_err = crate::session::request(owner.as_ref(), "session/prompt", params)
             .await
-            .is_ok();
+            .err()
+            .map(|error| error.to_string());
         let text = crate::session::DispatchHost::take_summarizer_reply(self, &hidden);
         // Empty the hidden session: its context must not grow turn on turn.
-        let truncated = crate::session::request(
+        let truncated_err = crate::session::request(
             owner.as_ref(),
             "_goose/unstable/session/conversation/truncate",
             json!({ "sessionId": &wire, "truncateFrom": 0 }),
         )
         .await
-        .is_ok();
+        .err()
+        .map(|error| error.to_string());
         {
             let mut state = self.inner.state.lock();
             state.summarizer_ids.remove(&hidden);
-            if !sent || !truncated {
+            if sent_err.is_some() || truncated_err.is_some() {
                 // The hidden session is unusable (the link replaced it, or its
                 // context could not be emptied): recreate it next turn — after a
                 // cool-off, or a path that keeps failing mints one per pass.
@@ -896,7 +910,10 @@ impl Core {
                 state.summarizer_replies.remove(&hidden);
             }
         }
-        if !sent || !truncated {
+        if sent_err.is_some() || truncated_err.is_some() {
+            self.note(format!(
+                "labels {key}: prompt={sent_err:?} truncate={truncated_err:?} — cooling off"
+            ));
             self.hidden_failed(&purpose);
             return;
         }

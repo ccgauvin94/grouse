@@ -6,6 +6,16 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a failed side channel says what the server said
+
+- **Every request on the side-channel path threw its error away** (`.is_ok()`), so a review
+  or a run-label pass that never reached the model could only be reported as "it did not
+  work" — the reason, which the server had already sent, was dropped on the floor. The mint
+  (`session/new`), the prompt and the truncate now keep the server's own error and put it in
+  the turn log. Verified against this box with a raw ACP probe that runs the same three calls
+  (`session/new` `_meta.hidden` → `session/prompt` → `conversation/truncate`): the server side
+  answers correctly, so a failure here is the client's to explain.
+
 ### Fixed — the advisor lost its slot to the run-labeller on every turn
 
 - **The review and the tool-run labeller shared one per-endpoint "side channel busy"
