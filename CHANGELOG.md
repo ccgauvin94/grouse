@@ -6,6 +6,39 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — the advisor's notes are filtered, and its parity plan is written down
+
+- **Emission guard.** A review is delivered as its *notes*: bullets only, with acknowledgements
+  (`LGTM`, `no issues found`, `nothing to add`), repeats, and anything past the sixth dropped.
+  A model that has nothing to say still says something, and a card carrying an acknowledgement
+  is worse than no card — it teaches the reader to dismiss the card. A review written as one
+  paragraph is kept rather than discarded for its shape. Adapted from Oh My Pi's
+  `emission-guard.ts`, which exists for the same reason.
+- **`docs/ADVISOR.md`** now owns the advisor's rationale: what it is, what Oh My Pi's is (with
+  sources), the property-by-property gap, and the phased plan — severity + delivery, read-only
+  tools, per-project review priorities, and finally mid-turn review.
+
+### Changed — the advisor is an advisor, on every turn, with only the turn in hand
+
+- **It fires at the end of every turn in a dev chat**, tool-using or not. It used to be
+  gated on the turn having at least one tool run, so a dev chat full of prose turns produced
+  no review at all — which read as "the advisor is broken" rather than "nothing to review".
+  Silence is the model's decision now (`nothing material`), not a gate's.
+- **Its context is exactly one turn, and it is told so.** A fresh hidden session per review
+  (truncated back to empty after each), carrying the user's ask, the tools the agent ran with
+  their arguments and results, and — new — **what the agent told the user**. It cannot check
+  "it works" against the turn if it cannot see the claim. Nothing from the rest of the chat
+  reaches it, by construction, not by trimming.
+- **The prompt says what it is**: the ADVISOR, not the author, with no authority and nothing
+  it writes executed. The rules it is held to are adapted from Oh My Pi's advisor prompt
+  (can1357/oh-my-pi, `prompts/advisor/system.md`), the same shape of feature: cite the file,
+  command or line; silence by default; never restate a failure the agent already saw; never
+  police scope, size or ambition; never demand backwards compatibility nobody asked for;
+  never ask for style or refactors; advise only about what it did not notice.
+- Tests pin the three properties that matter: the reply reaches the prompt, a turn with no
+  reply says so instead of inventing one, and the instructions name the one-turn boundary
+  plus the `nothing material` sentinel.
+
 ### Changed — the desktop advisor matches the phone's
 
 - **The band above the composer is always present in a dev chat**, whatever its state — the

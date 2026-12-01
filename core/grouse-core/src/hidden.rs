@@ -439,14 +439,15 @@ impl Core {
             self.note(format!(
                 "advisor {key}: dev={is_dev} runs={} {}",
                 run_ids.len(),
-                if is_dev && !run_ids.is_empty() {
-                    "reviewing"
-                } else {
-                    "skipped"
-                }
+                if is_dev { "reviewing" } else { "skipped" }
             ));
         }
-        if !enabled || !is_dev || run_ids.is_empty() {
+        // EVERY turn in a dev chat, tool-using or not: a turn that only talks can still be
+        // wrong about the ask, and skipping those made a working advisor look dead (a
+        // dev chat of prose turns produced no review at all — 2026-11-30). "nothing
+        // material" keeps the quiet turns quiet, which is the silence rule's job, not a
+        // gate's.
+        if !enabled || !is_dev {
             return;
         }
         let core = self.clone();
@@ -505,16 +506,26 @@ impl Core {
     ) {
         let store = self.store_for(&key);
         let calls = store.run_calls(&run_ids);
-        if calls.is_empty() {
-            self.note(format!(
-                "advisor {key}: no calls for {} run ids",
-                run_ids.len()
-            ));
-            self.inner.state.lock().summarizer_busy.remove(&slot);
-            return;
-        }
+        // The turn's own reply, so the review can check what the agent CLAIMED as well as
+        // what it ran. Everything said after the last user message belongs to this turn.
+        let reply = {
+            let transcript = store.transcript();
+            let mut said: Vec<&str> = transcript
+                .iter()
+                .rev()
+                .take_while(|message| message.role != "user")
+                .filter(|message| message.role == "assistant")
+                .map(|message| message.content.as_str())
+                .collect();
+            said.reverse();
+            said.join("\n\n")
+        };
         // What the user asked, because "unfinished work" is measured against it.
-        self.note(format!("advisor {key}: {} calls to review", calls.len()));
+        self.note(format!(
+            "advisor {key}: {} calls, {} chars of reply to review",
+            calls.len(),
+            reply.len()
+        ));
         let ask = store
             .transcript()
             .into_iter()
@@ -536,7 +547,7 @@ impl Core {
         let params = crate::session::prompt_params(
             &Prompt {
                 blocks: vec![PromptBlock::Text {
-                    text: crate::advisor::prompt(&ask, &calls),
+                    text: crate::advisor::prompt(&ask, &reply, &calls),
                 }],
             },
             &wire,
@@ -569,15 +580,31 @@ impl Core {
             self.hidden_failed(&purpose);
             return;
         }
-        let text = text.trim().to_string();
-        if text.is_empty() || crate::advisor::nothing_material(&text) {
-            self.note(format!("advisor {key}: nothing material ({} chars)", text.len()));
+        // Delivered as NOTES, not as whatever the model typed: empty acknowledgements,
+        // repeats and the seventh bullet are dropped here rather than drawn in the card.
+        let raw = text.trim().to_string();
+        if raw.is_empty() || crate::advisor::nothing_material(&raw) {
+            self.note(format!("advisor {key}: nothing material ({} chars)", raw.len()));
             return;
         }
-        self.note(format!("advisor {key}: {} chars", text.len()));
+        let notes = crate::advisor::notes(&raw);
+        if notes.is_empty() {
+            self.note(format!(
+                "advisor {key}: only empty notes ({} chars): {}",
+                raw.len(),
+                raw.chars().take(80).collect::<String>()
+            ));
+            return;
+        }
+        self.note(format!(
+            "advisor {key}: {} notes, {} chars (raw {})",
+            notes.len(),
+            notes.iter().map(|n| n.len()).sum::<usize>(),
+            raw.len()
+        ));
         self.inner
             .listener
-            .on_advisor_report(key, text);
+            .on_advisor_report(key, notes.join("\n"));
     }
 
     /// Ask the model for a one-line label per tool run of the turn that just

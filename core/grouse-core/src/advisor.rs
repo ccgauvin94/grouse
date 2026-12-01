@@ -32,45 +32,74 @@ const ARGS_CHARS: usize = 700;
 /// lines, so it is capped rather than trusted.
 const OUTPUT_CHARS: usize = 500;
 
+/// How much of the agent's own reply to show. Long enough for a summary with claims in it,
+/// short enough that the request stays about the turn rather than a transcript.
+const REPLY_CHARS: usize = 2_000;
+
+/// How many notes one review may carry. Six is what a reader acts on; the model is told the
+/// same number, and this is the enforcement (a seventh bullet is dropped, not shown).
+const MAX_NOTES: usize = 6;
+
 /// How many calls one review covers. A turn can loop for dozens of steps; a review
 /// of the first N is worth more than a request the model truncates itself.
 const MAX_CALLS: usize = 24;
 
-/// The opening: what this is, and the register it must answer in.
+/// Who the reviewer is, and the register it answers in.
 ///
-/// Load-bearing wording: without "not a summary" the model narrates the changes
-/// back; without "nothing material" it invents concerns to seem useful; the
-/// "no praise" line exists because "the code is well structured" is the single
-/// most common useless line a reviewing model writes.
+/// Framed as an ADVISOR on purpose: a "reviewer" reads as an authority signing off, and a
+/// second opinion that believes it is the authority starts policing scope and style. The
+/// silence rule and the "nothing material" sentinel are load-bearing — without them the
+/// model invents concerns to seem useful, which trains the reader to ignore it.
+///
+/// Several rules are lifted from Oh My Pi's advisor prompt (can1357/oh-my-pi,
+/// `packages/coding-agent/src/prompts/advisor/system.md`), which is the same shape of
+/// feature — a second model watching one agent turn — and had already paid for these
+/// lessons: never restate what the agent already knows, never police scope or ambition,
+/// never demand backwards compatibility nobody asked for, cite evidence or stay silent.
 const INSTRUCTIONS: &str = "\
-You are reviewing the work of an agent that just finished a turn in a coding session. \
-You are a second opinion, not the author: the agent cannot see your reply, and nobody \
-will act on it automatically.
+You are the ADVISOR for an agent working in a coding session. You are not the author and \
+you have no authority: the agent cannot see this, nothing you write is executed, and the \
+user reads it as a second opinion on the turn that just ended.
 
-You get the user's request, then the tools the agent ran and what they returned.
+You see exactly ONE turn: what the user asked, the tools the agent ran and what they \
+returned, and what the agent told the user. You do not see the rest of the conversation, \
+and you must not assume anything from beyond it.
 
-Answer as a reviewer of the CHANGES, in at most six short bullets. Say what is WRONG or \
-risky, in this order of importance:
-- a defect: logic errors, wrong conditions, off-by-one, unhandled failure, a broken edit
-- a missed case: input, state or platform the change does not handle, a caller left behind
-- a risk: destructive or irreversible action, a secret or a path that should not be there
-- unfinished work: a TODO left in place, a piece of the request evidently not done
+Say what the turn got wrong or left undone, in at most six short bullets, most important \
+first:
+- a defect: a logic error, a wrong condition, an off-by-one, an unhandled failure, a broken edit
+- a missed case: an input, state or platform the change does not handle; a caller left behind
+- a risk: a destructive or irreversible action, a secret, a path that should not be there
+- an unsupported claim: the reply says it works and nothing in the turn shows that it does
+- unfinished work: a TODO left in place, part of the request evidently not done
 
-Rules:
-- Quote the file or the command you mean. \"`shell`: `rm -rf build` runs unconditionally\" \
-is useful; \"consider error handling\" is not.
+How to write it:
+- Cite what you mean: the file, the command, the line of the reply. \"`shell`: `rm -rf build` \
+runs unconditionally\" is useful; \"consider error handling\" is not.
+- SILENCE IS THE DEFAULT. If the turn looks sound, reply with exactly: nothing material
+  A review padded with maybes teaches the reader to ignore reviews.
 - No praise, no summary of what the agent did, no restating the request, no preamble.
-- Do not propose a refactor, a rename or a style change unless it is the defect.
-- If the work looks correct and complete, reply with exactly: nothing material
+- Never ask for a refactor, a rename, formatting or a style change. The linter owns those.
+- Never object to a change being large, or to a plan evolving: size alone is not a defect. \
+Object when an explicit instruction was not followed, or when the work touches something the \
+user did not ask about.
+- Never require backwards compatibility, a deprecation path or a migration shim unless this \
+turn's request asked for one.
+- Do not repeat what the agent already knows: a failing test it ran, an error it quoted, a \
+diagnostic it saw. Advise about what it did not notice.
+- You cannot run anything. When something is only settled by looking, name the file or the \
+command that would settle it, inside the same bullet.
 ";
 
-/// The prompt for one turn's review.
+/// The prompt for one turn's review: the ask, the tools, and what the agent told the user.
 ///
-/// `ask` is what the user asked for (it is what "unfinished work" is measured
-/// against), and `calls` is the turn's tool calls in order.
-pub(crate) fn prompt(ask: &str, calls: &[ToolCall]) -> String {
+/// `ask` is what the user asked for ("unfinished work" is measured against it), `calls` is
+/// the turn's tool calls in order, and `reply` is the agent's own answer for that turn — a
+/// review that cannot see what the agent CLAIMED cannot check the claims, and "it says it
+/// works" with nothing behind it is the most common thing worth flagging.
+pub(crate) fn prompt(ask: &str, reply: &str, calls: &[ToolCall]) -> String {
     let mut s = String::from(INSTRUCTIONS);
-    s.push_str("\n## The request\n");
+    s.push_str("\n## What the user asked\n");
     if ask.trim().is_empty() {
         // A turn with no visible ask (a queued prompt drained after another turn,
         // a resume) still has tools to review; saying so is better than an empty
@@ -82,10 +111,9 @@ pub(crate) fn prompt(ask: &str, calls: &[ToolCall]) -> String {
     }
     s.push_str("\n## What the agent ran\n");
     if calls.is_empty() {
-        // Nothing to review is a legitimate outcome, and saying it plainly stops
-        // the model inventing a change set from the request alone.
+        // A turn that ran nothing is still reviewable (it made a CLAIM, and the claim may
+        // not hold). Saying so plainly stops the model inventing a change set.
         s.push_str("(no tools ran this turn)\n");
-        return s;
     }
     for (i, call) in calls.iter().take(MAX_CALLS).enumerate() {
         s.push_str(&format!(
@@ -106,6 +134,15 @@ pub(crate) fn prompt(ask: &str, calls: &[ToolCall]) -> String {
             "\n({} later calls of this turn are not shown)\n",
             calls.len() - MAX_CALLS
         ));
+    }
+    s.push_str("\n## What the agent told the user\n");
+    if reply.trim().is_empty() {
+        // A turn that ended without prose (a tool-only step, an error) still gets reviewed:
+        // saying so is better than an empty heading the model has to interpret.
+        s.push_str("(the turn produced no reply text)\n");
+    } else {
+        s.push_str(&clip(reply.trim(), REPLY_CHARS));
+        s.push('\n');
     }
     s
 }
@@ -143,6 +180,94 @@ pub(crate) fn nothing_material(reply: &str) -> bool {
     t.eq_ignore_ascii_case("nothing material")
 }
 
+/// Split a review into the notes it is made of, dropping the ones that say nothing.
+///
+/// A model asked for silence still emits "LGTM", "no issues found", a bullet that only
+/// restates the request, and the same bullet twice. Delivered as-is those teach the reader
+/// to dismiss the card, which is the opposite of the point — Oh My Pi runs exactly this
+/// filter (`emission-guard.ts`) over its notes for that reason. Cap and de-duplication are
+/// here too: the prompt asks for at most six, and a model that ignores that should not get
+/// to decide how much of the screen it takes.
+pub(crate) fn notes(reply: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    // Whether the reply was WRITTEN as bullets: set from the raw line, before the empty ones
+    // are dropped. A reply that used the shape and said nothing ("- Nothing to add") must stay
+    // silent; the prose fallback below is for a reply that never used it.
+    let mut saw_marker = false;
+    for raw in reply.lines() {
+        let line = raw.trim();
+        // Bullets arrive as "- x", "* x", "1. x" or plain lines; the marker carries no
+        // meaning once the review is prose, so strip it.
+        let unmarked = line
+            .trim_start_matches(['-', '*', '•'])
+            .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')')
+            .trim();
+        if unmarked.len() != line.len() {
+            saw_marker = true;
+        }
+        let line = unmarked;
+        if line.is_empty() || content_free(line) {
+            continue;
+        }
+        let key = fingerprint(line);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        out.push(line.to_string());
+        if out.len() >= MAX_NOTES {
+            break;
+        }
+    }
+    // A model that answered in one paragraph and used no markers still reviewed the turn;
+    // drop it only if it is an acknowledgement. Silence is the model's call, not the
+    // formatter's.
+    if out.is_empty() && !saw_marker {
+        let whole = reply.trim();
+        if !whole.is_empty() && !content_free(whole) && !nothing_material(whole) {
+            out.push(whole.to_string());
+        }
+    }
+    out
+}
+
+/// A note that says nothing, however it is spelled. Compared on letters and digits only, so
+/// "LGTM." and "lgtm" are the same non-note.
+pub(crate) fn content_free(note: &str) -> bool {
+    let t = note
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect::<String>()
+        .trim()
+        .to_lowercase();
+    matches!(
+        t.as_str(),
+        "lgtm"
+            | "lgtm nothing else"
+            | "looks good"
+            | "looks good to me"
+            | "nothing to add"
+            | "nothing to flag"
+            | "nothing material"
+            | "no issues"
+            | "no concerns"
+            | "no issues found"
+            | "no problems found"
+            | "all good"
+    )
+}
+
+/// What makes two notes "the same" for the purposes of dropping the second: case, spacing and
+/// trailing punctuation removed. Not a semantic comparison — a paraphrase gets through, and
+/// that is fine.
+fn fingerprint(note: &str) -> String {
+    note.chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
+}
+
 /// Collapse whitespace and cut to `max` chars, marking the cut. Newlines inside an
 /// argument or a result are noise once it is quoted in a prompt: they double the
 /// request without adding meaning.
@@ -177,6 +302,7 @@ mod tests {
     fn the_prompt_carries_the_ask_and_the_calls_in_order() {
         let p = prompt(
             "add a retry to the fetch",
+            "Added the retry; test passes.",
             &[
                 call("edit", r#"{"path":"/w/a.rs","old":"x","new":"y"}"#, "done"),
                 call("shell", r#"{"command":"cargo test"}"#, "3 passed"),
@@ -192,20 +318,45 @@ mod tests {
 
     #[test]
     fn a_turn_with_no_tools_says_so_rather_than_leaving_it_blank() {
-        let p = prompt("what time is it", &[]);
+        let p = prompt("what time is it", "It is 14:05.", &[]);
         assert!(p.contains("(no tools ran this turn)"));
     }
 
     #[test]
     fn a_missing_ask_is_stated_not_invented() {
-        let p = prompt("   ", &[call("shell", "ls", "")]);
+        let p = prompt("   ", "listed it", &[call("shell", "ls", "")]);
         assert!(p.contains("(not available for this turn)"));
+    }
+
+    #[test]
+    fn the_prompt_carries_what_the_agent_told_the_user() {
+        let p = prompt("add a retry", "Added the retry; the suite passes.", &[]);
+        assert!(p.contains("What the agent told the user"));
+        assert!(p.contains("Added the retry; the suite passes."));
+        // A turn that ran nothing is still reviewable: it made a claim.
+        assert!(p.contains("(no tools ran this turn)"));
+    }
+
+    #[test]
+    fn a_turn_without_a_reply_says_so_rather_than_inventing_one() {
+        let p = prompt("go", "   ", &[]);
+        assert!(p.contains("(the turn produced no reply text)"));
+    }
+
+    #[test]
+    fn the_prompt_is_the_one_turn_and_says_so() {
+        // The review's context is one turn by CONSTRUCTION (a fresh hidden session,
+        // truncated after use); the instructions have to say that, or the model assumes a
+        // conversation it cannot see and hedges.
+        let p = prompt("ask", "reply", &[]);
+        assert!(p.contains("exactly ONE turn"));
+        assert!(p.contains("nothing material"));
     }
 
     #[test]
     fn long_arguments_and_results_are_clipped() {
         let long = "x".repeat(5_000);
-        let p = prompt("do it", &[call("write", &long, &long)]);
+        let p = prompt("do it", "", &[call("write", &long, &long)]);
         assert!(p.len() < 4_000, "a big write must not paste a whole file: {}", p.len());
         assert!(p.contains('…'));
     }
@@ -215,8 +366,43 @@ mod tests {
         let calls: Vec<ToolCall> = (0..MAX_CALLS + 3)
             .map(|i| call(&format!("tool{i}"), "{}", ""))
             .collect();
-        let p = prompt("go", &calls);
+        let p = prompt("go", "done", &calls);
         assert!(p.contains("3 later calls of this turn are not shown"));
+    }
+
+    #[test]
+    fn a_prose_answer_is_kept_rather_than_discarded_for_its_shape() {
+        // The prompt asks for bullets; a model that ignored that and wrote a sentence still
+        // reviewed the turn, and dropping it would read as "nothing material".
+        let got = notes("The retry loop cannot terminate on a 5xx response.");
+        assert_eq!(got, vec!["The retry loop cannot terminate on a 5xx response."]);
+    }
+
+    #[test]
+    fn empty_acknowledgements_never_become_notes() {
+        assert!(notes("LGTM").is_empty());
+        assert!(notes("  No issues found.  ").is_empty());
+        assert!(notes("- Nothing to add\n* Looks good to me.").is_empty());
+        // A real note beside a padded one keeps only the real one.
+        assert_eq!(
+            notes("LGTM\n- `a.rs`: the retry loop cannot terminate on 5xx\n"),
+            vec!["`a.rs`: the retry loop cannot terminate on 5xx".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_repeated_note_is_shown_once_and_the_cap_holds() {
+        let reply = "- the same thing\n- The same thing.\n- two\n- three\n- four\n- five\n- six\n- seven\n";
+        let got = notes(reply);
+        assert_eq!(got[0], "the same thing");
+        assert_eq!(got.iter().filter(|n| n.eq_ignore_ascii_case("the same thing")).count(), 1);
+        assert_eq!(got.len(), MAX_NOTES);
+        assert_eq!(got.last().unwrap(), "six");
+    }
+
+    #[test]
+    fn bullet_markers_and_numbering_are_stripped() {
+        assert_eq!(notes("1. first\n2) second\n* third"), vec!["first", "second", "third"]);
     }
 
     #[test]
