@@ -36,6 +36,10 @@ const OUTPUT_CHARS: usize = 500;
 /// short enough that the request stays about the turn rather than a transcript.
 const REPLY_CHARS: usize = 2_000;
 
+/// How much of a project/operator review-priorities document to carry. Enough for a page of
+/// rules; past that the request is mostly policy and the turn stops being the subject.
+const RULES_CHARS: usize = 2_500;
+
 /// How many notes one review may carry. Six is what a reader acts on; the model is told the
 /// same number, and this is the enforcement (a seventh bullet is dropped, not shown).
 const MAX_NOTES: usize = 6;
@@ -144,8 +148,32 @@ look, name the file or the command that would settle it, inside the same bullet.
 /// the turn's tool calls in order, and `reply` is the agent's own answer for that turn — a
 /// review that cannot see what the agent CLAIMED cannot check the claims, and "it says it
 /// works" with nothing behind it is the most common thing worth flagging.
-pub(crate) fn prompt(ask: &str, reply: &str, calls: &[ToolCall]) -> String {
+pub(crate) fn prompt(
+    ask: &str,
+    reply: &str,
+    calls: &[ToolCall],
+    rules: &str,
+    cwd: &str,
+) -> String {
     let mut s = String::from(INSTRUCTIONS);
+    // Project priorities, when the operator or the repository has any. Above the turn, because
+    // it is the lens the turn is read through — Oh My Pi's `WATCHDOG.md` does the same, for the
+    // same reason: standards a cheap executor never opens are exactly what a reviewer should be
+    // holding the work against.
+    if !rules.trim().is_empty() {
+        s.push_str("\n## Review priorities (from the operator and the project)\n");
+        s.push_str(&clip(rules.trim(), RULES_CHARS));
+        s.push_str("\nApply these BEFORE your own judgement, and cite the rule a note rests on.\n");
+    }
+    if !cwd.trim().is_empty() {
+        s.push_str("\n## Where this ran\n");
+        s.push_str(&format!(
+            "The session's working directory is `{}`. If `.grouse/ADVISOR.md` exists there, or \
+in a parent directory up to the top of the repository, read it before you decide: it carries \
+this project's review priorities. Say nothing if there is none.\n",
+            cwd.trim()
+        ));
+    }
     s.push_str("\n## What the user asked\n");
     if ask.trim().is_empty() {
         // A turn with no visible ask (a queued prompt drained after another turn,
@@ -380,6 +408,8 @@ mod tests {
                 call("edit", r#"{"path":"/w/a.rs","old":"x","new":"y"}"#, "done"),
                 call("shell", r#"{"command":"cargo test"}"#, "3 passed"),
             ],
+            "",
+            "",
         );
         assert!(p.contains("add a retry to the fetch"));
         let edit = p.find("1. edit").expect("first call");
@@ -391,19 +421,19 @@ mod tests {
 
     #[test]
     fn a_turn_with_no_tools_says_so_rather_than_leaving_it_blank() {
-        let p = prompt("what time is it", "It is 14:05.", &[]);
+        let p = prompt("what time is it", "It is 14:05.", &[], "", "");
         assert!(p.contains("(no tools ran this turn)"));
     }
 
     #[test]
     fn a_missing_ask_is_stated_not_invented() {
-        let p = prompt("   ", "listed it", &[call("shell", "ls", "")]);
+        let p = prompt("   ", "listed it", &[call("shell", "ls", "")], "", "");
         assert!(p.contains("(not available for this turn)"));
     }
 
     #[test]
     fn the_prompt_carries_what_the_agent_told_the_user() {
-        let p = prompt("add a retry", "Added the retry; the suite passes.", &[]);
+        let p = prompt("add a retry", "Added the retry; the suite passes.", &[], "", "");
         assert!(p.contains("What the agent told the user"));
         assert!(p.contains("Added the retry; the suite passes."));
         // A turn that ran nothing is still reviewable: it made a claim.
@@ -412,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_turn_without_a_reply_says_so_rather_than_inventing_one() {
-        let p = prompt("go", "   ", &[]);
+        let p = prompt("go", "   ", &[], "", "");
         assert!(p.contains("(the turn produced no reply text)"));
     }
 
@@ -432,8 +462,38 @@ mod tests {
     }
 
     #[test]
+    fn project_priorities_are_carried_above_the_turn() {
+        let p = prompt(
+            "add a retry",
+            "done",
+            &[],
+            "- Flag unwraps in library code.\n- Ignore formatting.",
+            "/home/colin/dev/grouse",
+        );
+        assert!(p.contains("Review priorities"));
+        assert!(p.contains("Flag unwraps in library code."));
+        assert!(p.contains("cite the rule"));
+        // The priorities come BEFORE the turn: they are the lens, not an appendix.
+        assert!(
+            p.find("Review priorities").unwrap() < p.find("What the user asked").unwrap(),
+            "priorities precede the turn"
+        );
+        // And the advisor is pointed at the project's own file, by absolute path.
+        assert!(p.contains("Where this ran"));
+        assert!(p.contains("/home/colin/dev/grouse"));
+        assert!(p.contains(".grouse/ADVISOR.md"));
+    }
+
+    #[test]
+    fn no_rules_and_no_cwd_adds_no_empty_sections() {
+        let p = prompt("ask", "reply", &[], "", "");
+        assert!(!p.contains("Review priorities"));
+        assert!(!p.contains("Where this ran"));
+    }
+
+    #[test]
     fn the_prompt_grants_verification_without_granting_actions() {
-        let p = prompt("run the tests", "all green", &[]);
+        let p = prompt("run the tests", "all green", &[], "", "");
         assert!(p.contains("VERIFY"));
         assert!(p.contains("three"));
         // The line that keeps a reviewer from turning into an actor.
@@ -446,7 +506,7 @@ mod tests {
         // The review's context is one turn by CONSTRUCTION (a fresh hidden session,
         // truncated after use); the instructions have to say that, or the model assumes a
         // conversation it cannot see and hedges.
-        let p = prompt("ask", "reply", &[]);
+        let p = prompt("ask", "reply", &[], "", "");
         assert!(p.contains("exactly ONE turn"));
         assert!(p.contains("nothing material"));
     }
@@ -454,7 +514,7 @@ mod tests {
     #[test]
     fn long_arguments_and_results_are_clipped() {
         let long = "x".repeat(5_000);
-        let p = prompt("do it", "", &[call("write", &long, &long)]);
+        let p = prompt("do it", "", &[call("write", &long, &long)], "", "");
         // Measure the turn's own section, not the whole prompt: the instructions grow, the
         // promise is that a 5 KB argument cannot become 5 KB of request.
         let section = &p[p.find("## What the agent ran").expect("section")..];
@@ -471,7 +531,7 @@ mod tests {
         let calls: Vec<ToolCall> = (0..MAX_CALLS + 3)
             .map(|i| call(&format!("tool{i}"), "{}", ""))
             .collect();
-        let p = prompt("go", "done", &calls);
+        let p = prompt("go", "done", &calls, "", "");
         assert!(p.contains("3 later calls of this turn are not shown"));
     }
 

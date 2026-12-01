@@ -6,6 +6,18 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — the advisor reads the project's review priorities
+
+- **`GROUSE_ADVISOR_RULES`** (the chat's goose config) is read by the core and placed ABOVE the
+  turn in the review prompt: operator-level priorities for every dev chat on that server. Capped
+  at 2,500 characters, and absent means no section at all.
+- **`.grouse/ADVISOR.md`** in the session's working directory, or any parent up to the repository
+  root, is read by the advisor itself — the cwd is the *server's* filesystem, so our disk is
+  never consulted and a peer chat reads the peer's rules. Notes must cite the rule they rest on,
+  which is what makes a project policy checkable instead of taste. Oh My Pi's `WATCHDOG.md` does
+  the same job for the same reason.
+- `docs/ADVISOR.md` phase 3 is done. What is left is phase 4: mid-turn review.
+
 ### Added — the advisor may look before it speaks, and cannot act
 
 - **Verification, not action.** The advisor is told it may check a suspicion — read, search,

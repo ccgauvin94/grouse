@@ -521,11 +521,6 @@ impl Core {
             said.join("\n\n")
         };
         // What the user asked, because "unfinished work" is measured against it.
-        self.note(format!(
-            "advisor {key}: {} calls, {} chars of reply to review",
-            calls.len(),
-            reply.len()
-        ));
         let ask = store
             .transcript()
             .into_iter()
@@ -533,6 +528,17 @@ impl Core {
             .find(|message| message.role == "user")
             .map(|message| message.content)
             .unwrap_or_default();
+        // Review priorities are per SERVER and per PROJECT: an operator document read from the
+        // chat's own goose, plus the project's `.grouse/ADVISOR.md` (which the advisor reads
+        // itself, because the cwd is that server's filesystem, not ours).
+        let rules = self.read_config(&owner, ADVISOR_RULES_KEY).await.unwrap_or_default();
+        let cwd = owner.session_cwd(&key).unwrap_or_default();
+        self.note(format!(
+            "advisor {key}: {} calls, {} chars of reply, {} chars of rules, cwd={cwd}",
+            calls.len(),
+            reply.len(),
+            rules.len()
+        ));
         let purpose = slot.clone();
         let Some((hidden, wire)) = self.hidden_session(&owner, &key, &slot, &purpose).await
         else {
@@ -547,7 +553,7 @@ impl Core {
         let params = crate::session::prompt_params(
             &Prompt {
                 blocks: vec![PromptBlock::Text {
-                    text: crate::advisor::prompt(&ask, &reply, &calls),
+                    text: crate::advisor::prompt(&ask, &reply, &calls, &rules, &cwd),
                 }],
             },
             &wire,

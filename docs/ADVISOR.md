@@ -100,10 +100,21 @@ logged. Without that, a tool needing approval parks forever — the request is o
 a DISPLAYED chat, and `session/prompt` has no timeout, so one risky call would have wedged the
 review for the life of the process. A reviewer that cannot look says less; it does not hang.
 
-**Phase 3 — per-project review priorities.**
-A doc that shapes what the advisor watches for, read from the session's cwd (`.grouse/ADVISOR.md`
-and the same walk OMP uses), appended to the prompt. Read through the peer, not the local disk:
-the cwd is the *server's* filesystem.
+**Phase 3 — review priorities, operator and project** (DONE).
+Two sources, deliberately different mechanisms:
+
+- **`GROUSE_ADVISOR_RULES`** in the chat's goose config: free text read by the core
+  (`_goose/unstable/config/read`, like the model pin) and placed ABOVE the turn in the prompt —
+  the lens the turn is read through, not an appendix. Operator-level: it applies to every dev
+  chat on that server.
+- **`.grouse/ADVISOR.md`** in the session's cwd, or any parent up to the repository root: the
+  advisor reads it itself, because that filesystem is the SERVER's, not the client's. The prompt
+  names the absolute cwd and asks for the file; nothing on our disk is consulted, so a peer chat
+  reads the peer's rules and a main-wire chat reads the container's.
+
+Both are capped (2,500 chars of operator rules) and both are optional: with neither, the prompt
+has no extra section at all. Notes are asked to cite the rule they rest on, which is what makes
+a project policy checkable rather than a matter of taste.
 
 **Phase 4 — mid-turn review** (the actual parity risk, and the biggest).
 Feed the turn's deltas to the advisor as they stream (batched, like the run-labeller's

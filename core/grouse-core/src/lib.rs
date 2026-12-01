@@ -887,6 +887,10 @@ pub const ADVISOR_MODEL_KEY: &str = "GROUSE_ADVISOR_MODEL";
 /// model pinned without its provider is resolved against whatever provider the hidden
 /// session already has — which is why setting both is the reliable shape.
 pub const ADVISOR_PROVIDER_KEY: &str = "GROUSE_ADVISOR_PROVIDER";
+/// Operator review priorities for the dev-session advisor: free text, read from the chat's own
+/// goose and put ABOVE the turn in the review prompt (docs/ADVISOR.md). A project keeps its own
+/// in `.grouse/ADVISOR.md`, which the advisor reads itself.
+pub const ADVISOR_RULES_KEY: &str = "GROUSE_ADVISOR_RULES";
 
 /// How many trailing messages ONE backfill page asks the wire for. Pages are
 /// bounded so a scroll-back never waits on a whole transcript, and so a slow
