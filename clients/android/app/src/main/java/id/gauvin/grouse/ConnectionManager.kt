@@ -1407,10 +1407,30 @@ class ConnectionManager private constructor(context: Context) {
      *  it cannot read the transcript itself to learn which turn it was about. */
     private val advisorAnchors = mutableMapOf<String, Long>()
 
-    /** Retire the review the card is showing; the next one becomes the card. */
-    fun dismissAdvisorReview(session: String) {
-        val held = advisorReviews[session] ?: return
-        if (held.size <= 1) advisorReviews.remove(session) else advisorReviews[session] = held.drop(1)
+    /** Every note held for a chat, newest first, de-duplicated and capped — what the card
+     *  draws. A turn can produce a live note AND a post-turn review, and the card is the only
+     *  surface now (the reviews dialog is gone), so it shows the union rather than hiding the
+     *  older ones behind the newest. */
+    fun advisorNotes(session: String?, limit: Int = 8): List<AdvisorNote> {
+        val held = session?.let { advisorReviews[it] }.orEmpty()
+        val out = ArrayList<AdvisorNote>(limit)
+        val seen = HashSet<String>()
+        for (review in held) {
+            for (note in review.notes) {
+                if (seen.add("${note.severity}\u0000${note.text}")) out.add(note)
+                if (out.size == limit) return out
+            }
+        }
+        return out
+    }
+
+    /** The row the card's newest review is about, for tap-to-jump. */
+    fun advisorAnchor(session: String?): Long? =
+        session?.let { advisorReviews[it] }?.firstOrNull()?.anchor
+
+    /** Retire every note held for the chat: the card is a readout, not an inbox. */
+    fun dismissAdvisorReviews(session: String) {
+        advisorReviews.remove(session)
     }
     /** Outbound image rescale (CONTRACT §8.1). Core policy, app toggle. */
     fun setRescaleImages(v: Boolean) { store.rescaleImages = v; core.setImageRescale(v) }

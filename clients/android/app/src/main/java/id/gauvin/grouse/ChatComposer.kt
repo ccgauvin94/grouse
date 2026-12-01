@@ -224,31 +224,18 @@ internal fun ChatComposer(
                     }
                 }
 
-                // In a DEV chat the advisor's surface is ALWAYS here, whatever its state.
-                // A card that only exists once a review has landed made a working advisor
-                // look exactly like a broken one: the review races the reader, and "nothing
-                // material" is silent by design — a dozen reviews in, no card was ever seen
-                // (2026-11-30). So the card's own text is the answer: a review, "off", or
-                // "waiting for a turn that does something". Reviews also collect in a
-                // dialog, because a card holds one and each names the turn it advises.
+                // In a DEV chat the advisor's card is ALWAYS here, whatever its state: the
+                // notes held for this chat (a turn's live note and its post-turn review are the
+                // same card), or "on"/"off". No dialog: the card carries every note.
                 val reviewSession = cm.currentSession.value
                 if (reviewSession != null && cm.devChat) {
-                    val reviews = cm.advisorReviews[reviewSession]
-                    var showAllReviews by remember(reviewSession) { mutableStateOf(false) }
                     AdvisorCard(
-                        reviews = reviews,
+                        notes = cm.advisorNotes(reviewSession),
+                        anchor = cm.advisorAnchor(reviewSession),
                         advisorOn = cm.store.advisor,
                         onJumpTo = onJumpTo,
-                        onDismiss = { cm.dismissAdvisorReview(reviewSession) },
-                        onOpenAll = { showAllReviews = true },
+                        onDismiss = { cm.dismissAdvisorReviews(reviewSession) },
                     )
-                    if (showAllReviews && reviews != null) {
-                        AdvisorReviewsDialog(
-                            reviews = reviews,
-                            onJumpTo = onJumpTo,
-                            onDismiss = { showAllReviews = false },
-                        )
-                    }
                 }
 
                 // Composer modelled on Claude's: ONE rounded, outlined container holding the text

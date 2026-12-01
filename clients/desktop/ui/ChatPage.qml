@@ -2592,8 +2592,7 @@ Kirigami.Page {
         Rectangle {
             id: advisorCard
             Layout.fillWidth: true
-            readonly property var reviews: Mgr.advisorReviews
-            readonly property var newest: reviews.length > 0 ? reviews[0] : null
+            readonly property var notes: Mgr.advisorNotes
             readonly property bool showing: Mgr.devChat
             visible: showing
             implicitHeight: showing ? advisorCol.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
@@ -2601,7 +2600,7 @@ Kirigami.Page {
 
             /// Take the transcript to the turn a review advises. −1 means that turn is no
             /// longer in the window (older than what is loaded), so nothing moves.
-            function jumpToReview(index) {
+            function jumpToNote(index) {
                 const row = Mgr.advisorRowAt(index)
                 if (row >= 0)
                     list.positionViewAtIndex(row, ListView.Center)
@@ -2646,29 +2645,19 @@ Kirigami.Page {
                         // Not the text itself: that stays selectable, and a tap there is a
                         // selection gesture, not a navigation one.
                         TapHandler {
-                            enabled: advisorCard.newest !== null
-                            onTapped: advisorCard.jumpToReview(0)
+                            enabled: advisorCard.notes.length > 0
+                            onTapped: advisorCard.jumpToNote(0)
                         }
                     }
-                    // More than one review waiting: the rest live behind this count.
                     Controls.ToolButton {
-                        visible: advisorCard.reviews.length > 1
-                        text: advisorCard.reviews.length.toString()
-                        display: Controls.AbstractButton.TextBesideIcon
-                        implicitHeight: Kirigami.Units.iconSizes.small
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Every review held for this chat")
-                        onClicked: advisorReviewsDialog.open()
-                    }
-                    Controls.ToolButton {
-                        visible: advisorCard.newest !== null
+                        visible: advisorCard.notes.length > 0
                         icon.name: "window-close"
                         display: Controls.AbstractButton.IconOnly
                         implicitWidth: Kirigami.Units.iconSizes.small
                         implicitHeight: Kirigami.Units.iconSizes.small
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Dismiss this review")
-                        onClicked: Mgr.dismissAdvisorReview()
+                        onClicked: Mgr.dismissAdvisorReviews()
                     }
                 }
                 // The notes, each with its severity: `blocker` is the line to act on first, so
@@ -2676,7 +2665,7 @@ Kirigami.Page {
                 // push the composer off the screen.
                 Controls.ScrollView {
                     Layout.fillWidth: true
-                    visible: advisorCard.newest !== null
+                    visible: advisorCard.notes.length > 0
                     Layout.preferredHeight: Math.min(advisorNotes.implicitHeight,
                                                      Kirigami.Units.gridUnit * 9)
                     clip: true
@@ -2686,7 +2675,7 @@ Kirigami.Page {
                         width: advisorCard.width - Kirigami.Units.largeSpacing * 2
                         spacing: 2
                         Repeater {
-                            model: advisorCard.newest !== null ? advisorCard.newest.notes : []
+                            model: advisorCard.notes
                             delegate: RowLayout {
                                 required property var modelData
                                 Layout.fillWidth: true
@@ -2715,7 +2704,7 @@ Kirigami.Page {
                 }
                 Controls.Label {
                     Layout.fillWidth: true
-                    visible: advisorCard.newest === null
+                    visible: advisorCard.notes.length === 0
                     wrapMode: Text.Wrap
                     color: Kirigami.Theme.disabledTextColor
                     font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
@@ -3051,114 +3040,6 @@ Kirigami.Page {
     // The core's pin refusal is terminal for that dial: reconnecting with the
     // OLD pin would be refused again. The only way forward is a deliberate
     // clear, and the copy says why the user must check the card elsewhere first.
-    /// Every review held for this chat, newest first. Tapping one goes back to the turn it
-    /// advises and closes this; the band above the composer only has room for one.
-    Controls.Dialog {
-        id: advisorReviewsDialog
-        parent: Overlay.overlay
-        title: qsTr("Advisor")
-        modal: true
-        closePolicy: Controls.Popup.CloseOnEscape
-        width: Math.min(560, Math.max(320, page.width - 32))
-        height: Math.min(560, 120 + reviewsColumn.implicitHeight)
-        padding: Kirigami.Units.largeSpacing
-
-        contentItem: ColumnLayout {
-            id: reviewsColumn
-            spacing: Kirigami.Units.smallSpacing
-
-            Controls.Label {
-                Layout.fillWidth: true
-                visible: Mgr.advisorReviews.length === 0
-                wrapMode: Text.Wrap
-                color: Kirigami.Theme.disabledTextColor
-                text: qsTr("No reviews held for this chat yet.")
-            }
-
-            ListView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 20)
-                clip: true
-                spacing: Kirigami.Units.smallSpacing
-                model: Mgr.advisorReviews
-                ScrollBar.vertical: Controls.ScrollBar { }
-
-                delegate: Rectangle {
-                    required property int index
-                    required property var modelData
-                    width: ListView.view.width
-                    height: reviewCol.implicitHeight + Kirigami.Units.smallSpacing * 2
-                    radius: Kirigami.Units.smallSpacing
-                    color: reviewMouse.containsMouse
-                           ? Kirigami.Theme.highlightColor
-                           : Kirigami.Theme.alternateBackgroundColor
-
-                    ColumnLayout {
-                        id: reviewCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: Kirigami.Units.smallSpacing
-                        spacing: 2
-
-                        Controls.Label {
-                            Layout.fillWidth: true
-                            text: new Date(modelData.at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
-                            font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.8))
-                            color: Kirigami.Theme.disabledTextColor
-                            renderType: Text.NativeRendering
-                        }
-                        Repeater {
-                            model: modelData.notes
-                            delegate: RowLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                spacing: Kirigami.Units.smallSpacing
-                                Controls.Label {
-                                    text: String(modelData.severity || "").toUpperCase()
-                                    font.bold: true
-                                    font.pixelSize: Math.max(9, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.75))
-                                    color: modelData.severity === "blocker"
-                                           ? Kirigami.Theme.negativeTextColor
-                                           : modelData.severity === "nit"
-                                             ? Kirigami.Theme.disabledTextColor
-                                             : Kirigami.Theme.highlightColor
-                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 3
-                                    renderType: Text.NativeRendering
-                                }
-                                Controls.Label {
-                                    Layout.fillWidth: true
-                                    text: modelData.text
-                                    wrapMode: Text.Wrap
-                                    maximumLineCount: 3
-                                    elide: Text.ElideRight
-                                    font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
-                                }
-                            }
-                        }
-                    }
-
-                    MouseArea {
-                        id: reviewMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            advisorCard.jumpToReview(index)
-                            advisorReviewsDialog.close()
-                        }
-                    }
-                }
-            }
-
-            Controls.Button {
-                Layout.alignment: Qt.AlignRight
-                text: qsTr("Close")
-                onClicked: advisorReviewsDialog.close()
-            }
-        }
-    }
-
     Controls.Dialog {
         id: pinRefusalDialog
         parent: Overlay.overlay

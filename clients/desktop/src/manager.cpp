@@ -19,6 +19,10 @@
 /// How many of a chat's advisor reviews are kept for the popup. A dev chat can review every
 /// turn; the newest twenty are what anyone would read back.
 constexpr int kMaxAdvisorReviews = 20;
+
+/// How many notes one band shows. A turn's live notes plus its review can be a handful; past
+/// this the card is taller than the composer it sits above.
+constexpr int kMaxAdvisorNotes = 8;
 #include <QDebug>
 #include <QCryptographicHash>
 #include <QScopeGuard>
@@ -1509,27 +1513,50 @@ QVariantList Manager::advisorReviews() const
     return out;
 }
 
-void Manager::dismissAdvisorReview()
+QVariantList Manager::advisorNotes() const
+{
+    QVariantList out;
+    if (m_currentSessionId.isEmpty())
+        return out;
+    QSet<QString> seen;
+    for (const AdvisorReview &review : m_advisorReviews.value(m_currentSessionId)) {
+        for (const auto &[severity, text] : review.notes) {
+            const QString key = severity + QChar(0) + text;
+            if (seen.contains(key))
+                continue;
+            seen.insert(key);
+            QVariantMap note;
+            note.insert(QStringLiteral("severity"), severity);
+            note.insert(QStringLiteral("text"), text);
+            // Each note carries its own turn, so a tap lands on the turn it is about.
+            note.insert(QStringLiteral("anchor"), review.anchor);
+            note.insert(QStringLiteral("at"), review.at);
+            out.append(note);
+            if (out.size() >= kMaxAdvisorNotes)
+                return out;
+        }
+    }
+    return out;
+}
+
+void Manager::dismissAdvisorReviews()
 {
     if (m_currentSessionId.isEmpty())
         return;
-    auto it = m_advisorReviews.find(m_currentSessionId);
-    if (it == m_advisorReviews.end() || it->isEmpty())
-        return;
-    it->removeFirst();
-    if (it->isEmpty())
-        m_advisorReviews.erase(it);
-    emit advisorReviewsChanged();
+    if (m_advisorReviews.remove(m_currentSessionId) > 0)
+        emit advisorReviewsChanged();
 }
 
 int Manager::advisorRowAt(int index)
 {
     if (m_currentSessionId.isEmpty() || !m_messageModel)
         return -1;
-    const QVector<AdvisorReview> held = m_advisorReviews.value(m_currentSessionId);
-    if (index < 0 || index >= held.size())
+    // Indexed against the FLAT list the band draws (`advisorNotes`), not per review: the band
+    // is one card of notes now, so a tap names a note, and the note names its turn.
+    const QVariantList notes = advisorNotes();
+    if (index < 0 || index >= notes.size())
         return -1;
-    return m_messageModel->rowForId(held.at(index).anchor);
+    return m_messageModel->rowForId(notes.at(index).toMap().value(QStringLiteral("anchor")).toString());
 }
 
 QVariantMap Manager::parsePermissionRequest(const QString &json)

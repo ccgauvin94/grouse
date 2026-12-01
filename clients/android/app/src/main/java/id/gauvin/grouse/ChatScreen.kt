@@ -1095,13 +1095,12 @@ private fun AdvisorNotes(notes: List<ConnectionManager.AdvisorNote>) {
 
 @Composable
 fun AdvisorCard(
-    reviews: List<ConnectionManager.AdvisorReview>?,
+    notes: List<ConnectionManager.AdvisorNote>,
+    anchor: Long?,
     advisorOn: Boolean,
     onJumpTo: (Long?) -> Unit,
     onDismiss: () -> Unit,
-    onOpenAll: () -> Unit,
 ) {
-    val newest = reviews?.firstOrNull()
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
@@ -1113,21 +1112,14 @@ fun AdvisorCard(
                     modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(6.dp))
                 Text("Advisor", style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary)
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = if (notes.isEmpty()) Modifier
+                    else Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onJumpTo(anchor) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp))
                 Spacer(Modifier.weight(1f))
-                // More than one review waiting: the rest live behind this count.
-                if ((reviews?.size ?: 0) > 1) {
-                    Text(
-                        "${reviews!!.size}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onOpenAll)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-                if (newest != null) {
+                if (notes.isNotEmpty()) {
                     IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "dismiss review",
                             modifier = Modifier.size(16.dp))
@@ -1135,16 +1127,10 @@ fun AdvisorCard(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            if (newest != null) {
-                // Scrollable and capped: six notes must not push the composer off the screen.
-                // Tapping takes the reader back to the turn these notes are about.
-                Box(
-                    Modifier
-                        .heightIn(max = 200.dp)
-                        .verticalScroll(rememberScrollState())
-                        .clickable { onJumpTo(newest.anchor) },
-                ) {
-                    AdvisorNotes(newest.notes)
+            if (notes.isNotEmpty()) {
+                // Scrollable and capped: the notes must not push the composer off the screen.
+                Box(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+                    AdvisorNotes(notes)
                 }
             } else {
                 Text(
@@ -1152,8 +1138,8 @@ fun AdvisorCard(
                         "Off. Settings → Dev → \"Review each dev turn with an advisor\" adds " +
                             "a second opinion after each turn here."
                     } else {
-                        "On. It reviews each turn that did work — files touched, commands " +
-                            "run. A turn that only talks has nothing to review."
+                        "On. It reviews each turn that did work — and speaks up mid-turn when " +
+                            "something is going wrong."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
@@ -1161,48 +1147,6 @@ fun AdvisorCard(
             }
         }
     }
-}
-
-/** Every review held for this chat, newest first. Tapping one scrolls the transcript to the
- *  turn it advises and closes this; the card above the composer only has room for one. */
-@Composable
-fun AdvisorReviewsDialog(
-    reviews: List<ConnectionManager.AdvisorReview>,
-    onJumpTo: (Long?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Advisor") },
-        text = {
-            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-                reviews.forEach { review ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp)
-                            .clickable { onJumpTo(review.anchor); onDismiss() },
-                    ) {
-                        Column(Modifier.padding(10.dp)) {
-                            Text(
-                                java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                                    .format(java.util.Date(review.at)),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            AdvisorNotes(review.notes)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
 }
 
 /** mapSaver adapters for the form's two maps: only primitive values survive a Bundle, so

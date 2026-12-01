@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — one advisor card, no popup
+
+- **The reviews dialog is gone**, on both clients, with the count chip that opened it. A turn
+  can produce a live note *and* a post-turn review, and the card now carries **every note held
+  for the chat** — newest first, de-duplicated, capped at eight — instead of hiding the older
+  ones behind the newest. Dismissing clears the chat's notes; it is a readout, not an inbox.
+- Tapping the card's title jumps to the turn the newest note is about (it was the review's
+  title before; the notes are the card now, so the note carries its own anchor).
+
 ### Added — the advisor can speak while the turn is still running
 
 - **A mid-turn review at each step boundary**, on the delta since the last look: what the agent

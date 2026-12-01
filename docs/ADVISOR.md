@@ -27,8 +27,11 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
 - **Model is per SERVER**, not per client: `GROUSE_ADVISOR_PROVIDER` / `GROUSE_ADVISOR_MODEL`
   are read from the chat's own goose (`_goose/unstable/config/read`) and pinned on the hidden
   session (`provider` then `model`). Unset, the review runs on the server's default.
-- **Delivery** is a card above the composer, held per chat, with a history dialog and
-  tap-to-jump to the turn it advises.
+- **Delivery** is ONE card above the composer, held per chat: every note still held for that
+  chat (a turn's live note and its post-turn review are the same card), newest first,
+  de-duplicated, capped, with tap-to-jump to the turn the newest note is about. There is no
+  reviews dialog and no per-review history UI — the card is the surface, and dismissing it
+  clears the chat's notes.
 
 ## What Oh My Pi's advisor is
 
