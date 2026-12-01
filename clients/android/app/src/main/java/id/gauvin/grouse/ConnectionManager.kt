@@ -572,11 +572,12 @@ class ConnectionManager private constructor(context: Context) {
         // transcript only ever carried the reference (see ItemKind.FILE), so this
         // is the only place the bytes arrive.
         override fun onAdvisorReport(sessionId: String, text: String) {
-            // About the TURN, not the chat: shown beside it and dropped when the reader
-            // moves on. Never added to `messages` — a review replayed into the
-            // transcript would be sent back to the model as history next turn.
-            if (sessionId != currentSession.value) return
-            main.post { advisorReport.value = sessionId to text }
+            // About the TURN, not the chat: never added to `messages` — a review replayed
+            // into the transcript would be sent back to the model as history next turn.
+            // Held for its OWN chat, so a review that lands while the reader is elsewhere
+            // is waiting when they come back instead of being thrown away.
+            noteApp("app: advisor report ${text.length} chars for $sessionId")
+            main.post { advisorReports[sessionId] = text }
         }
         override fun onFile(event: uniffi.grouse_core.FileEvent) {
             // The core now stamps every file event with the requesting session, so
@@ -1350,12 +1351,15 @@ class ConnectionManager private constructor(context: Context) {
      *  design, and off until asked for: each review costs one inference. */
     fun setAdvisor(v: Boolean) { store.advisor = v; core.setAdvisor(v) }
 
-    /** The review waiting to be read: (session id, text), or null. Cleared when the
-     *  next turn starts or the reader dismisses it — it is not transcript. */
-    val advisorReport = mutableStateOf<Pair<String, String>?>(null)
+    /** The reviews waiting to be read, keyed by CHAT — not a single slot. A review takes
+     *  10–40 s, so switching chats while it runs is normal, and dropping it then made a
+     *  working review look exactly like a broken one (measured 2026-11-30: 980 chars
+     *  emitted, discarded because the reader had moved on). Cleared when that chat's next
+     *  turn starts or the reader dismisses it. It is not transcript. */
+    val advisorReports = mutableStateMapOf<String, String>()
 
-    fun dismissAdvisorReport() {
-        if (advisorReport.value != null) advisorReport.value = null
+    fun dismissAdvisorReport(session: String) {
+        advisorReports.remove(session)
     }
     /** Outbound image rescale (CONTRACT §8.1). Core policy, app toggle. */
     fun setRescaleImages(v: Boolean) { store.rescaleImages = v; core.setImageRescale(v) }
@@ -2526,7 +2530,7 @@ class ConnectionManager private constructor(context: Context) {
     fun send(text: String, images: List<ImageBlock> = emptyList(), files: List<FileBlock> = emptyList()) {
         if (!permitted(AgentIntent.SEND)) return
         // A review is about the turn that is over: starting the next one retires it.
-        dismissAdvisorReport()
+        currentSession.value?.let { advisorReports.remove(it) }
         // The core echoes the prompt into the transcript itself: the wire carries
         // no user_message_chunk for our own send, so the core keeps its own copy
         // (otherwise the question is never recorded, and a reopen that trusts the

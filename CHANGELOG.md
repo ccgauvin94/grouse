@@ -6,6 +6,18 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a review waits for its own chat instead of being thrown away
+
+- **The advisor's report lived in ONE slot and was dropped whenever the chat on screen
+  wasn't the chat that was reviewed.** A review takes 10–40 s, so switching chats while it
+  runs is ordinary — and a review that had just been emitted (measured: 980 chars) was
+  discarded on arrival, which looked exactly like the advisor never working. Reports are now
+  held per chat: the card appears when you open that chat, and it is retired by that chat's
+  next turn or by dismissing it (the behaviour the field's own comment always described).
+- **The app's turn log records every report it receives** (`app: advisor report <n> chars for
+  <session>`), so "the core emitted nothing" and "the app dropped it" can no longer be
+  confused.
+
 ### Fixed — a failed side channel says what the server said
 
 - **Every request on the side-channel path threw its error away** (`.is_ok()`), so a review

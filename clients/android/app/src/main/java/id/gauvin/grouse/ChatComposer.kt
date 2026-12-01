@@ -227,11 +227,11 @@ internal fun ChatComposer(
                 // putting it in the transcript would replay it into the conversation and
                 // send it back to the model as history next turn — the advisor would end
                 // up reviewing itself.
-                cm.advisorReport.value?.let { (reviewSession, review) ->
-                    if (reviewSession == cm.currentSession.value) {
+                cm.currentSession.value?.let { reviewSession ->
+                    cm.advisorReports[reviewSession]?.let { review ->
                         AdvisorCard(
                             text = review,
-                            onDismiss = cm::dismissAdvisorReport,
+                            onDismiss = { cm.dismissAdvisorReport(reviewSession) },
                         )
                     }
                 }
