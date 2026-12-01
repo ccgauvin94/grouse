@@ -132,8 +132,10 @@ user did not ask about.
 turn's request asked for one.
 - Do not repeat what the agent already knows: a failing test it ran, an error it quoted, a \
 diagnostic it saw. Advise about what it did not notice.
-- You cannot run anything. When something is only settled by looking, name the file or the \
-command that would settle it, inside the same bullet.
+- You may VERIFY before you write, but only by looking: read files, search, list. At most \
+three such calls, and never anything that writes, deletes, builds, tests or changes state — a \
+refused call is normal, so carry on without it and say the claim is unverified. If you did not \
+look, name the file or the command that would settle it, inside the same bullet.
 ";
 
 /// The prompt for one turn's review: the ask, the tools, and what the agent told the user.
@@ -430,6 +432,16 @@ mod tests {
     }
 
     #[test]
+    fn the_prompt_grants_verification_without_granting_actions() {
+        let p = prompt("run the tests", "all green", &[]);
+        assert!(p.contains("VERIFY"));
+        assert!(p.contains("three"));
+        // The line that keeps a reviewer from turning into an actor.
+        assert!(p.contains("never anything that writes"));
+        assert!(p.contains("unverified"));
+    }
+
+    #[test]
     fn the_prompt_is_the_one_turn_and_says_so() {
         // The review's context is one turn by CONSTRUCTION (a fresh hidden session,
         // truncated after use); the instructions have to say that, or the model assumes a
@@ -443,7 +455,14 @@ mod tests {
     fn long_arguments_and_results_are_clipped() {
         let long = "x".repeat(5_000);
         let p = prompt("do it", "", &[call("write", &long, &long)]);
-        assert!(p.len() < 4_000, "a big write must not paste a whole file: {}", p.len());
+        // Measure the turn's own section, not the whole prompt: the instructions grow, the
+        // promise is that a 5 KB argument cannot become 5 KB of request.
+        let section = &p[p.find("## What the agent ran").expect("section")..];
+        assert!(
+            section.len() < 2_500,
+            "a big write must not paste a whole file: {}",
+            section.len()
+        );
         assert!(p.contains('…'));
     }
 

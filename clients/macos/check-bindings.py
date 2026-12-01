@@ -108,6 +108,10 @@ def normalize(signature: str) -> str:
     """Compare shapes, not formatting or a generator's `Swift.` type prefix."""
     text = re.sub(r"\s+", "", signature)
     text = text.replace("Swift.", "")
+    # A protocol REQUIREMENT has no body; a stub in the defaults file ends in `{}`. Without
+    # this the two forms never compare equal, and the check failed on every method for weeks
+    # (2026-11-23 → 12-01) while looking like a real drift report.
+    text = re.sub(r"\{\}$", "", text)
     text = re.sub(r"->Void$", "", text)
     text = re.sub(r"->\(\)$", "", text)
     return text

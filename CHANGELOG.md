@@ -6,6 +6,25 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — the advisor may look before it speaks, and cannot act
+
+- **Verification, not action.** The advisor is told it may check a suspicion — read, search,
+  list — at most three calls, and never anything that writes, deletes, builds, tests or changes
+  state; if it could not look, it says the claim is unverified. Measured first: a hidden session
+  already inherits the server's tools, and a read-only `ls` ran under `smart_approve` with no
+  prompt.
+- **A side-channel permission request is refused at once** (`Core::permission`), and logged.
+  Requests are only forwarded for a *displayed* chat, and `session/prompt` has no timeout — so
+  one tool needing approval would have parked the review forever instead of failing it.
+- `docs/ADVISOR.md` phase 2 is done.
+
+### Fixed — the macOS bindings check compared a body against a header
+
+- It has failed on every commit since 2026-11-23 with a report that looked like real signature
+  drift: the normaliser stripped whitespace but not the trailing `{}` of a stub, so a protocol
+  requirement never equalled its default. It now passes, and `onAdvisorReport`'s Swift default
+  carries the new `[AdvisorNote]` signature.
+
 ### Added — advisor notes carry a severity, and both clients draw it
 
 - **Every note is tagged `blocker`, `concern` or `nit`** and the card sorts by it, because the

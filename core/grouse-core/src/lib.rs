@@ -4543,6 +4543,22 @@ impl crate::session::DispatchHost for Core {
                 "main".to_string()
             };
         }
+        // A side-channel session (the advisor, the run-labeller) has nobody watching it: a
+        // parked request would wait for an answer no human can give, and `session/prompt` has
+        // no timeout — the review would hang for the life of the process rather than say less.
+        // Refuse it, and record that we did: verification is a convenience, not a licence.
+        if self.inner.state.lock().summarizer_ids.contains(key) {
+            let id = request.tool_call_id.clone();
+            self.note(format!(
+                "side channel {key}: permission refused ({})",
+                request.title
+            ));
+            // The same routing the UI's answer takes: by tool_call_id, whichever wire owns it.
+            if let Err(error) = crate::spine::respond_permission(&id, PermissionOutcome::Cancelled) {
+                self.note(format!("side channel {key}: could not refuse — {error}"));
+            }
+            return;
+        }
         if self.inner.hub.is_displayed(key) {
             self.inner.listener.on_permission_request(request);
         }

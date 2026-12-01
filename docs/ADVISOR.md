@@ -87,10 +87,18 @@ went to 22 rather than the table layout changing. Both clients render a badge pe
 post-turn (OMP's `agent-end`); `nit` is not deferred to a boundary, it is simply the quiet end
 of the same card.
 
-**Phase 2 — read-only tools for the advisor.**
-Mint the hidden session with the read tools granted (and the chat's cwd, which the side channel
-already resolves), so a review can verify "the test passes" instead of only noting that nothing
-in the turn shows it. Bounded: `read`/`grep`/`glob`, no writes, cap the calls per review.
+**Phase 2 — verification without granted actions** (DONE).
+Measured against the live server first: a hidden session ALREADY inherits the server's tools
+(`session/new` with `mcpServers: []` adds none, it does not restrict), and under
+`smart_approve` a read-only `ls` ran with no permission prompt at all. So the advisor is told it
+may VERIFY — read, search, list, at most three calls, never anything that writes, deletes,
+builds, tests or changes state — and to say a claim is unverified when it could not look.
+
+The safety half is in the core, not the prompt: a permission request raised on a side-channel
+session is **refused immediately** (`Core::permission` → `respond_permission(Cancelled)`) and
+logged. Without that, a tool needing approval parks forever — the request is only forwarded for
+a DISPLAYED chat, and `session/prompt` has no timeout, so one risky call would have wedged the
+review for the life of the process. A reviewer that cannot look says less; it does not hang.
 
 **Phase 3 — per-project review priorities.**
 A doc that shapes what the advisor watches for, read from the session's cwd (`.grouse/ADVISOR.md`

@@ -45,5 +45,5 @@ public extension CoreListener {
     func onThreadReady(label: String, sessionId: String) {}
     func onReplayProgress(sessionId: String, loaded: Int64, total: Int64, done: Bool) {}
     func onFile(event: FileEvent) {}
-    func onAdvisorReport(sessionId: String, text: String) {}
+    func onAdvisorReport(sessionId: String, notes: [AdvisorNote]) {}
 }
