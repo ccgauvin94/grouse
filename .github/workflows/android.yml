@@ -117,16 +117,54 @@ jobs:
           GROUSE_KEY_PASSWORD: ${{ steps.signing.outputs.kind == 'debug' && 'android' || secrets.GROUSE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+
+          # Read a SHA-256 by SHAPE, never by the label in front of it.
+          #
+          # The value we compare is 32 bytes of hex; how it is printed is not a contract.
+          # build-tools 34.0.0 prints it BARE (`... SHA-256 digest: 95b51fd4e9b7...`) while
+          # older ones colonise it (`95:b5:1f:...`), and keytool always colonises. The
+          # label-matching awk this replaces matched nothing on the runners for six commits
+          # running — "apk signer:" came back empty while every other job was green — so the
+          # parse is by digest shape now, and a failure dumps what it actually saw.
+          digest() {
+            tr -d '\r' \
+              | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{64}' \
+              | head -1 | tr -d ':' | tr 'A-F' 'a-f' || true
+          }
+
           APK="$(ls clients/android/app/build/outputs/apk/debug/*.apk | head -1)"
           BT="$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/build-tools/* | sort -V | tail -1)"
-          GOT="$("$BT/apksigner" verify --print-certs "$APK" \
-            | awk -F': ' '/^Signer #1 certificate SHA-256 digest/{print $2; exit}' \
-            | tr -d ':' | tr 'A-F' 'a-f')"
-          echo "apk signer: $GOT"
+          APKSIGNER_VERSION="$("$BT/apksigner" version 2>&1 || true)"
+
+          APKSIGNER_RAW="$("$BT/apksigner" verify --print-certs "$APK" 2>&1 || true)"
+          # Prefer the certificate's own SHA-256 line; fall back to the first digest-shaped
+          # token in the output for a build that words it differently.
+          SHA_LINE="$(printf '%s\n' "$APKSIGNER_RAW" | grep -i 'sha-256' | head -1 || true)"
+          [[ -n "$SHA_LINE" ]] || SHA_LINE="$APKSIGNER_RAW"
+          GOT="$(printf '%s\n' "$SHA_LINE" | digest)"
+
+          if [[ -z "$GOT" ]]; then
+            echo "apk signer: <none found>  (apksigner: ${APKSIGNER_VERSION:-unknown} in $BT)"
+            echo "--- apksigner verify --print-certs, verbatim ---"
+            printf '%s\n' "$APKSIGNER_RAW"
+            echo "::error::Could not read a signer certificate from $APK."
+            exit 1
+          fi
+          echo "apk signer: $GOT  (apksigner: ${APKSIGNER_VERSION:-unknown} in $BT)"
+
           if [[ -n "${GROUSE_KEYSTORE:-}" ]]; then
-            WANT="$(keytool -list -v -keystore "$GROUSE_KEYSTORE" \
-              -storepass "$GROUSE_STORE_PASSWORD" -alias "$GROUSE_KEY_ALIAS" \
-              | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -1)"
+            KEYTOOL_RAW="$(keytool -list -v -keystore "$GROUSE_KEYSTORE" \
+              -storepass "$GROUSE_STORE_PASSWORD" -alias "$GROUSE_KEY_ALIAS" 2>&1 || true)"
+            KEYTOOL_LINE="$(printf '%s\n' "$KEYTOOL_RAW" | grep -i 'sha256' | head -1 || true)"
+            [[ -n "$KEYTOOL_LINE" ]] || KEYTOOL_LINE="$KEYTOOL_RAW"
+            WANT="$(printf '%s\n' "$KEYTOOL_LINE" | digest)"
+            if [[ -z "$WANT" ]]; then
+              echo "--- keytool -list -v, verbatim ---"
+              printf '%s\n' "$KEYTOOL_RAW"
+              echo "::error::Could not read the keystore's certificate digest."
+              exit 1
+            fi
+            echo "keystore signer: $WANT"
             if [[ "$WANT" != "$GOT" ]]; then
               echo "::error::The APK is not signed by the configured keystore."
               exit 1
