@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a turn no longer deletes the reviews before it
+
+- **Sending a message retired every review held for the chat.** It came from the original
+  "a review is about the turn that is over" rule, and it meant the review you had just earned
+  was deleted by the next thing you typed — measured 2026-11-30: a 166-token review on
+  `mimo-v2.6-pro` arrived, and a one-word "test" turn wiped it before it was ever read.
+  Reviews now accumulate (twenty per chat) and dismissing retires **one**, so the previous
+  review becomes the card instead of the whole history disappearing.
+
 ### Changed — the advisor lives on screen in a dev chat, and its reviews are tappable
 
 - **A dev chat always shows the advisor card**, whatever its state: the review, or `On. It

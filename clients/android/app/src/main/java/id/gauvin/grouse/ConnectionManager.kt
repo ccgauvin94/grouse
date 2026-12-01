@@ -1377,19 +1377,22 @@ class ConnectionManager private constructor(context: Context) {
      *  that turn instead of describing it. */
     data class AdvisorReview(val text: String, val anchor: Long?, val at: Long)
 
-    /** Reviews waiting to be read, newest first, keyed by CHAT — not a single slot. A review
-     *  takes 10–40 s, so switching chats while it runs is normal, and dropping it then made
-     *  a working review look exactly like a broken one (measured 2026-11-30: 980 chars
-     *  emitted, discarded because the reader had moved on). Cleared when that chat's next
-     *  turn starts or the reader dismisses it. It is not transcript. */
+    /** Reviews waiting to be read, newest first, keyed by CHAT — not a single slot, and not
+     *  cleared by the next turn either. A review takes 10–40 s, so switching chats while it
+     *  runs is normal, and a send retiring the whole list meant the review you had just
+     *  earned vanished with the next "test" (measured 2026-11-30). They accumulate up to
+     *  [MAX_ADVISOR_REVIEWS] and are retired one at a time by dismissing the newest. It is
+     *  not transcript. */
     val advisorReviews = mutableStateMapOf<String, List<AdvisorReview>>()
 
     /** The row the last turn ended on, per chat. The review only arrives 10–40 s later, so
      *  it cannot read the transcript itself to learn which turn it was about. */
     private val advisorAnchors = mutableMapOf<String, Long>()
 
-    fun dismissAdvisorReviews(session: String) {
-        advisorReviews.remove(session)
+    /** Retire the review the card is showing; the next one becomes the card. */
+    fun dismissAdvisorReview(session: String) {
+        val held = advisorReviews[session] ?: return
+        if (held.size <= 1) advisorReviews.remove(session) else advisorReviews[session] = held.drop(1)
     }
     /** Outbound image rescale (CONTRACT §8.1). Core policy, app toggle. */
     fun setRescaleImages(v: Boolean) { store.rescaleImages = v; core.setImageRescale(v) }
@@ -2559,8 +2562,6 @@ class ConnectionManager private constructor(context: Context) {
 
     fun send(text: String, images: List<ImageBlock> = emptyList(), files: List<FileBlock> = emptyList()) {
         if (!permitted(AgentIntent.SEND)) return
-        // A review is about the turn that is over: starting the next one retires it.
-        currentSession.value?.let { advisorReviews.remove(it) }
         // The core echoes the prompt into the transcript itself: the wire carries
         // no user_message_chunk for our own send, so the core keeps its own copy
         // (otherwise the question is never recorded, and a reopen that trusts the

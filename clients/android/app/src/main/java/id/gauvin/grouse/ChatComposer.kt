@@ -239,7 +239,7 @@ internal fun ChatComposer(
                         reviews = reviews,
                         advisorOn = cm.store.advisor,
                         onJumpTo = onJumpTo,
-                        onDismiss = { cm.dismissAdvisorReviews(reviewSession) },
+                        onDismiss = { cm.dismissAdvisorReview(reviewSession) },
                         onOpenAll = { showAllReviews = true },
                     )
                     if (showAllReviews && reviews != null) {
