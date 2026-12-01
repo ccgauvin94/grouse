@@ -30,6 +30,13 @@ Controls.Dialog {
 
     // "Running ..." after a run-now press (the reply is the finish, not the start).
     property string note: ""
+    property bool discardRequested: false
+
+    readonly property bool dirty: dialog.cronText.trim() !== dialog.selOrigCron
+                                  || dialog.selDraftModel !== dialog.selOrigModel
+                                  || dialog.selDraftProvider !== dialog.selOrigProvider
+                                  || promptArea.text !== dialog.selOrigPrompt
+                                  || instrArea.text !== dialog.selOrigInstructions
 
     // --- master-detail state -------------------------------------------------
     // Selected by ID so a refreshRecipes re-list keeps the selection and can
@@ -64,7 +71,14 @@ Controls.Dialog {
     readonly property alias promptEditor: promptArea
     readonly property alias instructionsEditor: instrArea
 
-    onOpened: Mgr.refreshRecipes()
+    onOpened: {
+        dialog.discardRequested = false
+        Mgr.refreshRecipes()
+    }
+    onClosed: {
+        if (dialog.dirty && !dialog.discardRequested)
+            discardDialog.open()
+    }
 
     // The model reloads under us (refresh replies, saves, deletes); the detail
     // panel edits PUSHED copies, so re-push whenever the list changes.
@@ -235,7 +249,7 @@ Controls.Dialog {
         if (job && job.currentlyRunning) s += " · " + qsTr("running now")
         else if (job && job.paused) s += " · " + qsTr("paused")
         if (job && job.lastRun)
-            s += " · " + qsTr("last %1").arg(String(job.lastRun).slice(0, 16).replace("T", " "))
+            s += " · " + Mgr.stampLabel(String(job.lastRun), "last")
         return s
     }
 
@@ -350,7 +364,10 @@ Controls.Dialog {
                     color: Kirigami.Theme.highlightColor
                     opacity: 0.22
                 }
-                Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+                Controls.ScrollBar.vertical: Controls.ScrollBar {
+                    policy: Controls.ScrollBar.AsNeeded
+                    anchors.right: parent.right
+                }
 
                 // Selection lives on the dialog (by id); the view's current
                 // index (the highlight) follows re-lists.
@@ -430,7 +447,7 @@ Controls.Dialog {
             // pushed the row past the dialog's width in the first place.
             Layout.minimumWidth: 0
             Layout.fillHeight: true
-            Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+            Controls.ScrollBar.vertical.policy: Controls.ScrollBar.AsNeeded
 
             ColumnLayout {
                 // Same overlay scrollbar, same reserve: availableWidth does not
@@ -808,6 +825,23 @@ Controls.Dialog {
             contentItem: Controls.Label {
                 wrapMode: Text.Wrap
                 text: qsTr("Delete recipe \"%1\"? Its schedule (if any) stops working.").arg(deleteConfirm.targetTitle)
+            }
+        }
+
+        Controls.Dialog {
+            id: discardDialog
+            title: qsTr("Discard changes?")
+            modal: true
+            standardButtons: Controls.Dialog.Discard | Controls.Dialog.Cancel
+            closePolicy: Controls.Popup.CloseOnEscape
+            onAccepted: {
+                dialog.discardRequested = true
+                dialog.close()
+            }
+            onRejected: dialog.open()
+            contentItem: Controls.Label {
+                wrapMode: Text.Wrap
+                text: qsTr("Your unsaved edits to this recipe will be lost.")
             }
         }
     }

@@ -21,6 +21,36 @@ Controls.ApplicationWindow {
     minimumWidth: 760
     minimumHeight: 480
 
+    /// The sidebar row the arrow keys are on, as a model index; -1 = none yet.
+    /// The rows are plain Items, so the highlight is this page-level index rather
+    /// than the view's currentIndex.
+    property int keyboardRow: -1
+
+    /// Step to the next/previous row that is not a group header, keeping it on
+    /// screen. Headers are skipped because Enter on one does nothing.
+    function moveKeyboardRow(step) {
+        const n = Mgr.sessionsModel ? Mgr.sessionsModel.count : 0
+        let i = keyboardRow
+        for (let guard = 0; guard <= n; ++guard) {
+            i = i < 0 ? (step > 0 ? 0 : n - 1) : i + step
+            if (i < 0 || i >= n)
+                return
+            if (!Mgr.sessionsModel.headerAt(i)) {
+                keyboardRow = i
+                sessionList.positionViewAtIndex(i, ListView.Contain)
+                return
+            }
+        }
+    }
+
+    function openKeyboardRow() {
+        if (keyboardRow < 0)
+            return
+        const id = Mgr.sessionsModel.sessionIdAt(keyboardRow)
+        if (id.length > 0)
+            Mgr.openSession(id)
+    }
+
     // Keep sidebar text on whole device-independent pixels. Fractional point
     // sizes and alpha-blended glyphs are especially soft at 125/150% scaling.
     readonly property int sidebarTextSize: Math.max(12, Math.round(Kirigami.Theme.defaultFont.pixelSize))
@@ -123,6 +153,17 @@ Controls.ApplicationWindow {
 
                 ListView {
                     id: sessionList
+                    // Keyboard navigation: Up/Down walk the session rows (headers are
+                    // skipped), Enter opens the highlighted one, and the composer is one
+                    // Ctrl+L away. The rows are plain Items, so the highlight is a
+                    // page-level index rather than the view's currentIndex.
+                    focus: visible
+                    activeFocusOnTab: true
+                    highlightMoveDuration: 0
+                    Keys.onUpPressed: root.moveKeyboardRow(-1)
+                    Keys.onDownPressed: root.moveKeyboardRow(1)
+                    Keys.onReturnPressed: root.openKeyboardRow()
+                    Keys.onEnterPressed: root.openKeyboardRow()
                     // The old pinned "Sessions" rail is gone; the list starts
                     // at the top of the column.
                     anchors.left: parent.left
@@ -146,7 +187,13 @@ Controls.ApplicationWindow {
                         readonly property bool isProject: isHeader && String(section).startsWith("proj:")
                         readonly property bool isPeer: isHeader && String(section).startsWith("peer:")
                         readonly property bool isProjects: isHeader && String(section) === "projects"
-                        readonly property bool sel: !isHeader && sessionid === Mgr.currentSessionId
+                        readonly property bool sel: !isHeader
+                            && (sessionid === Mgr.currentSessionId
+                                || index === root.keyboardRow)
+                        // Archived by the server: the row stays in the list (the flag
+                        // rides the model now) but reads as put away, and its menu
+                        // offers the way back instead of another Archive.
+                        readonly property bool isArchived: archived === true
                         // The vertical ScrollBar overlays the viewport (same as the
                         // transcript's scrollbarReserve); the highlight must stop
                         // before it, or hover/selection paint underneath the bar.
@@ -178,7 +225,12 @@ Controls.ApplicationWindow {
                             // the highlight always stops short of the bar.
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.rightMargin: Kirigami.Units.smallSpacing + Kirigami.Units.gridUnit * 1.75
+                                // The vertical ScrollBar OVERLAYS the viewport and is one
+                                // smallSpacing wide: reserving 1.75 gridUnits (the chat
+                                // bubble's reserve, next to a 400px column) left a dead
+                                // strip between the project band and the sidebar edge
+                                // (reported with a screenshot, 2026-11-30).
+                                anchors.rightMargin: Kirigami.Units.smallSpacing * 2
                                 radius: Kirigami.Units.smallSpacing
                                 color: del.isProject ? Qt.rgba(Kirigami.Theme.highlightColor.r,
                                                                Kirigami.Theme.highlightColor.g,
@@ -188,7 +240,7 @@ Controls.ApplicationWindow {
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: Kirigami.Units.smallSpacing + del.nest * Kirigami.Units.gridUnit * 0.5
-                                anchors.rightMargin: Kirigami.Units.smallSpacing + Kirigami.Units.gridUnit * 2.0
+                                anchors.rightMargin: Kirigami.Units.smallSpacing * 2.5
                                 spacing: Kirigami.Units.smallSpacing
 
                                 // Caret toggles the group open/collapsed.
@@ -280,7 +332,7 @@ Controls.ApplicationWindow {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.leftMargin: Kirigami.Units.smallSpacing * 1.5
-                            anchors.rightMargin: Kirigami.Units.smallSpacing + Kirigami.Units.gridUnit * 1.5
+                            anchors.rightMargin: Kirigami.Units.smallSpacing * 2
                             radius: Kirigami.Units.smallSpacing
                             color: Kirigami.Theme.alternateBackgroundColor
                             opacity: 0.34
@@ -303,7 +355,7 @@ Controls.ApplicationWindow {
                             visible: !del.isHeader
                             anchors.fill: parent
                             anchors.rightMargin: del.scrollbarShown
-                                ? Kirigami.Units.smallSpacing + Kirigami.Units.gridUnit * 1.5 : 0
+                                ? Kirigami.Units.smallSpacing * 2 : 0
                             radius: Kirigami.Units.smallSpacing
                             color: del.sel ? Kirigami.Theme.highlightColor
                                            : mouse.containsMouse ? Kirigami.Theme.backgroundColor : "transparent"
@@ -327,7 +379,7 @@ Controls.ApplicationWindow {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.leftMargin: Kirigami.Units.smallSpacing + del.nest * Kirigami.Units.gridUnit * 0.5
-                            anchors.rightMargin: Kirigami.Units.smallSpacing + Kirigami.Units.gridUnit * 1.5
+                            anchors.rightMargin: Kirigami.Units.smallSpacing * 2.5
                             spacing: 3
                             RowLayout {
                                 width: parent.width
@@ -341,6 +393,11 @@ Controls.ApplicationWindow {
                                 Kirigami.Icon {
                                     visible: dev === true
                                     source: "qrc:/icons/dev-mode-symbolic.svg"
+                                    // isMask is what makes `color` mean anything: Kirigami's
+                                    // non-mask shader paints the file's own pixels, and these
+                                    // SVGs are drawn in #000000 (black glyphs on a dark
+                                    // sidebar). The mask shader tints the alpha instead.
+                                    isMask: true
                                     color: Kirigami.Theme.highlightColor
                                     implicitWidth: Kirigami.Units.iconSizes.small
                                     implicitHeight: Kirigami.Units.iconSizes.small
@@ -348,21 +405,30 @@ Controls.ApplicationWindow {
                                 Kirigami.Icon {
                                     visible: dev !== true
                                     source: "qrc:/icons/chat-symbolic.svg"
+                                    isMask: true
                                     color: Kirigami.Theme.disabledTextColor
                                     implicitWidth: Kirigami.Units.iconSizes.small
                                     implicitHeight: Kirigami.Units.iconSizes.small
                                 }
                                 Controls.Label {
+                                    id: sessionTitle
                                     text: title
                                     textFormat: Text.PlainText
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
+                                    color: del.isArchived ? Kirigami.Theme.disabledTextColor
+                                                          : Kirigami.Theme.textColor
                                     font.weight: del.sel ? Font.DemiBold : Font.Normal
                                     font.pixelSize: root.sidebarTextSize
                                     renderType: Text.NativeRendering
+                                    // Two chats sharing a long prefix read the same when
+                                    // elided; the full title is one hover away.
+                                    Controls.ToolTip.visible: mouse.containsMouse && sessionTitle.truncated
+                                    Controls.ToolTip.text: title
                                 }
                             }
                             Controls.Label {
+                                id: sessionSnippet
                                 // Header rows lack the snippet/messagecount roles — guard
                                 // so the binding doesn't throw while the column is hidden.
                                 text: snippet && snippet.length > 0 ? snippet : (messagecount || 0) + " msg"
@@ -373,6 +439,8 @@ Controls.ApplicationWindow {
                                 visible: text.length > 0
                                 font.pixelSize: root.sidebarSmallTextSize
                                 renderType: Text.NativeRendering
+                                Controls.ToolTip.visible: mouse.containsMouse && sessionSnippet.truncated
+                                Controls.ToolTip.text: text
                             }
                         }
 
@@ -387,11 +455,18 @@ Controls.ApplicationWindow {
                                     sessionMenu.targetSessionId = sessionid
                                     sessionMenu.targetTitle = title
                                     sessionMenu.targetProject = projectid
+                                    sessionMenu.targetArchived = del.isArchived
                                     // popup(x,y) is relative to the menu's parent
                                     // (the window), so map from the MouseArea's local coords.
                                     var pos = mouse.mapToItem(root.contentItem, e.x, e.y)
                                     sessionMenu.popup(pos.x, pos.y)
                                 } else {
+                                    // Clicking a row also arms the arrow keys: a
+                                    // Flickable does not take focus from a click, so
+                                    // without this Up/Down after selecting a chat went
+                                    // nowhere.
+                                    root.keyboardRow = index
+                                    sessionList.forceActiveFocus()
                                     Mgr.openSession(sessionid)
                                 }
                             }
@@ -469,6 +544,11 @@ Controls.ApplicationWindow {
                                 Layout.fillWidth: true
                                 readonly property string fullCard: { Mgr.roamIdentity(); return Mgr.roamCard() }
                                 text: fullCard
+                                // Read-only: this is the string a host pastes, not an
+                                // input. Typing over it broke the binding, so the field
+                                // showed the edit while Copy still copied the real card.
+                                readOnly: true
+                                selectByMouse: true
                                 font.pixelSize: root.sidebarSmallTextSize
                                 wrapMode: Text.NoWrap
                                 leftPadding: 8
@@ -525,7 +605,7 @@ Controls.ApplicationWindow {
                                     color: "transparent"
                                     Rectangle {
                                         anchors.fill: parent
-                                        anchors.rightMargin: Kirigami.Units.smallSpacing + Kirigami.Units.gridUnit * 1.75
+                                        anchors.rightMargin: Kirigami.Units.smallSpacing * 2
                                         radius: Kirigami.Units.smallSpacing
                                         color: rhmouse.containsMouse
                                             ? Qt.rgba(Kirigami.Theme.highlightColor.r,
@@ -604,12 +684,12 @@ Controls.ApplicationWindow {
                                                 y: roamNewButton.height
                                                 Controls.MenuItem {
                                                     text: qsTr("New chat")
-                                                    icon.source: "qrc:/icons/chat-symbolic.svg"
+                                                    icon.name: "document-new"
                                                     onTriggered: Mgr.newRoamSession(label)
                                                 }
                                                 Controls.MenuItem {
                                                     text: qsTr("New dev chat")
-                                                    icon.source: "qrc:/icons/dev-mode-symbolic.svg"
+                                                    icon.name: "applications-development"
                                                     onTriggered: Mgr.newRoamSessionWithMode(label, "", "dev")
                                                 }
                                                 Controls.MenuSeparator {}
@@ -667,6 +747,7 @@ Controls.ApplicationWindow {
                                             Kirigami.Icon {
                                                 visible: dev === true
                                                 source: "qrc:/icons/dev-mode-symbolic.svg"
+                                                isMask: true
                                                 color: Kirigami.Theme.highlightColor
                                                 implicitWidth: Kirigami.Units.iconSizes.small
                                                 implicitHeight: Kirigami.Units.iconSizes.small
@@ -674,6 +755,7 @@ Controls.ApplicationWindow {
                                             Kirigami.Icon {
                                                 visible: dev !== true
                                                 source: "qrc:/icons/chat-symbolic.svg"
+                                                isMask: true
                                                 color: Kirigami.Theme.disabledTextColor
                                                 implicitWidth: Kirigami.Units.iconSizes.small
                                                 implicitHeight: Kirigami.Units.iconSizes.small
@@ -719,6 +801,8 @@ Controls.ApplicationWindow {
                                         if (e.button === Qt.RightButton) {
                                             sessionMenu.targetSessionId = sessionId
                                             sessionMenu.targetTitle = title
+                                            // No archived flag on a roam row: the core
+                                            // stamps those false, so the menu always archives.
                                             const pos = rmouse.mapToItem(root.contentItem, e.x, e.y)
                                             sessionMenu.popup(pos.x, pos.y)
                                             return
@@ -776,12 +860,12 @@ Controls.ApplicationWindow {
                             y: parent.height
                             Controls.MenuItem {
                                 text: qsTr("New chat")
-                                icon.source: "qrc:/icons/chat-symbolic.svg"
+                                icon.name: "document-new"
                                 onTriggered: Mgr.newChatInMode("")
                             }
                             Controls.MenuItem {
                                 text: qsTr("New dev chat")
-                                icon.source: "qrc:/icons/dev-mode-symbolic.svg"
+                                icon.name: "applications-development"
                                 onTriggered: Mgr.newChatInMode("dev")
                             }
                         }
@@ -1077,10 +1161,11 @@ Controls.ApplicationWindow {
         defaultSuffix: "json"
         nameFilters: [qsTr("JSON files (*.json)")]
         onAccepted: {
-            var p = exportDialog.selectedFile.toString()
-            if (p.startsWith("file://"))
-                p = p.substring(7)
-            Mgr.exportSessionTo(sessionMenu.targetSessionId, p)
+            // toLocalFile DECODES: stripping "file://" by hand left %20 in every
+            // path that contained a space, and the core then reported "export
+            // failed" for a directory the user can see.
+            Mgr.exportSessionTo(sessionMenu.targetSessionId,
+                                exportDialog.selectedFile.toLocalFile())
         }
     }
 
@@ -1091,6 +1176,7 @@ Controls.ApplicationWindow {
         property string targetSessionId
         property string targetTitle
         property string targetProject
+        property bool targetArchived
         MenuItem {
             text: qsTr("Rename…")
             icon.name: "edit-rename"
@@ -1101,9 +1187,17 @@ Controls.ApplicationWindow {
             }
         }
         MenuItem {
+            // One door, two directions: an archived chat's menu offers the way back.
             text: qsTr("Archive")
             icon.name: "content-loading"
+            visible: !sessionMenu.targetArchived
             onTriggered: Mgr.archiveSession(sessionMenu.targetSessionId)
+        }
+        MenuItem {
+            text: qsTr("Restore from archive")
+            icon.name: "edit-undo"
+            visible: sessionMenu.targetArchived
+            onTriggered: Mgr.unarchiveSession(sessionMenu.targetSessionId)
         }
         MenuItem {
             text: qsTr("Move to project…")
@@ -1117,7 +1211,10 @@ Controls.ApplicationWindow {
             onTriggered: {
                 var fname = (sessionMenu.targetTitle.replace(/[\\\/:*?"<>|]/g, "_") || "session") + ".json"
                 var dir = (Mgr.workingDir || "").replace(/\/$/, "")
-                exportDialog.currentFile = Qt.url("file://" + dir + "/" + fname)
+                // Encoded per segment: the prefill is a URL, and a space in the
+                // working dir made the file dialog show %20 in its name field.
+                exportDialog.currentFile = Qt.url(
+                    "file://" + (dir + "/" + fname).split("/").map(encodeURIComponent).join("/"))
                 exportDialog.open()
             }
         }
@@ -1187,6 +1284,7 @@ Controls.ApplicationWindow {
         title: qsTr("New project")
         modal: true
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
+        onOpened: Qt.callLater(function() { projectNameField.forceActiveFocus() })
         onAccepted: Mgr.createProject(projectNameField.text)
         contentItem: ColumnLayout {
             spacing: Kirigami.Units.smallSpacing
@@ -1301,6 +1399,7 @@ Controls.ApplicationWindow {
         title: qsTr("Schedule \"%1\"").arg(recipeTitle)
         modal: true
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
+        onOpened: Qt.callLater(function() { scheduleCronField.forceActiveFocus() })
         onAccepted: Mgr.scheduleRecipe(scheduleDialog.recipeId, scheduleCronField.text.trim())
         contentItem: ColumnLayout {
             spacing: Kirigami.Units.smallSpacing
@@ -1342,7 +1441,12 @@ Controls.ApplicationWindow {
         title: qsTr("Rename session")
         modal: true
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
-        onOpened: renameField.text = renameDialog.sessionName
+        onOpened: {
+            renameField.text = renameDialog.sessionName
+            // The close-item dialog sets focus explicitly and that is the only one
+            // that behaved: a popup's field does not take focus by itself.
+            Qt.callLater(function() { renameField.forceActiveFocus() })
+        }
         onAccepted: Mgr.renameSession(renameDialog.sessionId, renameField.text)
         contentItem: ColumnLayout {
             spacing: Kirigami.Units.smallSpacing

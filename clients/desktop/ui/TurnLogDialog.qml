@@ -16,8 +16,20 @@ Controls.Dialog {
     modal: true
     standardButtons: Controls.Dialog.Close
     closePolicy: Controls.Popup.CloseOnEscape
-    width: 720
-    height: 560
+    // QQuickDialog's implicitHeight already carries the header/footer; cap the
+    // whole dialog to 90% of the window so Close stays reachable at the 760x480 minimum.
+    width: Math.min(720, parent && parent.Window.window ? parent.Window.window.width * 0.9 : 720)
+    height: Math.min(560, maxDialogHeight)
+
+    readonly property real maxDialogHeight: parent && parent.Window.window
+        ? parent.Window.window.height * 0.9
+        : 560
+    readonly property real dialogChrome: (header ? header.implicitHeight : 0)
+                                         + (footer ? footer.implicitHeight : 0)
+                                         + topPadding + bottomPadding
+                                         + Kirigami.Units.gridUnit
+    readonly property real maxFormHeight: Math.max(Kirigami.Units.gridUnit * 10,
+                                                   maxDialogHeight - dialogChrome)
 
     // Re-read on open rather than binding: the log grows while the dialog is
     // closed, and a live binding on a 200-line string would re-lay-out the
@@ -29,8 +41,15 @@ Controls.Dialog {
     }
     onOpened: reload()
 
-    contentItem: ColumnLayout {
-        spacing: Kirigami.Units.smallSpacing
+    contentItem: Controls.ScrollView {
+        implicitHeight: Math.min(560, dialog.maxFormHeight)
+        Layout.preferredHeight: implicitHeight
+        contentWidth: availableWidth
+
+        ColumnLayout {
+            id: turnLogColumn
+            width: parent.width
+            spacing: Kirigami.Units.smallSpacing
 
         // The live half: whose turn is it, and how long the wire has been idle.
         // Older than a few seconds with no active run id means the server closed
@@ -87,6 +106,7 @@ Controls.Dialog {
                 text: qsTr("Reload")
                 icon.name: "view-refresh"
                 onClicked: dialog.reload()
+            }
             }
         }
     }

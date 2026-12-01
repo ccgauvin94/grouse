@@ -355,6 +355,8 @@ Kirigami.Page {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
                 renderType: Text.NativeRendering
+                Controls.ToolTip.visible: parent.hovered
+                Controls.ToolTip.text: parent.text
             }
             Controls.Label {
                 visible: (card.row.detail || "").length > 0
@@ -367,6 +369,8 @@ Kirigami.Page {
                 font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
                 Layout.fillWidth: true
                 renderType: Text.NativeRendering
+                Controls.ToolTip.visible: parent.hovered
+                Controls.ToolTip.text: parent.text
             }
             Controls.Label {
                 // "wakes in 6h · Chami billing · overdue 2d" — built in C++ so the
@@ -460,6 +464,8 @@ Kirigami.Page {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
                 renderType: Text.NativeRendering
+                Controls.ToolTip.visible: parent.hovered
+                Controls.ToolTip.text: parent.text
             }
             Controls.Label {
                 // The line it came back with is the point of the row once it is done;
@@ -474,6 +480,8 @@ Kirigami.Page {
                 font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
                 Layout.fillWidth: true
                 renderType: Text.NativeRendering
+                Controls.ToolTip.visible: parent.hovered
+                Controls.ToolTip.text: parent.text
             }
             Controls.Label {
                 text: meta.artifactsLine(card.row)

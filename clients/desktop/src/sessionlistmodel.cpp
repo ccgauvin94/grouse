@@ -12,6 +12,20 @@ int SessionListModel::rowCount(const QModelIndex &parent) const
     return parent.isValid() ? 0 : m_rows.size();
 }
 
+bool SessionListModel::headerAt(int row) const
+{
+    if (row < 0 || row >= m_rows.size())
+        return true;   // past either end reads as "nothing to land on"
+    return m_rows.at(row).value(QStringLiteral("header")).toBool();
+}
+
+QString SessionListModel::sessionIdAt(int row) const
+{
+    if (row < 0 || row >= m_rows.size())
+        return {};
+    return m_rows.at(row).value(QStringLiteral("sessionId")).toString();
+}
+
 QHash<int, QByteArray> SessionListModel::roleNames() const
 {
     return {
@@ -27,6 +41,7 @@ QHash<int, QByteArray> SessionListModel::roleNames() const
         {CollapsedRole, "collapsed"},
         {CountRole, "count"},
         {DevRole, "dev"},
+        {ArchivedRole, "archived"},
     };
 }
 
@@ -51,6 +66,9 @@ QVariant SessionListModel::data(const QModelIndex &index, int role) const
     // never returns a tag, so the core asks which sessions match the value and
     // stamps every row with an effective mode ("chat" when nothing matched).
     case DevRole: return m.value("mode").toString() == QLatin1String("dev");
+    // The core keeps archived rows in the merged list and stamps the flag; dropping
+    // it here is what made the sidebar's Archive a one-way door.
+    case ArchivedRole: return m.value("archived").toBool();
     default: return {};
     }
 }
@@ -191,6 +209,7 @@ void SessionListModel::rebuild()
         emitSection(key, key.mid(5), groups.value(key));
 
     endResetModel();
+    Q_EMIT countChanged();
 }
 
 void SessionListModel::setSessions(const QVariantList &list)

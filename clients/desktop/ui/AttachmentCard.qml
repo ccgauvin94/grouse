@@ -3,6 +3,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
+import Grouse 1.0
 
 /**
  * One attached file, as the chat bubble draws it: icon by kind, name, and
@@ -27,7 +28,9 @@ Rectangle {
     /** "PDF · 106 KB", or just the kind when the size is unknown. */
     property string subtitle: ""
     /** Card fill; the bubble tints it against its own background. */
-    property color fillColor: Qt.rgba(0, 0, 0, 0.06)
+    // Text-colour alpha follows the scheme: a black tint vanishes on dark surfaces.
+    property color fillColor: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                      Kirigami.Theme.textColor.b, 0.06)
     property color foreground: Kirigami.Theme.textColor
 
     // A FIXED natural width, and never one derived from `body`: the body Row fills
@@ -40,7 +43,7 @@ Rectangle {
     // width (the bubble's), so this only decides the size when nothing does.
     implicitWidth: 340
     implicitHeight: body.implicitHeight + 14
-    radius: 8
+    radius: Theme.radius.xs
     color: fillColor
 
     Row {

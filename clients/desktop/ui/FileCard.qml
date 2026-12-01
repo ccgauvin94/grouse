@@ -3,6 +3,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
+import Grouse 1.0
 
 /**
  * A file the SERVER shared, as a card in the transcript.
@@ -58,12 +59,19 @@ Rectangle {
     /// the contract without reaching into the layout.
     readonly property bool showsProgress: card.busy
 
+    // Text-colour alphas keep both the card and progress track visible in either
+    // scheme; a fixed black tint disappears against the dark background.
+    readonly property color cardFill: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                               Kirigami.Theme.textColor.b, 0.06)
+    readonly property color progressTrackFill: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                                       Kirigami.Theme.textColor.b, 0.12)
+
     /// A constant: whatever the transcript gives it wins, and nothing here
     /// depends on the children measuring themselves.
     implicitWidth: 340
     implicitHeight: labels.implicitHeight + 20
-    radius: 8
-    color: Qt.rgba(0, 0, 0, 0.06)
+    radius: Theme.radius.xs
+    color: card.cardFill
 
     /** What a tap does: fetch the file, or open the copy we already have. */
     function activate() {
@@ -123,9 +131,13 @@ Rectangle {
             objectName: "cardName"
             text: card.fileName
             width: parent.width
-            // The suffix is the informative end, so cut the middle.
+            // The suffix is the informative end, so cut the middle — and an elided
+            // name is unreadable in full without a tooltip.
             elide: Text.ElideMiddle
             maximumLineCount: 1
+            Controls.ToolTip.visible: nameHover.hovered && truncated
+            Controls.ToolTip.text: card.fileName
+            HoverHandler { id: nameHover }
         }
         Controls.Label {
             objectName: "cardSubtitle"
@@ -153,7 +165,7 @@ Rectangle {
             width: parent.width
             height: 3
             radius: 1.5
-            color: Qt.rgba(0, 0, 0, 0.12)
+            color: card.progressTrackFill
             Rectangle {
                 objectName: "cardProgressFill"
                 height: parent.height

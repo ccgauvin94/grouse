@@ -18,13 +18,26 @@ Controls.Dialog {
     height: Math.min(600, parent ? parent.height - 32 : 600)
 
     property var selectedSkill: null
+    property string origContent: ""
+    property bool discardRequested: false
 
-    onOpened: Mgr.refreshSkills()
+    readonly property bool dirty: !!dialog.selectedSkill && dialog.selectedSkill.writable
+                                  && skillTextArea.text !== dialog.origContent
+
+    onOpened: {
+        dialog.discardRequested = false
+        Mgr.refreshSkills()
+    }
     // Re-assign on every selection: once the user edits the TextArea the `text:`
     // binding is gone (a QQC2 control breaks it on input), so this must push the
     // newly selected skill's content explicitly.
     onSelectedSkillChanged: {
-        skillTextArea.text = dialog.selectedSkill ? dialog.selectedSkill.content : ""
+        dialog.origContent = dialog.selectedSkill ? dialog.selectedSkill.content : ""
+        skillTextArea.text = dialog.origContent
+    }
+    onClosed: {
+        if (dialog.dirty && !dialog.discardRequested)
+            discardDialog.open()
     }
 
     contentItem: RowLayout {
@@ -39,7 +52,12 @@ Controls.Dialog {
             clip: true
             spacing: 2
             model: Mgr.skills
-            Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+            // An explicitly assigned bar is NOT positioned for you (the default one
+            // is): unanchored it lands on the view's LEFT edge, over the first column.
+            Controls.ScrollBar.vertical: Controls.ScrollBar {
+                policy: Controls.ScrollBar.AsNeeded
+                anchors.right: parent.right
+            }
 
             delegate: Controls.ItemDelegate {
                 id: sdel
@@ -130,6 +148,7 @@ Controls.Dialog {
                                           dialog.selectedSkill.name,
                                           dialog.selectedSkill.description,
                                           skillTextArea.text)
+                            dialog.origContent = skillTextArea.text
                         }
                     }
                     Controls.Button {
@@ -137,9 +156,9 @@ Controls.Dialog {
                         icon.name: "edit-delete"
                         enabled: dialog.selectedSkill && dialog.selectedSkill.writable
                         onClicked: {
-                            Mgr.deleteSkill(dialog.selectedSkill.path)
-                            dialog.selectedSkill = null
-                            skillsList.currentIndex = -1
+                            deleteConfirm.targetPath = dialog.selectedSkill.path
+                            deleteConfirm.targetName = dialog.selectedSkill.name
+                            deleteConfirm.open()
                         }
                     }
                     Controls.Label {
@@ -161,6 +180,42 @@ Controls.Dialog {
                 verticalAlignment: Text.AlignVCenter
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+            }
+        }
+
+        Controls.Dialog {
+            id: deleteConfirm
+            property string targetPath
+            property string targetName
+            title: qsTr("Delete skill")
+            modal: true
+            standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
+            closePolicy: Controls.Popup.CloseOnEscape
+            onAccepted: {
+                Mgr.deleteSkill(targetPath)
+                dialog.selectedSkill = null
+                skillsList.currentIndex = -1
+            }
+            contentItem: Controls.Label {
+                wrapMode: Text.Wrap
+                text: qsTr("Delete skill \"%1\"? This cannot be undone.").arg(deleteConfirm.targetName)
+            }
+        }
+
+        Controls.Dialog {
+            id: discardDialog
+            title: qsTr("Discard changes?")
+            modal: true
+            standardButtons: Controls.Dialog.Discard | Controls.Dialog.Cancel
+            closePolicy: Controls.Popup.CloseOnEscape
+            onAccepted: {
+                dialog.discardRequested = true
+                dialog.close()
+            }
+            onRejected: dialog.open()
+            contentItem: Controls.Label {
+                wrapMode: Text.Wrap
+                text: qsTr("Your edits to this skill have not been saved.")
             }
         }
     }

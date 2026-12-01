@@ -85,7 +85,7 @@ the notification records and the roam card-pin getters are not macro-enumerated
 fields. It is still user-visible, so it is ratcheted here as free-form `ui.*` rows
 with the same evidence and exclusion rules as any other row.
 
-excluded = 27
+excluded = 30
 
 | surface | android | desktop |
 |---|---|---|
@@ -231,3 +231,7 @@ excluded = 27
 | `ui.roam-card-pin` | excluded: the core pins the saved card on every dial; the phone shows the computed fingerprint but has no pin-view or re-enroll UI, so the getter/enroll/clear calls have no consumer | excluded: ABI 20 exports `grouse_roam_card_pin`/`_pins`/`_enroll`/`_clear` and the desktop resolves all four, but there is still no pin-view or re-enroll screen; the core's dial-time check remains the only enforcement |
 | `ui.goose-config` | yes: GooseConfigScreens.kt#fun GooseConfigScreen+ConnectionManager.kt#fun refreshGooseConfig | yes: ui/GooseConfigDialog.qml#function refreshGooseConfig()+src/manager.cpp#void Manager::refreshGooseConfig |
 | `ui.voice-conversation` | yes: Voice.kt#class VoiceLoop+ConnectionManager.kt#fun startConversation | excluded: desktop has no microphone capture, dictation intent or TTS engine; voice stays a phone-only surface and the C ABI slots remain no-ops |
+| `ui.chat-archive-restore` | yes: Drawer.kt#Icons.Filled.Unarchive | yes: ui/main.qml#Restore from archive+src/sessionlistmodel.cpp#ArchivedRole |
+| `ui.chat-drafts-per-session` | excluded: the phone keeps ONE composer draft on the ConnectionManager (only newChat clears it), so a line typed in one chat is still in the box after another is opened — the same gap the desktop closed on 2026-11-30, not a deliberate difference; closing it is a phone change | yes: ui/ChatPage.qml#property var draftText+ui/ChatPage.qml#draftFiles |
+| `ui.chat-keyboard-nav` | excluded: a touch-first client; the drawer has no cross-row key navigation, only Compose focus order within a screen | yes: ui/main.qml#function moveKeyboardRow+ui/ChatPage.qml#forceActiveFocus() |
+| `ui.chat-raw-output-copy` | excluded: tool output renders as plain Text with no copy gesture — the phone's SelectionContainer covers bubble markdown and the catalog, not a tool call's output | yes: ui/ChatPage.qml#Copy output+ui/ChatPage.qml#Copy this error |

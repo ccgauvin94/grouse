@@ -115,6 +115,8 @@ Rectangle {
             onClicked: bar.toggleRequested()
             ToolTip.visible: hovered
             ToolTip.text: bar.expanded ? qsTr("Collapse") : qsTr("Expand")
+            // A tooltip is a mouse affordance; a screen reader needs the name.
+            Accessible.name: ToolTip.text
         }
         Controls.Label {
             Layout.fillWidth: true
@@ -179,6 +181,7 @@ Rectangle {
                 onClicked: panel.closeRequested()
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Hide this panel")
+                Accessible.name: ToolTip.text
             }
         }
 
@@ -235,6 +238,7 @@ Rectangle {
                     onClicked: Mgr.requestContextReport()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Measure this chat again (the server tokenizes the next request)")
+                    Accessible.name: qsTr("Measure this chat again")
                 }
             }
 
@@ -244,7 +248,9 @@ Rectangle {
                 Controls.Button {
                     text: qsTr("Compact")
                     icon.name: "archive-insert-directory"
-                    enabled: Mgr.online && !Mgr.compacting && !Mgr.prompting && Mgr.contextSize > 0
+                    // The chat on screen owns these, and a roam chat's owner is its
+                    // peer — `Mgr.online` is the main socket and greyed them out there.
+                    enabled: Mgr.wireUpForCurrentChat && !Mgr.compacting && !Mgr.prompting && Mgr.contextSize > 0
                     onClicked: Mgr.compactConversation()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Summarise the conversation to free most of the window")
@@ -254,7 +260,7 @@ Rectangle {
                 Controls.Button {
                     text: qsTr("Clear")
                     icon.name: "edit-clear"
-                    enabled: Mgr.online && !Mgr.compacting && !Mgr.prompting
+                    enabled: Mgr.wireUpForCurrentChat && !Mgr.compacting && !Mgr.prompting
                     onClicked: panel.clearRequested()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Start this chat over with no history")
@@ -341,8 +347,17 @@ Rectangle {
                         }
                     }
                     Controls.Switch {
+                        id: groupSwitch
                         Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
-                        checked: tdel.gEnabled
+                        // A Binding, not `checked:`: a user press destroys a plain
+                        // binding, and then a rejected or later-corrected state never
+                        // reached the switch again (it kept the user's value forever).
+                        Binding {
+                            target: groupSwitch
+                            property: "checked"
+                            value: tdel.gEnabled
+                            restoreMode: Binding.RestoreBindingOrValue
+                        }
                         onToggled: Mgr.setSessionExtensionEnabled(tdel.gKey, checked)
                     }
                     Controls.Label {

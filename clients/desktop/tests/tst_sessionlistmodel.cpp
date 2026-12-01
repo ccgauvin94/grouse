@@ -68,8 +68,11 @@ void TstSessionListModel::roleNamesUseLowercaseSessionFields()
     QVERIFY2(names.key("header") != 0, "header role");
     QVERIFY2(names.key("collapsed") != 0, "collapsed role");
     QVERIFY2(names.key("dev") != 0, "dev role");
+    // The archived flag the sidebar's Restore menu reads. The core keeps archived
+    // rows in the merged list; without this role the client had no way back.
+    QVERIFY2(names.key("archived") != 0, "archived role");
     // A ratchet: a new role must be looked at here, not slip in unread.
-    QCOMPARE(names.size(), 12);
+    QCOMPARE(names.size(), 13);
 }
 
 void TstSessionListModel::groupsProjectsThenChats()

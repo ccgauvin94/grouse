@@ -11,8 +11,20 @@ Controls.Dialog {
     modal: true
     standardButtons: Controls.Dialog.Close
     closePolicy: Controls.Popup.CloseOnEscape
-    width: 680
-    height: 540
+    // QQuickDialog's implicitHeight already carries the header/footer; cap the
+    // whole dialog to 90% of the window so Close stays reachable at the 760x480 minimum.
+    width: Math.min(680, parent && parent.Window.window ? parent.Window.window.width * 0.9 : 680)
+    height: Math.min(540, maxDialogHeight)
+
+    readonly property real maxDialogHeight: parent && parent.Window.window
+        ? parent.Window.window.height * 0.9
+        : 540
+    readonly property real dialogChrome: (header ? header.implicitHeight : 0)
+                                         + (footer ? footer.implicitHeight : 0)
+                                         + topPadding + bottomPadding
+                                         + Kirigami.Units.gridUnit
+    readonly property real maxFormHeight: Math.max(Kirigami.Units.gridUnit * 10,
+                                                   maxDialogHeight - dialogChrome)
 
     property string selectedKey: ""
     property bool selectedSecret: false
@@ -107,8 +119,15 @@ Controls.Dialog {
         }
     }
 
-    contentItem: ColumnLayout {
-        spacing: Kirigami.Units.smallSpacing
+    contentItem: Controls.ScrollView {
+        implicitHeight: Math.min(540, dialog.maxFormHeight)
+        Layout.preferredHeight: implicitHeight
+        contentWidth: availableWidth
+
+        ColumnLayout {
+            id: configColumn
+            width: parent.width
+            spacing: Kirigami.Units.smallSpacing
 
         Controls.Label {
             Layout.fillWidth: true
@@ -141,6 +160,7 @@ Controls.Dialog {
             model: dialog.filteredRows(Mgr.gooseConfig, searchField.text)
             Controls.ScrollBar.vertical: Controls.ScrollBar {
                 policy: Controls.ScrollBar.AsNeeded
+                anchors.right: parent.right
             }
             delegate: Controls.ItemDelegate {
                 width: ListView.view.width - Kirigami.Units.gridUnit * 1.5
@@ -250,6 +270,7 @@ Controls.Dialog {
                 text: qsTr("Add / open")
                 icon.name: "list-add"
                 onClicked: dialog.addKey()
+            }
             }
         }
     }

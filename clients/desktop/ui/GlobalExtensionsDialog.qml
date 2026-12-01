@@ -13,13 +13,32 @@ Controls.Dialog {
     modal: true
     standardButtons: Controls.Dialog.Close
     closePolicy: Controls.Popup.CloseOnEscape
-    width: 520
-    height: 560
+    // QQuickDialog's implicitHeight already carries the header/footer; cap the
+    // whole dialog to 90% of the window so Close stays reachable at the 760x480 minimum.
+    width: Math.min(520, parent && parent.Window.window ? parent.Window.window.width * 0.9 : 520)
+    height: Math.min(560, maxDialogHeight)
+
+    readonly property real maxDialogHeight: parent && parent.Window.window
+        ? parent.Window.window.height * 0.9
+        : 560
+    readonly property real dialogChrome: (header ? header.implicitHeight : 0)
+                                         + (footer ? footer.implicitHeight : 0)
+                                         + topPadding + bottomPadding
+                                         + Kirigami.Units.gridUnit
+    readonly property real maxFormHeight: Math.max(Kirigami.Units.gridUnit * 10,
+                                                   maxDialogHeight - dialogChrome)
 
     onOpened: Mgr.refreshGlobalExtensions()
 
-    contentItem: ColumnLayout {
-        spacing: Kirigami.Units.smallSpacing
+    contentItem: Controls.ScrollView {
+        implicitHeight: Math.min(560, dialog.maxFormHeight)
+        Layout.preferredHeight: implicitHeight
+        contentWidth: availableWidth
+
+        ColumnLayout {
+            id: extensionsColumn
+            width: parent.width
+            spacing: Kirigami.Units.smallSpacing
 
         Controls.Label {
             text: qsTr("Globally enabled extensions — applied to new chats")
@@ -34,7 +53,10 @@ Controls.Dialog {
             clip: true
             spacing: 2
             model: Mgr.globalExtensions
-            Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+            Controls.ScrollBar.vertical: Controls.ScrollBar {
+                policy: Controls.ScrollBar.AsNeeded
+                anchors.right: parent.right
+            }
 
             delegate: Column {
                 id: edel
@@ -73,9 +95,15 @@ Controls.Dialog {
                         onClicked: edel.expanded = !edel.expanded
                     }
                     Controls.Switch {
+                        id: extensionSwitch
                         Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
-                        checked: edel.eEnabled
                         onToggled: Mgr.setGlobalExtensionEnabled(edel.eKey, checked)
+                    }
+                    Binding {
+                        target: extensionSwitch
+                        property: "checked"
+                        value: edel.eEnabled
+                        restoreMode: Binding.RestoreBindingOrValue
                     }
                     Controls.Label {
                         text: edel.eName
@@ -100,10 +128,16 @@ Controls.Dialog {
                             width: parent.width
                             spacing: Kirigami.Units.smallSpacing
                             Controls.Switch {
+                                id: toolSwitch
                                 Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
-                                checked: modelData.on
                                 enabled: edel.eEnabled
                                 onToggled: Mgr.setGlobalToolEnabled(edel.eKey, modelData.name, checked)
+                            }
+                            Binding {
+                                target: toolSwitch
+                                property: "checked"
+                                value: modelData.on
+                                restoreMode: Binding.RestoreBindingOrValue
                             }
                             Controls.Label {
                                 text: modelData.name
@@ -120,6 +154,7 @@ Controls.Dialog {
                         font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
                     }
                 }
+            }
             }
         }
     }

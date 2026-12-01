@@ -111,6 +111,7 @@ Kirigami.Page {
                 implicitHeight: Theme.spacing.s5
                 ToolTip.visible: hovered
                 ToolTip.text: copiedTimer.wasCopied ? qsTr("Copied") : qsTr("Copy")
+                Accessible.name: qsTr("Copy code")
                 onClicked: {
                     Mgr.copyToClipboard(fence.code)
                     copiedTimer.wasCopied = true
@@ -131,8 +132,17 @@ Kirigami.Page {
             anchors.bottom: parent.bottom
             // Horizontal is the reason this component exists; vertical appears
             // for the 400.dp-capped tall chunks.
-            ScrollBar.horizontal: Controls.ScrollBar {}
-            ScrollBar.vertical: Controls.ScrollBar {}
+            // Assigned bars are not positioned for you: without the anchors the
+            // horizontal one sat at the TOP of the code block and the vertical one on
+            // its LEFT edge.
+            ScrollBar.horizontal: Controls.ScrollBar {
+                policy: Controls.ScrollBar.AsNeeded
+                anchors.bottom: parent.bottom
+            }
+            ScrollBar.vertical: Controls.ScrollBar {
+                policy: Controls.ScrollBar.AsNeeded
+                anchors.right: parent.right
+            }
             contentWidth: codeText.contentWidth + Theme.spacing.s4
             contentHeight: codeText.contentHeight + Theme.spacing.s1 + fence.hbarGutter
             TextEdit {
@@ -263,6 +273,9 @@ Kirigami.Page {
 
     property var pendingFiles: []
     property var slashMatches: []
+    // Highlighted row of the autocomplete popup, so the list is reachable without
+    // the mouse (Down/Up move it, Enter/Tab complete).
+    property int slashIndex: 0
 
     /// The current session's MCP-App dock: { top, bottom, topRatio, bottomRatio }.
     /// Referencing currentSessionId keeps the binding correct when the chat switches.
@@ -332,12 +345,14 @@ Kirigami.Page {
     }
     function updateSlashPopup() {
         page.slashMatches = page.slashCandidates()
+        page.slashIndex = 0
         if (page.slashMatches.length > 0)
             slashPopup.open()
         else
             slashPopup.close()
     }
     function pickSlashCommand(name) {
+        page.slashIndex = 0
         chatInput.text = "/" + name + " "
         chatInput.cursorPosition = chatInput.text.length
         chatInput.focus = true
@@ -391,6 +406,22 @@ Kirigami.Page {
 
     property string hintText: Mgr.online ? "" : qsTr("Choose a session on the left, or start a new chat, then enter a message below.")
 
+    // One keystroke back to the composer. Opening a chat from the sidebar leaves the
+    // keyboard in the list, so typing did nothing until the box was clicked (the app
+    // had exactly one Shortcut — the image viewer's Escape).
+    Shortcut {
+        sequence: "Ctrl+L"
+        onActivated: chatInput.forceActiveFocus()
+    }
+
+    /// A status that reports a failure rather than a state: the core prefixes its
+    /// connection and open failures, and those must not wear the disabled grey.
+    function isErrorStatus() {
+        const s = Mgr.status
+        return s.startsWith("error") || s.startsWith("connect failed")
+            || s.startsWith("couldn't") || s.startsWith("failed")
+    }
+
     // True while startup is actively connecting / loading a chat. Drives the
     // empty-state spinner; there is nothing to show yet, so say what we're doing.
     function startingUp() {
@@ -431,6 +462,12 @@ Kirigami.Page {
     // position that predates it. Reopening a chat with nothing new still restores.
     property var seenStamp: ({})
     property string scrollSession: ""
+    // One draft per chat, keyed by session id. The composer outlives
+    // `currentSessionId`, so without this a line typed in A was still in the box
+    // after opening B — and Enter delivered it to B (2026-11-30 audit). Staged
+    // files ride the same map: sending a file into the wrong chat is worse.
+    property var draftText: ({})
+    property var draftFiles: ({})
     property bool pendingRestore: false
     property bool pendingFirstScroll: false
     property int scrollApplyAttempts: 0
@@ -533,6 +570,8 @@ Kirigami.Page {
             chatInput.text = text
             chatInput.cursorPosition = text.length
             chatInput.focus = true
+            // Kept in the map too, so switching away and back does not lose it.
+            page.draftText[Mgr.currentSessionId] = text
         }
         function onFileEvent(json) {
             var ev = null
@@ -601,6 +640,12 @@ Kirigami.Page {
     }
 
     function handleSessionSwitch() {
+        // Park the outgoing chat's draft under the id it was typed for, then put the
+        // incoming chat's own back (the composer is one field for the whole app).
+        if (scrollSession.length > 0) {
+            draftText[scrollSession] = chatInput ? chatInput.text : ""
+            draftFiles[scrollSession] = page.pendingFiles
+        }
         // Remember where the outgoing chat was scrolled before the model swaps — and
         // what it looked like, so the return can tell "still where I left it" from
         // "something arrived while I was gone".
@@ -610,6 +655,12 @@ Kirigami.Page {
             seenStamp[scrollSession] = Mgr.sessionStamp(scrollSession)
         }
         scrollSession = Mgr.currentSessionId
+        if (chatInput) {
+            const parked = draftText[scrollSession] || ""
+            chatInput.text = parked
+            chatInput.cursorPosition = parked.length
+            page.pendingFiles = draftFiles[scrollSession] || []
+        }
         // Rebuild the provider/model pickers for the chat being opened. They were only
         // ever rebuilt on a config/providers event, so after a switch they kept showing
         // the PREVIOUS chat's picks until (and unless) this one's config arrived — and
@@ -763,12 +814,8 @@ Kirigami.Page {
                         width: parent.width
                         font.weight: Font.DemiBold
                     }
-                    Controls.Label {
-                        text: Mgr.status
-                        color: Kirigami.Theme.disabledTextColor
-                        font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.86))
-                        renderType: Text.NativeRendering
-                    }
+
+// (the duplicate status under the chat title is gone; see the composer strip)
                 }
 
                 // Re-fetch the conversation from the server. A turn that dropped
@@ -846,7 +893,10 @@ Kirigami.Page {
 
                 Controls.Button {
                     id: toolsPill
-                    visible: Mgr.online
+                    // This chat's OWN wire, not the main socket: a peer-owned chat rides
+                    // its roam connection, and `Mgr.online` hid the tools panel there
+                    // even though the peer serves it.
+                    visible: Mgr.wireUpForCurrentChat
                     text: Mgr.tools.length === 0 ? qsTr("Tools") : qsTr("Tools") + " " + Mgr.tools.length
                     icon.name: "settings-configure"
                     ToolTip.visible: hovered
@@ -1584,7 +1634,7 @@ Kirigami.Page {
                                                 anchors.left: parent.left
                                                 height: 26
                                                 width: fileChipRow.implicitWidth + Kirigami.Units.smallSpacing * 2
-                                                radius: 6
+                                                radius: Theme.radius.xs
                                                 color: Qt.lighter(Kirigami.Theme.highlightColor, 1.7)
                                                 Row {
                                                     id: fileChipRow
@@ -1596,7 +1646,10 @@ Kirigami.Page {
                                                         implicitHeight: 16
                                                     }
                                                     Controls.Label {
-                                                        text: modelData.name
+                                                        // An image entry is {image, url} and has no name.
+                                                        // The chip is hidden for it, but its bindings are
+                                                        // still evaluated: undefined cannot reach a QString.
+                                                        text: modelData.name !== undefined ? modelData.name : ""
                                                         elide: Text.ElideRight
                                                         color: Kirigami.Theme.highlightedTextColor
                                                     }
@@ -1613,7 +1666,7 @@ Kirigami.Page {
                                 // prompts that also carried blocks.
                                 Column {
                                     id: userFiles
-                                    visible: mdel.messageFiles.length > 0
+                                    visible: mdel.isUser && mdel.messageFiles.length > 0
                                     width: parent.width
                                     spacing: Kirigami.Units.smallSpacing
                                     Repeater {
@@ -1895,13 +1948,28 @@ Kirigami.Page {
                                     opacity: 0.8
                                     font.family: "monospace"
                                 }
-                                Controls.Button {
-                                    visible: mdel.toolOpen
-                                    flat: true
-                                    text: qsTr("Hide raw details")
-                                    height: Kirigami.Units.gridUnit * 1.25
-                                    onClicked: Mgr.messageModel.toggleExpanded(index)
-                                }
+
+Row {
+    visible: mdel.toolOpen
+    spacing: Kirigami.Units.smallSpacing
+    Controls.Button {
+        flat: true
+        text: qsTr("Hide raw details")
+        height: Kirigami.Units.gridUnit * 1.25
+        onClicked: Mgr.messageModel.toggleExpanded(index)
+    }
+    // The output stays a Label (a wrapped TextEdit inside this Column cannot
+    // report its height), so copying is explicit — and a command's output or a
+    // stack trace is exactly the text a user wants to paste elsewhere.
+    Controls.Button {
+        flat: true
+        text: qsTr("Copy output")
+        height: Kirigami.Units.gridUnit * 1.25
+        onClicked: Mgr.copyToClipboard(
+            (mdel.messageDetail.length > 0 ? mdel.messageDetail + "\n\n" : "")
+            + mdel.messageOutput)
+    }
+}
                             }
                             TapHandler { onTapped: Mgr.messageModel.toggleExpanded(index) }
                         }
@@ -2049,7 +2117,7 @@ Kirigami.Page {
                             anchors.leftMargin: mdel.gap
                             width: mdel.bubbleW
                             height: mdel.chartH + mdel.pad * 2
-                            radius: 16
+                            radius: Theme.radius.xl
                             color: Kirigami.Theme.alternateBackgroundColor
                             border.color: Kirigami.Theme.disabledTextColor
                             border.width: 1
@@ -2340,18 +2408,34 @@ Kirigami.Page {
                             anchors.right: parent.right
                             anchors.rightMargin: mdel.gap + mdel.scrollbarReserve
                             implicitHeight: errCol.implicitHeight + mdel.pad
-                            radius: 6
+                            radius: Theme.radius.xs
                             color: Kirigami.Theme.negativeBackgroundColor
 
                             Controls.Label {
-                                id: errCol
-                                text: mdel.messageText
-                                textFormat: Text.PlainText
-                                color: Kirigami.Theme.negativeTextColor
-                                wrapMode: Text.Wrap
-                                anchors.fill: parent
-                                anchors.margins: mdel.pad
-                            }
+
+id: errCol
+text: mdel.messageText
+textFormat: Text.PlainText
+color: Kirigami.Theme.negativeTextColor
+wrapMode: Text.Wrap
+anchors.fill: parent
+anchors.margins: mdel.pad
+// Room for the copy button in the corner.
+anchors.rightMargin: mdel.pad + Kirigami.Units.gridUnit * 1.5
+}
+Controls.ToolButton {
+    anchors.top: parent.top
+    anchors.right: parent.right
+    anchors.margins: mdel.pad / 2
+    icon.name: "edit-copy"
+    display: Controls.AbstractButton.IconOnly
+    implicitWidth: Kirigami.Units.gridUnit * 1.25
+    implicitHeight: Kirigami.Units.gridUnit * 1.25
+    ToolTip.visible: hovered
+    ToolTip.text: qsTr("Copy this error")
+    Accessible.name: ToolTip.text
+    onClicked: Mgr.copyToClipboard(mdel.messageText)
+}
                         }
                     }
                 }
@@ -2364,9 +2448,11 @@ Kirigami.Page {
                     // overflow while the list sat at its end (arrow showing with nowhere
                     // left to scroll).
                     Controls.Button {
-                        id: jumpToBottomButton
-                        icon.name: "go-down"
-                        display: Controls.AbstractButton.IconOnly
+
+id: jumpToBottomButton
+icon.name: "go-down"
+display: Controls.AbstractButton.IconOnly
+Accessible.name: qsTr("Jump to the newest message")
                         visible: !list.atYEnd
                         z: 2
                         anchors.right: parent.right
@@ -2477,11 +2563,13 @@ Kirigami.Page {
                     id: attachmentsArea
                     Layout.fillWidth: true
                     visible: page.pendingFiles.length > 0
-                    implicitHeight: attachRow.implicitHeight + Kirigami.Units.smallSpacing
-                    clip: true
 
-                    Row {
-                        id: attachRow
+implicitHeight: attachRow.implicitHeight + Kirigami.Units.smallSpacing
+// No clip, and a FLOW: this was a plain Row, so on a normal pane the 4th
+// chip onwards was clipped off-screen — invisible and impossible to
+// remove. Wrapped chips grow the area instead.
+Flow {
+id: attachRow
                         anchors.fill: parent
                         anchors.topMargin: Kirigami.Units.smallSpacing
                         anchors.leftMargin: Kirigami.Units.smallSpacing
@@ -2495,7 +2583,7 @@ Kirigami.Page {
                                 width: (page.isImageFile(modelData) ? 60 : 24)
                                        + 170 + Kirigami.Units.gridUnit * 1.25
                                        + Kirigami.Units.smallSpacing * 5
-                                radius: 8
+                                radius: Theme.radius.xs
                                 color: Kirigami.Theme.alternateBackgroundColor
                                 border.color: Kirigami.Theme.disabledTextColor
                                 border.width: 1
@@ -2669,9 +2757,11 @@ Kirigami.Page {
                                             display: Controls.AbstractButton.IconOnly
                                             implicitWidth: Kirigami.Units.gridUnit * 1.5
                                             implicitHeight: Kirigami.Units.gridUnit * 1.5
-                                            onClicked: Mgr.cancelQueued(modelData.id)
-                                            ToolTip.visible: hovered
-                                            ToolTip.text: qsTr("Discard this queued message")
+
+onClicked: Mgr.cancelQueued(modelData.id)
+ToolTip.visible: hovered
+ToolTip.text: qsTr("Discard this queued message")
+Accessible.name: ToolTip.text
                                         }
                                     }
 
@@ -2750,7 +2840,7 @@ Kirigami.Page {
 
                     Controls.Button {
                         id: modePill
-                        visible: Mgr.online
+                        visible: Mgr.wireUpForCurrentChat
                         // preferredWidth is NOT a floor in a layout: when the row runs out of
                         // space every shrinkable item gives, and a Button gives by clipping its
                         // own label. Pinning the minimum to the implicit size is what makes the
@@ -2787,7 +2877,7 @@ Kirigami.Page {
 
                     Controls.Button {
                         id: attachButton
-                        visible: Mgr.online
+                        visible: Mgr.wireUpForCurrentChat
                         // Boxed (bordered) but snug: the 4px side paddings match the
                         // mode pill's, so the drawn box is ~24px on a 16px glyph.
                         Layout.preferredWidth: implicitWidth
@@ -2795,6 +2885,7 @@ Kirigami.Page {
                         Layout.alignment: Qt.AlignVCenter
                         icon.name: "mail-attachment"
                         display: Controls.AbstractButton.IconOnly
+                        Accessible.name: qsTr("Attach files")
                         leftPadding: 4
                         rightPadding: 4
                     ToolTip.visible: hovered
@@ -2823,8 +2914,36 @@ Kirigami.Page {
                     leftPadding: 6
                     rightPadding: 6
                     onTextChanged: page.updateSlashPopup()
-                    Keys.onPressed: (event) => {
-                        if (event.key === Qt.Key_Return && !(event.modifiers & Qt.ShiftModifier)) {
+
+Keys.onPressed: (event) => {
+    // The popup owns Up/Down/Escape/Enter/Tab while it is open: Enter used to
+    // send the half-typed command ("/scr") and dismiss the hint instead of
+    // completing "/screenshot".
+    if (slashPopup.visible && page.slashMatches.length > 0) {
+        const n = page.slashMatches.length
+        if (event.key === Qt.Key_Down) {
+            page.slashIndex = (page.slashIndex + 1) % n
+            event.accepted = true
+            return
+        }
+        if (event.key === Qt.Key_Up) {
+            page.slashIndex = (page.slashIndex + n - 1) % n
+            event.accepted = true
+            return
+        }
+        if (event.key === Qt.Key_Escape) {
+            slashPopup.close()
+            event.accepted = true
+            return
+        }
+        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Tab)
+                && !(event.modifiers & Qt.ShiftModifier)) {
+            page.pickSlashCommand(page.slashMatches[page.slashIndex])
+            event.accepted = true
+            return
+        }
+    }
+    if (event.key === Qt.Key_Return && !(event.modifiers & Qt.ShiftModifier)) {
                             page.send()
                             event.accepted = true
                             return
@@ -2967,14 +3086,24 @@ Kirigami.Page {
                         ToolTip.text: page.formatContext() + "\n" + qsTr("What fills the window")
                     }
 
-                    // The connection status moved from the sidebar's bottom to
-                    // this strip's right end; the pickers' own ToolTips name them.
-                    Controls.Label {
-                        text: Mgr.status
-                        color: Kirigami.Theme.disabledTextColor
-                        font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
-                        renderType: Text.NativeRendering
-                    }
+
+// The ONE status line. It used to appear twice — here and under the chat
+// title — both in disabled grey, clipped mid-sentence and unselectable
+// (reported 2026-11-30). Errors take the negative colour; the tooltip
+// carries the untruncated text.
+Controls.Label {
+    id: statusLabel
+    text: Mgr.status
+    color: page.isErrorStatus() ? Kirigami.Theme.negativeTextColor
+                                : Kirigami.Theme.disabledTextColor
+    font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
+    renderType: Text.NativeRendering
+    elide: Text.ElideRight
+    Layout.maximumWidth: page.width * 0.4
+    ToolTip.visible: statusHover.hovered && statusLabel.truncated
+    ToolTip.text: Mgr.status
+    HoverHandler { id: statusHover }
+}
                 }
             }
 
@@ -2997,9 +3126,11 @@ Kirigami.Page {
                         Controls.Button {
                             width: slashCol.width
                             height: 28
-                            text: "/" + modelData
-                            flat: true
-                            onClicked: page.pickSlashCommand(modelData)
+
+text: "/" + modelData
+flat: true
+highlighted: index === page.slashIndex
+onClicked: page.pickSlashCommand(modelData)
                         }
                     }
                 }
@@ -3221,6 +3352,8 @@ Kirigami.Page {
         Mgr.sendPrompt(t, files)
         chatInput.clear()
         page.pendingFiles = []
+        draftText[scrollSession] = ""
+        draftFiles[scrollSession] = []
         chatInput.focus = true
         // Sending means the user wants to be at the bottom to see the reply — and the new
         // row plus the waiting bubble both change the content height after the jump.

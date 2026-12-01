@@ -34,9 +34,16 @@ public:
         CollapsedRole,    // header rows: is this group collapsed?
         CountRole,        // header rows: number of sessions in the group
         DevRole,          // `grouse.mode` is dev: the "<>" marker in the drawer
+        ArchivedRole,     // the server archived it: the row dims, the menu restores
     };
 
+    /** Display-row count. QAbstractItemModel::rowCount is not callable from QML,
+     *  and the sidebar's arrow keys need the bounds of the flat row list. */
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+
     explicit SessionListModel(QObject *parent = nullptr);
+
+    int count() const { return m_rows.size(); }
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -51,6 +58,12 @@ public:
     /** cwd of a session id, for session/load (never guess it). Fallback via search. */
     Q_INVOKABLE QString cwdFor(const QString &sessionId) const;
 
+    /** Keyboard navigation reads the FLAT display list: is this row a group header,
+     *  and which session does it stand for. Roles are not addressable from QML, so
+     *  the two questions the arrow keys ask are answered here. */
+    Q_INVOKABLE bool headerAt(int row) const;
+    Q_INVOKABLE QString sessionIdAt(int row) const;
+
     /** Collapse/expand the group with the given section key ("proj:x", "chats", "peer:y"). */
     Q_INVOKABLE void toggleSection(const QString &key);
 
@@ -64,6 +77,7 @@ public:
 signals:
     /** The collapsed set changed, so the owner can persist it. */
     void collapsedChanged();
+    void countChanged();
 
 private:
     void rebuild();

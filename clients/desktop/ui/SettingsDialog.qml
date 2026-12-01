@@ -19,15 +19,17 @@ Controls.Dialog {
     implicitWidth: Math.min(Kirigami.Units.gridUnit * 42,
                             Math.max(Kirigami.Units.gridUnit * 30,
                                      contentItem.implicitWidth + leftPadding + rightPadding))
-    implicitHeight: Math.min(Kirigami.Units.gridUnit * 44,
-                             parent && parent.Window.window
-                                 ? parent.Window.window.height * 0.85
-                                 : Kirigami.Units.gridUnit * 44)
+    // NOT overridden. QQuickDialog's own implicitHeight is contentItem + header +
+    // footer + paddings, and it is right: the Close button box needs its own room.
+    // The old override was computed from the form alone, which left the footer out —
+    // the box then drew on top of the last rows and the scrollbar ran to the very
+    // bottom edge, under it (reported 2026-11-30 with a screenshot). The window is
+    // the only cap, applied below and handed back to the form through maxFormHeight.
     width: Math.min(implicitWidth,
                     parent && parent.Window.window
                         ? parent.Window.window.width * 0.9
                         : implicitWidth)
-    height: implicitHeight
+    height: Math.min(implicitHeight, maxDialogHeight)
 
     signal openGlobalTools()
     signal openTurnLog()
@@ -97,9 +99,17 @@ Controls.Dialog {
     // Qt warns ("Window.window does only support types deriving from Item") and the
     // cap fell through to the fixed fallback on every screen. The attached property
     // belongs on the popup's parent item, which is the window's contentItem.
-    readonly property real maxFormHeight: parent && parent.Window.window
-        ? parent.Window.window.height * 0.8
-        : Kirigami.Units.gridUnit * 40
+    readonly property real maxDialogHeight: parent && parent.Window.window
+        ? parent.Window.window.height * 0.9
+        : Kirigami.Units.gridUnit * 44
+    // What the dialog spends on itself: the title header, the Close box, the padding,
+    // and one gutter so a full form never touches the footer.
+    readonly property real dialogChrome: (header ? header.implicitHeight : 0)
+                                         + (footer ? footer.implicitHeight : 0)
+                                         + topPadding + bottomPadding
+                                         + Kirigami.Units.gridUnit
+    readonly property real maxFormHeight: Math.max(Kirigami.Units.gridUnit * 10,
+                                                   maxDialogHeight - dialogChrome)
 
     contentItem: ColumnLayout {
         spacing: Kirigami.Units.smallSpacing
@@ -121,7 +131,11 @@ Controls.Dialog {
 
             Kirigami.FormLayout {
                 id: form
-                width: scroll.availableWidth
+                // A vertical ScrollBar overlays the viewport, so availableWidth does not
+                // shrink for it: a full-width form put every field's right edge under the
+                // bar. One gridUnit is the gutter (RecipesDialog's reserve, minus the
+                // quarter it does not need).
+                width: scroll.availableWidth - Kirigami.Units.gridUnit
                 Layout.fillWidth: true
                 Layout.topMargin: Kirigami.Units.smallSpacing
 

@@ -172,7 +172,7 @@ private:
     void notifyTurnFinished();
     void refreshActivity();
     void finishTail(int lookback = 4);
-    void dismissAdvisorReview();
+    void dismissAdvisorReviews();
     void loadToolCache(const QString &sessionId);
     void publishToolGroups();
     QString sessionPeerLabel(const QString &sessionId) const;

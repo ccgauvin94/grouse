@@ -84,8 +84,21 @@ Controls.Dialog {
     }
 
     title: form && form.title ? form.title : qsTr("Input requested")
-    width: 520
-    height: Math.min(620, 200 + formColumn.implicitHeight)
+    // QQuickDialog's implicitHeight already carries the header/footer; cap the
+    // whole dialog to 90% of the window so the form buttons stay reachable at 760x480.
+    width: Math.min(520, parent && parent.Window.window ? parent.Window.window.width * 0.9 : 520)
+    readonly property real naturalHeight: Math.min(620, 200 + formColumn.implicitHeight)
+    height: Math.min(naturalHeight, maxDialogHeight)
+
+    readonly property real maxDialogHeight: parent && parent.Window.window
+        ? parent.Window.window.height * 0.9
+        : 620
+    readonly property real dialogChrome: (header ? header.implicitHeight : 0)
+                                         + (footer ? footer.implicitHeight : 0)
+                                         + topPadding + bottomPadding
+                                         + Kirigami.Units.gridUnit
+    readonly property real maxFormHeight: Math.max(Kirigami.Units.gridUnit * 10,
+                                                   maxDialogHeight - dialogChrome)
 
     onOpened: resetValues()
     // Every path out of the dialog answers the parked request: an abandoned
@@ -93,9 +106,16 @@ Controls.Dialog {
     onClosed: if (Mgr.pendingForm && Object.keys(Mgr.pendingForm).length > 0
                   && Mgr.pendingForm.title === form.title) refuse(true)
 
-    contentItem: ColumnLayout {
-        id: formColumn
-        spacing: Kirigami.Units.smallSpacing
+    contentItem: Controls.ScrollView {
+        implicitHeight: Math.min(Math.max(0, dialog.naturalHeight - dialog.dialogChrome),
+                                 dialog.maxFormHeight)
+        Layout.preferredHeight: implicitHeight
+        contentWidth: availableWidth
+
+        ColumnLayout {
+            id: formColumn
+            width: parent.width
+            spacing: Kirigami.Units.smallSpacing
 
         Controls.Label {
             visible: !!(dialog.form && dialog.form.message)
@@ -105,15 +125,10 @@ Controls.Dialog {
             Layout.fillWidth: true
         }
 
-        Controls.ScrollView {
+        ColumnLayout {
+            id: fieldsColumn
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.preferredHeight: Math.min(400, fieldsColumn.implicitHeight)
-
-            ColumnLayout {
-                id: fieldsColumn
-                width: parent.width
-                spacing: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
 
                 Repeater {
                     model: dialog.fields
@@ -181,7 +196,6 @@ Controls.Dialog {
                     }
                 }
             }
-        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -198,4 +212,5 @@ Controls.Dialog {
             }
         }
     }
+}
 }

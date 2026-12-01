@@ -19,6 +19,15 @@ Controls.Dialog {
 
     property string projectId
     property string origContent: ""
+    property bool discardRequested: false
+
+    readonly property bool dirty: instructionsArea.text !== dialog.origContent
+
+    onOpened: dialog.discardRequested = false
+    onClosed: {
+        if (dialog.dirty && !dialog.discardRequested)
+            discardDialog.open()
+    }
 
     // A sources/list re-list (our own save, or another client's) lands here
     // while the dialog is open. Push it into the editor only while the user
@@ -118,6 +127,23 @@ Controls.Dialog {
             visible: text.length > 0
             wrapMode: Text.Wrap
             Layout.fillWidth: true
+        }
+
+        Controls.Dialog {
+            id: discardDialog
+            title: qsTr("Discard changes?")
+            modal: true
+            standardButtons: Controls.Dialog.Discard | Controls.Dialog.Cancel
+            closePolicy: Controls.Popup.CloseOnEscape
+            onAccepted: {
+                dialog.discardRequested = true
+                dialog.close()
+            }
+            onRejected: dialog.open()
+            contentItem: Controls.Label {
+                wrapMode: Text.Wrap
+                text: qsTr("Your edits to this project's instructions have not been saved.")
+            }
         }
     }
 }

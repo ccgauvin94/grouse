@@ -3,6 +3,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
+import Grouse 1.0
 
 /**
  * An image the SERVER shared, painted INLINE in the transcript.
@@ -61,6 +62,15 @@ Rectangle {
     /// The box the picture fits inside. Fixed on purpose (see the header).
     readonly property real previewHeight: 200
 
+    // Text-colour alphas keep the card, placeholder frame and progress track
+    // visible in either scheme; fixed black tints disappear on dark surfaces.
+    readonly property color cardFill: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                               Kirigami.Theme.textColor.b, 0.06)
+    readonly property color previewFrameFill: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                                       Kirigami.Theme.textColor.b, 0.08)
+    readonly property color progressTrackFill: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
+                                                       Kirigami.Theme.textColor.b, 0.12)
+
     /// The source's own shape. `Image.implicitWidth/Height` are the file's pixel
     /// dimensions once it loads (0 before), and they are what lets the frame hug the
     /// picture instead of letterboxing it inside a fixed box.
@@ -83,8 +93,8 @@ Rectangle {
 
     implicitWidth: 340
     implicitHeight: card.frameH + caption.implicitHeight + 14
-    radius: 8
-    color: Qt.rgba(0, 0, 0, 0.06)
+    radius: Theme.radius.xs
+    color: card.cardFill
 
     /** What a tap does: fetch the bytes, or enlarge the picture we already have. */
     function activate() {
@@ -123,7 +133,7 @@ Rectangle {
         height: Math.min(card.Window.height > 0 ? card.Window.height * 0.92 : 700, 1000)
         x: (card.Window.width - width) / 2
         y: (card.Window.height - height) / 2
-        background: Rectangle { color: "#101010"; radius: 8 }
+        background: Rectangle { color: Kirigami.Theme.backgroundColor; radius: Theme.radius.xs }
         contentItem: Image {
             objectName: "viewerImage"
             source: viewer.opened && card.showsImage ? "file://" + card.imagePath : ""
@@ -150,8 +160,8 @@ Rectangle {
         anchors.leftMargin: 6
         width: card.frameW
         height: card.frameH
-        radius: 6
-        color: Qt.rgba(0, 0, 0, 0.08)
+        radius: Theme.radius.xs
+        color: card.previewFrameFill
         clip: true
 
         Image {
@@ -207,7 +217,7 @@ Rectangle {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 3
-            color: Qt.rgba(0, 0, 0, 0.12)
+            color: card.progressTrackFill
             Rectangle {
                 objectName: "cardProgressFill"
                 height: parent.height
