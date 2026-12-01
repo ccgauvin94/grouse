@@ -15,6 +15,10 @@
 #include <type_traits>
 
 #include <QDateTime>
+
+/// How many of a chat's advisor reviews are kept for the popup. A dev chat can review every
+/// turn; the newest twenty are what anyone would read back.
+constexpr int kMaxAdvisorReviews = 20;
 #include <QDebug>
 #include <QCryptographicHash>
 #include <QScopeGuard>
@@ -374,14 +378,7 @@ void Manager::setAdvisor(bool v)
 {
     m_settings.setAdvisor(v);
 }
-void Manager::dismissAdvisorReport()
-{
-    if (m_advisorReport.isEmpty() && m_advisorSession.isEmpty())
-        return;
-    m_advisorReport.clear();
-    m_advisorSession.clear();
-    emit advisorReportChanged();
-}
+
 
 void Manager::syncAdvisorToCore()
 {
@@ -1454,15 +1451,62 @@ void Manager::coreOnConfig(const QString &json)
 
 void Manager::coreOnAdvisorReport(const QString &sid, const QString &text)
 {
-    // A review is about the TURN, not the chat: it is shown beside that turn and
-    // dropped when the reader moves on (a new turn, another chat, a dismissal).
-    // Keeping it in the transcript would send it back to the model as history the
-    // next time the chat is prompted — the advisor would end up talking to itself.
+    // A review is about the TURN, not the chat: it is never put in the transcript, or it
+    // would be replayed into the conversation and sent back to the model as history —
+    // the advisor would end up reviewing itself. It is HELD per chat (a review takes
+    // 10–40 s, so it often lands after the reader has moved on) and carries the item its
+    // turn ended on, which is what a tap on it scrolls back to.
     if (text.trimmed().isEmpty())
         return;
-    m_advisorSession = sid;
-    m_advisorReport = text;
-    emit advisorReportChanged();
+    AdvisorReview review;
+    review.text = text;
+    review.anchor = m_advisorAnchors.value(sid);
+    review.at = QDateTime::currentMSecsSinceEpoch();
+    QVector<AdvisorReview> &held = m_advisorReviews[sid];
+    held.prepend(review);
+    while (held.size() > kMaxAdvisorReviews)
+        held.removeLast();
+    emit advisorReviewsChanged();
+}
+
+QVariantList Manager::advisorReviews() const
+{
+    QVariantList out;
+    if (m_currentSessionId.isEmpty())
+        return out;
+    const QVector<AdvisorReview> held = m_advisorReviews.value(m_currentSessionId);
+    out.reserve(held.size());
+    for (const AdvisorReview &review : held) {
+        QVariantMap row;
+        row.insert(QStringLiteral("text"), review.text);
+        row.insert(QStringLiteral("anchor"), review.anchor);
+        row.insert(QStringLiteral("at"), review.at);
+        out.append(row);
+    }
+    return out;
+}
+
+void Manager::dismissAdvisorReview()
+{
+    if (m_currentSessionId.isEmpty())
+        return;
+    auto it = m_advisorReviews.find(m_currentSessionId);
+    if (it == m_advisorReviews.end() || it->isEmpty())
+        return;
+    it->removeFirst();
+    if (it->isEmpty())
+        m_advisorReviews.erase(it);
+    emit advisorReviewsChanged();
+}
+
+int Manager::advisorRowAt(int index)
+{
+    if (m_currentSessionId.isEmpty() || !m_messageModel)
+        return -1;
+    const QVector<AdvisorReview> held = m_advisorReviews.value(m_currentSessionId);
+    if (index < 0 || index >= held.size())
+        return -1;
+    return m_messageModel->rowForId(held.at(index).anchor);
 }
 
 QVariantMap Manager::parsePermissionRequest(const QString &json)
@@ -2495,6 +2539,14 @@ void Manager::coreOnUsage(qint64 used, qint64 size, double cost, const QString &
 
 void Manager::coreOnRunEnded(const QString &sessionId, const QString &stopReason)
 {
+    // The advisor's review of THIS turn arrives 10–40 s from now and cannot read the
+    // transcript to learn which turn it was about, so the row the turn ended on is kept
+    // here, while the turn is still the newest thing in it.
+    if (m_messageModel) {
+        const QString last = m_messageModel->lastId();
+        if (!last.isEmpty())
+            m_advisorAnchors.insert(sessionId, last);
+    }
     m_chat.onRunEnded(sessionId, stopReason);
 }
 // ---------------------------------------------------------------------------

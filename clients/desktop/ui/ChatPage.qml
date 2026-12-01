@@ -2582,24 +2582,32 @@ Kirigami.Page {
             }
         }
 
-        // The dev advisor's review of the turn that just ended (Settings → Dev).
-        //
-        // A band above the composer, NOT a transcript row: a review is about the turn,
-        // and putting it in the transcript would replay it into the conversation and
-        // send it back to the model as history next time — the advisor would end up
-        // reviewing itself. So it lives here, disappears when the next turn starts, and
-        // is never persisted: reopen the chat and it is gone, which is correct, because
-        // the turn it describes is old news by then.
+        // The dev advisor. In a DEV chat this band is ALWAYS here, whatever its state:
+        // a band that only appeared once a review had landed made a working advisor
+        // indistinguishable from a broken one — the review races the reader (10–40 s) and
+        // "nothing material" is silent by design (2026-11-30). Its text is the state: the
+        // newest review, "on", or "off". A review is never a transcript row: putting it
+        // there would replay it into the conversation and send it back to the model as
+        // history, and the advisor would end up reviewing itself.
         Rectangle {
             id: advisorCard
             Layout.fillWidth: true
-            readonly property bool showing: Mgr.advisorReport.length > 0
-                                          && Mgr.advisorSession === Mgr.currentSessionId
+            readonly property var reviews: Mgr.advisorReviews
+            readonly property var newest: reviews.length > 0 ? reviews[0] : null
+            readonly property bool showing: Mgr.devChat
             visible: showing
             implicitHeight: showing ? advisorCol.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
             color: Kirigami.Theme.alternateBackgroundColor
 
-            // A left accent, not a border: the card's top edge is shared with the
+            /// Take the transcript to the turn a review advises. −1 means that turn is no
+            /// longer in the window (older than what is loaded), so nothing moves.
+            function jumpToReview(index) {
+                const row = Mgr.advisorRowAt(index)
+                if (row >= 0)
+                    list.positionViewAtIndex(row, ListView.Center)
+            }
+
+            // A left accent, not a border: the band's top edge is shared with the
             // transcript and a full border reads as yet another divider.
             Rectangle {
                 anchors.left: parent.left
@@ -2634,28 +2642,46 @@ Kirigami.Page {
                         font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
                         renderType: Text.NativeRendering
                         Layout.fillWidth: true
+                        // The review names the turn it advises; the title is the jump target.
+                        // Not the text itself: that stays selectable, and a tap there is a
+                        // selection gesture, not a navigation one.
+                        TapHandler {
+                            enabled: advisorCard.newest !== null
+                            onTapped: advisorCard.jumpToReview(0)
+                        }
+                    }
+                    // More than one review waiting: the rest live behind this count.
+                    Controls.ToolButton {
+                        visible: advisorCard.reviews.length > 1
+                        text: advisorCard.reviews.length.toString()
+                        display: Controls.AbstractButton.TextBesideIcon
+                        implicitHeight: Kirigami.Units.iconSizes.small
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Every review held for this chat")
+                        onClicked: advisorReviewsDialog.open()
                     }
                     Controls.ToolButton {
+                        visible: advisorCard.newest !== null
                         icon.name: "window-close"
                         display: Controls.AbstractButton.IconOnly
                         implicitWidth: Kirigami.Units.iconSizes.small
                         implicitHeight: Kirigami.Units.iconSizes.small
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Dismiss this review")
-                        onClicked: Mgr.dismissAdvisorReport()
+                        onClicked: Mgr.dismissAdvisorReview()
                     }
                 }
-                // Selectable and scrollable: a review is prose meant to be acted on, so
-                // it has to be copyable, and it must not stretch the composer downwards
-                // when the model writes six long bullets.
+                // The review itself is selectable prose meant to be acted on, so it stays
+                // copyable and scrollable rather than stretching the composer downwards.
                 Controls.ScrollView {
                     Layout.fillWidth: true
+                    visible: advisorCard.newest !== null
                     Layout.preferredHeight: Math.min(advisorText.implicitHeight,
                                                      Kirigami.Units.gridUnit * 9)
                     clip: true
                     Controls.TextArea {
                         id: advisorText
-                        text: Mgr.advisorReport
+                        text: advisorCard.newest !== null ? advisorCard.newest.text : ""
                         textFormat: Text.MarkdownText
                         readOnly: true
                         selectByMouse: true
@@ -2663,6 +2689,16 @@ Kirigami.Page {
                         background: null
                         font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
                     }
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    visible: advisorCard.newest === null
+                    wrapMode: Text.Wrap
+                    color: Kirigami.Theme.disabledTextColor
+                    font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                    text: Mgr.advisor
+                          ? qsTr("On. It reviews each turn that did work — files touched, commands run. A turn that only talks has nothing to review.")
+                          : qsTr("Off. Settings → Dev → \"Review each dev turn with an advisor\" adds a second opinion after each turn here.")
                 }
             }
         }
@@ -2992,6 +3028,95 @@ Kirigami.Page {
     // The core's pin refusal is terminal for that dial: reconnecting with the
     // OLD pin would be refused again. The only way forward is a deliberate
     // clear, and the copy says why the user must check the card elsewhere first.
+    /// Every review held for this chat, newest first. Tapping one goes back to the turn it
+    /// advises and closes this; the band above the composer only has room for one.
+    Controls.Dialog {
+        id: advisorReviewsDialog
+        parent: Overlay.overlay
+        title: qsTr("Advisor")
+        modal: true
+        closePolicy: Controls.Popup.CloseOnEscape
+        width: Math.min(560, Math.max(320, page.width - 32))
+        height: Math.min(560, 120 + reviewsColumn.implicitHeight)
+        padding: Kirigami.Units.largeSpacing
+
+        contentItem: ColumnLayout {
+            id: reviewsColumn
+            spacing: Kirigami.Units.smallSpacing
+
+            Controls.Label {
+                Layout.fillWidth: true
+                visible: Mgr.advisorReviews.length === 0
+                wrapMode: Text.Wrap
+                color: Kirigami.Theme.disabledTextColor
+                text: qsTr("No reviews held for this chat yet.")
+            }
+
+            ListView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, Kirigami.Units.gridUnit * 20)
+                clip: true
+                spacing: Kirigami.Units.smallSpacing
+                model: Mgr.advisorReviews
+                ScrollBar.vertical: Controls.ScrollBar { }
+
+                delegate: Rectangle {
+                    required property int index
+                    required property var modelData
+                    width: ListView.view.width
+                    height: reviewCol.implicitHeight + Kirigami.Units.smallSpacing * 2
+                    radius: Kirigami.Units.smallSpacing
+                    color: reviewMouse.containsMouse
+                           ? Kirigami.Theme.highlightColor
+                           : Kirigami.Theme.alternateBackgroundColor
+
+                    ColumnLayout {
+                        id: reviewCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Kirigami.Units.smallSpacing
+                        spacing: 2
+
+                        Controls.Label {
+                            Layout.fillWidth: true
+                            text: new Date(modelData.at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                            font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.8))
+                            color: Kirigami.Theme.disabledTextColor
+                            renderType: Text.NativeRendering
+                        }
+                        Controls.Label {
+                            Layout.fillWidth: true
+                            text: modelData.text
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 4
+                            elide: Text.ElideRight
+                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                        }
+                    }
+
+                    MouseArea {
+                        id: reviewMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            advisorCard.jumpToReview(index)
+                            advisorReviewsDialog.close()
+                        }
+                    }
+                }
+            }
+
+            Controls.Button {
+                Layout.alignment: Qt.AlignRight
+                text: qsTr("Close")
+                onClicked: advisorReviewsDialog.close()
+            }
+        }
+    }
+
     Controls.Dialog {
         id: pinRefusalDialog
         parent: Overlay.overlay

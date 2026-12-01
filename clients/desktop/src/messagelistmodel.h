@@ -93,6 +93,14 @@ public:
      *  a row index but stores by the row's stable uid, so the state follows the
      *  message when a load-older prepend shifts it down. */
     Q_INVOKABLE void toggleExpanded(int row);
+
+    /// The row that carries `id` (−1 when it is not in the window). A grouped tool run
+    /// answers for any of its calls, because the id an advisor review anchors to can be
+    /// a call inside a group.
+    Q_INVOKABLE int rowForId(const QString &id) const;
+    /// The id of the LAST row — what a turn ended on, so an advisor review can point
+    /// back at that turn instead of describing it.
+    Q_INVOKABLE QString lastId() const;
     /**
      * Like update(), but the dataChanged notification is deferred and coalesced
      * onto a short timer. Streaming appendChunk accumulates the whole reply into

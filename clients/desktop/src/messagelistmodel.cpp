@@ -243,6 +243,39 @@ void MessageListModel::toggleExpanded(int row)
     emit dataChanged(idx, idx, {ExpandedRole});
 }
 
+int MessageListModel::rowForId(const QString &id) const
+{
+    if (id.isEmpty())
+        return -1;
+    for (int row = 0; row < m_rows.size(); ++row) {
+        const QVariantMap message = m_rows.at(row);
+        if (message.value(QStringLiteral("id")).toString() == id)
+            return row;
+        // A run of tool calls is ONE row whose calls keep their own ids, and an advisor
+        // review anchors to whatever the turn ended on — often the last call of a group.
+        const QVariantList calls = message.value(QStringLiteral("calls")).toList();
+        for (const QVariant &call : calls) {
+            if (call.toMap().value(QStringLiteral("id")).toString() == id)
+                return row;
+        }
+    }
+    return -1;
+}
+
+QString MessageListModel::lastId() const
+{
+    if (m_rows.isEmpty())
+        return {};
+    const QVariantMap message = m_rows.constLast();
+    const QVariantList calls = message.value(QStringLiteral("calls")).toList();
+    if (!calls.isEmpty()) {
+        const QString callId = calls.constLast().toMap().value(QStringLiteral("id")).toString();
+        if (!callId.isEmpty())
+            return callId;
+    }
+    return message.value(QStringLiteral("id")).toString();
+}
+
 void MessageListModel::update(int index, const QVariantMap &message)
 {
     if (index < 0 || index >= m_rows.size())

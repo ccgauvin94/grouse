@@ -6,6 +6,24 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — the desktop advisor matches the phone's
+
+- **The band above the composer is always present in a dev chat**, whatever its state — the
+  newest review, or `On. It reviews each turn that did work…`, or `Off. Settings → Dev …`.
+  It used to appear only once a review had landed, which made a working advisor
+  indistinguishable from a broken one: the review races the reader (10–40 s) and "nothing
+  material" is silent by design.
+- **Reviews are per chat and accumulate** (`Manager::advisorReviews`, newest first, twenty
+  kept). A send no longer retires them: `ChatController::sendPrompt` used to call
+  `dismissAdvisorReport()` and delete the review the turn had just earned. Dismissing retires
+  one, so the previous review becomes the band's.
+- **Reviews collect in a dialog** behind the count chip, each stamped with its arrival time,
+  and **tapping one — or the band's title — scrolls the transcript to the turn it advises**
+  (`MessageListModel::rowForId`, resolved from the item id the turn ended on).
+- Everything underneath was already shared: the core fixes (own side-channel slot, the
+  `Drop` guard, the server's own error text, the no-cwd guard, the per-server
+  `GROUSE_ADVISOR_*` pin) live in `libgrouse_core.so`, and no ABI changed.
+
 ### Fixed — a turn no longer deletes the reviews before it
 
 - **Sending a message retired every review held for the chat.** It came from the original

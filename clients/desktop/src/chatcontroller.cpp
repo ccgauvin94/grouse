@@ -121,7 +121,7 @@ void ChatController::onError(const QString &text, bool background) { m_manager.o
 void ChatController::notifyTurnFinished() { m_manager.notifyTurnFinished(); }
 void ChatController::refreshActivity() { m_manager.refreshActivity(); }
 void ChatController::finishTail(int lookback) { m_manager.finishTail(lookback); }
-void ChatController::dismissAdvisorReport() { m_manager.dismissAdvisorReport(); }
+void ChatController::dismissAdvisorReview() { m_manager.dismissAdvisorReview(); }
 void ChatController::loadToolCache(const QString &sid) { m_manager.loadToolCache(sid); }
 void ChatController::publishToolGroups() { m_manager.publishToolGroups(); }
 QString ChatController::serverConfigJson() { return CoreApi::serverConfigJson(m_manager); }
@@ -839,8 +839,6 @@ void ChatController::sendPrompt(const QString &text, const QVariantList &images)
         return;
     m_landing = false;
     emit m_manager.landingChanged();
-    // A review is about the turn that is over: starting the next one retires it.
-    dismissAdvisorReport();
 
     const QString expectJson = m_currentSessionId.isEmpty()
         ? QString() : QStringLiteral("{\"session_id\":\"%1\"}").arg(m_currentSessionId);

@@ -11,6 +11,7 @@
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QVector>
 
 #include "catalogcontroller.h"
 #include "chatcontroller.h"
@@ -94,11 +95,11 @@ class Manager : public QObject
     /// Review every dev-session turn on a hidden session (Settings → Dev). Off by
     /// default: each review is a real model call.
     Q_PROPERTY(bool advisor READ advisor WRITE setAdvisor NOTIFY settingsChanged)
-    /// The dev advisor's review of the turn in `advisorSession`, or empty. A REVIEW
-    /// is not transcript: it is a second opinion about the turn, shown beside it and
-    /// dropped when the chat moves on — so it never becomes history the model sees.
-    Q_PROPERTY(QString advisorReport READ advisorReport NOTIFY advisorReportChanged)
-    Q_PROPERTY(QString advisorSession READ advisorSession NOTIFY advisorReportChanged)
+    /// Reviews held for the CURRENT chat, newest first: [{text, anchor, at}]. A REVIEW is
+    /// not transcript — a second opinion about a turn, shown beside it, never replayed into
+    /// the conversation. Held per chat and never cleared by a new turn: a review takes 10–40 s
+    /// to arrive, so a send used to delete the review the turn had just earned (2026-11-30).
+    Q_PROPERTY(QVariantList advisorReviews READ advisorReviews NOTIFY advisorReviewsChanged)
     // Outbound image rescale (CONTRACT §8.1). Default ON; persisted in QSettings
     // and pushed into the core on Ready + on toggle.
     Q_PROPERTY(bool rescaleImages READ rescaleImages WRITE setRescaleImages NOTIFY settingsChanged)
@@ -228,9 +229,11 @@ public:
     bool runSummaries() const;
     bool advisor() const;
     void setAdvisor(bool v);
-    QString advisorReport() const { return m_advisorReport; }
-    QString advisorSession() const { return m_advisorSession; }
-    Q_INVOKABLE void dismissAdvisorReport();
+    QVariantList advisorReviews() const;
+    /// Retire the review the card is showing; the next one becomes the card.
+    Q_INVOKABLE void dismissAdvisorReview();
+    /// The transcript row for reviewer `index` (−1 when its turn is no longer on screen).
+    Q_INVOKABLE int advisorRowAt(int index);
     bool rescaleImages() const;
     bool debugTools() const;
     QString workingDir() const;
@@ -588,8 +591,19 @@ public:
     bool compacting() const { return m_compacting; }
     QString compactionStatus() const { return m_compactionStatus; }
     bool devChat() const;
-    QString m_advisorReport;
-    QString m_advisorSession;
+    /// One review: the text, the transcript item its turn ended on (so a tap can take the
+    /// reader back there), and when it arrived.
+    struct AdvisorReview {
+        QString text;
+        QString anchor;
+        qint64 at = 0;
+    };
+    /// Per chat, newest first. Reviews are per chat because a review that lands while the
+    /// reader is in another chat has to be waiting when they come back.
+    QHash<QString, QVector<AdvisorReview>> m_advisorReviews;
+    /// The last transcript item each chat's most recent turn produced. The review arrives
+    /// long after the turn, so it cannot read this for itself at arrival time.
+    QHash<QString, QString> m_advisorAnchors;
     int contextUsed() const { return m_contextUsed; }
     int contextSize() const { return m_contextSize; }
     QVariant availableCommands() const { return m_availableCommands; }
@@ -818,8 +832,8 @@ signals:
     void toolsChanged();
     void toolGroupsChanged();
     void activityChanged();
-    /// A review arrived (or was cleared): the card re-reads both properties.
-    void advisorReportChanged();
+    /// A review arrived, or one was retired: the band and the dialog re-read the list.
+    void advisorReviewsChanged();
     void contextReportChanged();
     void globalExtensionsChanged();
     void currentSessionChanged();
