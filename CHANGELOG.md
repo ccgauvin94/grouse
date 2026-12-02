@@ -6,6 +6,20 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — the follow-up reads as the advisor, and a mid-turn send no longer confuses the review
+
+- **The follow-up prompt is echoed as an `advisor` row**, not as a user message: it is our text
+  asking the agent to answer the notes above, and drawing it as something the user typed made
+  the review look like it had been pasted into the conversation twice. It also no longer repeats
+  the notes — they are already rows, so the prompt just points at them.
+- **The reviewed turn's ask is captured at send.** It used to be read as "the last user message
+  in the transcript", so a message typed while the turn ran became the request the review
+  measured the work against — and the review of the *previous* turn then complained about work
+  that was never asked for.
+- **No follow-up while a turn is in flight.** It would have queued behind the user's new turn and
+  answered the wrong one; the notes stay as rows, and the next send carries them. A user prompt
+  also clears a pending follow-up marker, so the marker can never be consumed by the wrong turn.
+
 ### Changed — an advisor note is a transcript ITEM
 
 - **The core emits each note as a row in the chat's stream** (`ItemKind::Advisor`, an ordinary

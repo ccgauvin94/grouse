@@ -527,12 +527,16 @@ impl Core {
             said.join("\n\n")
         };
         // What the user asked, because "unfinished work" is measured against it.
-        let ask = store
-            .transcript()
-            .into_iter()
-            .rev()
-            .find(|message| message.role == "user")
-            .map(|message| message.content)
+        // The ask the TURN answered, captured at send. Reading "the last user message" from the
+        // transcript was wrong whenever someone typed while the turn ran — the review then
+        // measured the work against a request the turn never saw (2026-12-01).
+        let ask = self
+            .inner
+            .state
+            .lock()
+            .turn_ask
+            .get(&key)
+            .cloned()
             .unwrap_or_default();
         // Review priorities are per SERVER and per PROJECT: an operator document read from the
         // chat's own goose, plus the project's `.grouse/ADVISOR.md` (which the advisor reads
@@ -763,12 +767,16 @@ it is, say why — do not repeat your previous answer.\n",
         if calls.is_empty() {
             return Vec::new();
         }
-        let ask = store
-            .transcript()
-            .into_iter()
-            .rev()
-            .find(|message| message.role == "user")
-            .map(|message| message.content)
+        // The ask the TURN answered, captured at send. Reading "the last user message" from the
+        // transcript was wrong whenever someone typed while the turn ran — the review then
+        // measured the work against a request the turn never saw (2026-12-01).
+        let ask = self
+            .inner
+            .state
+            .lock()
+            .turn_ask
+            .get(&key)
+            .cloned()
             .unwrap_or_default();
         let label = owner.label().unwrap_or_default();
         let slot = format!("advisor-live:{label}");

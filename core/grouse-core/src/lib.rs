@@ -1112,6 +1112,9 @@ struct CoreState {
     /// One reusable hidden summarizer per endpoint (`""` = main, else the peer
     /// label): `(display id, wire id)`. Truncated after every use.
     summarizer_sessions: HashMap<String, (String, String)>,
+    /// The ask each chat's current turn is answering, captured when the prompt was sent: a
+    /// user message typed MID-turn must not become the "request" the review measures against.
+    turn_ask: HashMap<String, String>,
     /// Chats whose in-flight turn IS the advisor's follow-up. A follow-up turn is never
     /// reviewed: without this a cautious advisor and a cooperative agent would talk to each
     /// other forever, one turn at a time.
@@ -2018,6 +2021,9 @@ impl Core {
             self.queue_prompt(prompt, files, expect);
             return;
         };
+        // A user prompt supersedes a follow-up the advisor was about to send: the notes are
+        // rows in the stream either way, and the user's turn is the one that gets answered.
+        self.inner.state.lock().advisor_followup.remove(&target);
         let busy = self.inner.state.lock().in_flight.contains(&target);
         if busy || !owner.accepts_prompt() {
             self.queue_prompt(prompt, files, expect);
@@ -3173,6 +3179,20 @@ impl Core {
         prompt: Prompt,
         files: Vec<crate::attachments::UploadedFile>,
     ) {
+        self.spawn_prompt_as(owner, session_id, prompt, files, "user");
+    }
+
+    /// `spawn_prompt` with control over how the prompt's own row is drawn. The advisor's
+    /// follow-up echoes as `advisor`, so it reads as the advisor speaking rather than as
+    /// something the user typed.
+    fn spawn_prompt_as(
+        &self,
+        owner: Arc<dyn crate::session::ChatEndpoint>,
+        session_id: String,
+        prompt: Prompt,
+        files: Vec<crate::attachments::UploadedFile>,
+        echo_role: &str,
+    ) {
         let params = crate::session::prompt_params(&prompt, &owner.wire_id(&session_id));
         let core = self.clone();
         let store = self.store_for(&session_id);
@@ -3189,10 +3209,26 @@ impl Core {
         let attachments = crate::prompt_attachments(&prompt);
         let images = crate::prompt_image_uris(&prompt);
         if text.is_some() || attachments > 0 || !images.is_empty() {
-            store.echo_prompt(text.as_deref().unwrap_or(""), attachments, files, images);
+            store.echo_prompt_as(
+                echo_role,
+                text.as_deref().unwrap_or(""),
+                attachments,
+                files,
+                images,
+            );
         }
         // A new turn's runs are a fresh worklist for the summarizer.
         self.inner.state.lock().turn_runs.remove(&session_id);
+        // The ask THIS turn answers, captured at send: the transcript's "last user message" is
+        // wrong the moment someone types mid-turn, and the review measured "unfinished work"
+        // against it (2026-12-01).
+        if let Some(ask) = text.clone() {
+            self.inner
+                .state
+                .lock()
+                .turn_ask
+                .insert(session_id.clone(), ask);
+        }
         {
             let mut state = self.inner.state.lock();
             // A marker left by a remote touch before an earlier turn ended is
@@ -3300,6 +3336,7 @@ impl Core {
             // The turn is over: its live-advisor bookkeeping (budget, pacing, what was already
             // said) dies with it. The post-turn review reads the finished turn from nothing.
             state.live_advisor.remove(key);
+            state.turn_ask.remove(key);
             // Consume the "someone else edited this chat while we were
             // streaming" marker. Its rows are not in our store, so this turn
             // must NOT be allowed to declare the cache current (below).
