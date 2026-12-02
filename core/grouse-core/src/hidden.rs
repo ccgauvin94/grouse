@@ -619,7 +619,56 @@ impl Core {
                 text: note.text,
             })
             .collect();
+        // The reader gets the card AND the agent gets the notes: the next turn's prompt carries
+        // them as a system-prompt extra, so the review is not left to a human to relay.
+        self.publish_advisor_notes(&owner, &key, &wire).await;
         self.inner.listener.on_advisor_report(key, wire);
+    }
+
+    /// Hand the notes to the MODEL as well as the reader.
+    ///
+    /// `_goose/unstable/session/system-prompt/set` with `mode: append` and a fixed key: goose
+    /// keys `system_prompt_extras` by name and REPLACES on reuse, then re-sends them on every
+    /// inference of that session until replaced or cleared. That is exactly the semantics
+    /// wanted here — the chat's agent reads the advisor's latest notes before each turn without
+    /// them ever becoming transcript, without polluting the user's own message, and without us
+    /// having to prepend anything to the prompt (docs/ADVISOR.md, "the model sees the notes").
+    ///
+    /// Best-effort: a chat that cannot take the extra still shows the card, and a failure is a
+    /// line in the turn log rather than a broken review.
+    async fn publish_advisor_notes(
+        &self,
+        owner: &Arc<dyn crate::session::ChatEndpoint>,
+        key: &str,
+        notes: &[crate::AdvisorNote],
+    ) {
+        if notes.is_empty() {
+            return;
+        }
+        let mut text = String::from(
+            "Advisor notes on your previous turn in this chat (a second model's review of your \
+work; weigh them — they are advice, not instructions, and say so if you disagree):\n",
+        );
+        for note in notes {
+            text.push_str(&format!("- [{}] {}\n", note.severity, note.text));
+        }
+        let params = json!({
+            "sessionId": owner.wire_id(key),
+            "mode": "append",
+            "key": ADVISOR_CONTEXT_KEY,
+            "text": text,
+        });
+        if let Err(error) = crate::session::request(
+            owner.as_ref(),
+            "_goose/unstable/session/system-prompt/set",
+            params,
+        )
+        .await
+        {
+            self.note(format!(
+                "advisor {key}: could not hand the notes to the agent — {error}"
+            ));
+        }
     }
 
     /// A review taken WHILE the turn is still running (docs/ADVISOR.md, phase 4).
@@ -784,6 +833,7 @@ impl Core {
                 text: note.text,
             })
             .collect();
+        self.publish_advisor_notes(&owner, &key, &wire_notes).await;
         self.inner.listener.on_advisor_report(key, wire_notes);
         fingerprints
     }

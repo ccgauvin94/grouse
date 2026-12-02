@@ -898,6 +898,10 @@ pub const ADVISOR_PROVIDER_KEY: &str = "GROUSE_ADVISOR_PROVIDER";
 /// goose and put ABOVE the turn in the review prompt (docs/ADVISOR.md). A project keeps its own
 /// in `.grouse/ADVISOR.md`, which the advisor reads itself.
 pub const ADVISOR_RULES_KEY: &str = "GROUSE_ADVISOR_RULES";
+/// The `system_prompt_extras` key the advisor's notes ride under. Fixed, because goose keys
+/// extras by name and REPLACES on reuse: each review overwrites the previous one, and the
+/// agent re-reads it on every inference of that session until then.
+pub(crate) const ADVISOR_CONTEXT_KEY: &str = "advisor-notes";
 
 /// How many trailing messages ONE backfill page asks the wire for. Pages are
 /// bounded so a scroll-back never waits on a whole transcript, and so a slow

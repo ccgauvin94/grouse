@@ -6,6 +6,21 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — the agent reads the advisor's notes
+
+- **Every review is also handed to the chat's agent**, as a session `system_prompt_extras` entry
+  (`_goose/unstable/session/system-prompt/set`, `mode: append`, key `advisor-notes`). goose
+  replaces an extra on reuse and re-sends it on every inference of that session, so the agent
+  reads the latest notes before each of its turns. It never becomes transcript, never touches
+  the user's own message, and a failure is a turn-log line rather than a lost review.
+
+### Changed — the card is inline
+
+- **The advisor card lives IN the transcript** on both clients — the end of the stream, so it
+  scrolls away with the turn it is about — instead of floating above the composer. On the
+  desktop it is part of the view's footer Column, beside the waiting bubble, so both stay in
+  `contentHeight` and neither is covered.
+
 ### Changed — one advisor card, no popup
 
 - **The reviews dialog is gone**, on both clients, with the count chip that opened it. A turn

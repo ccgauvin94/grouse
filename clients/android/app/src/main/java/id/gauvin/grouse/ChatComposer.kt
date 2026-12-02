@@ -143,8 +143,6 @@ internal fun ChatComposer(
     onShowComposer: () -> Unit,
     onShowModelSheet: () -> Unit,
     onSend: () -> Unit,
-    /** Take the transcript to a row — an advisor review names the turn it advises. */
-    onJumpTo: (Long?) -> Unit,
     delegateStrip: @Composable () -> Unit,
 ) {
     // The same snapshot list the parent hands to cm.send: the cards below are the drafts
@@ -222,20 +220,6 @@ internal fun ChatComposer(
                             }
                         }
                     }
-                }
-
-                // In a DEV chat the advisor's card is ALWAYS here, whatever its state: the
-                // notes held for this chat (a turn's live note and its post-turn review are the
-                // same card), or "on"/"off". No dialog: the card carries every note.
-                val reviewSession = cm.currentSession.value
-                if (reviewSession != null && cm.devChat) {
-                    AdvisorCard(
-                        notes = cm.advisorNotes(reviewSession),
-                        anchor = cm.advisorAnchor(reviewSession),
-                        advisorOn = cm.store.advisor,
-                        onJumpTo = onJumpTo,
-                        onDismiss = { cm.dismissAdvisorReviews(reviewSession) },
-                    )
                 }
 
                 // Composer modelled on Claude's: ONE rounded, outlined container holding the text

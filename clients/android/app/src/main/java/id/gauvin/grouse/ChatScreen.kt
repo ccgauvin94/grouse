@@ -766,6 +766,17 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                     pins = pins,
                     jumpTo = jumpTo,
                     onJumped = { jumpTo = null },
+                    advisorCard = advisorCard@{
+                        if (cm.devChat) {
+                            AdvisorCard(
+                                notes = cm.advisorNotes(sessionKey),
+                                anchor = cm.advisorAnchor(sessionKey),
+                                advisorOn = cm.store.advisor,
+                                onJumpTo = { id -> jumpTo = id },
+                                onDismiss = { cm.dismissAdvisorReviews(sessionKey) },
+                            )
+                        }
+                    },
                 )
                 ChatComposer(
                     cm = cm,
@@ -774,7 +785,6 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                     onShowComposer = { showComposer = true },
                     onShowModelSheet = { showModelSheet = true },
                     onSend = { doSend() },
-                    onJumpTo = { id -> jumpTo = id },
                     delegateStrip = { ChatDelegateStrip(cm, listState) },
                 )
             }

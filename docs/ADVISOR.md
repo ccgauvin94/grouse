@@ -27,7 +27,13 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
 - **Model is per SERVER**, not per client: `GROUSE_ADVISOR_PROVIDER` / `GROUSE_ADVISOR_MODEL`
   are read from the chat's own goose (`_goose/unstable/config/read`) and pinned on the hidden
   session (`provider` then `model`). Unset, the review runs on the server's default.
-- **Delivery** is ONE card above the composer, held per chat: every note still held for that
+- **The agent sees the notes too.** Each review is also written into the chat session's
+  `system_prompt_extras` (`_goose/unstable/session/system-prompt/set`, `mode: append`, key
+  `advisor-notes`): goose REPLACES an extra on reuse and re-sends it on every inference, so the
+  agent reads the advisor's latest notes before each of its turns without them becoming
+  transcript, without touching the user's own message, and without anything on the client's
+  behalf. A failure there is a log line, never a broken review.
+- **Delivery** is ONE card IN the transcript (the view's footer), held per chat: every note still held for that
   chat (a turn's live note and its post-turn review are the same card), newest first,
   de-duplicated, capped, with tap-to-jump to the turn the newest note is about. There is no
   reviews dialog and no per-review history UI — the card is the surface, and dismissing it
