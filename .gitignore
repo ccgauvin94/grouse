@@ -36,3 +36,9 @@ flatpak-repo/
 
 # QSettings written by a container run with HOME inside the tree (ctest/xvfb).
 clients/desktop/.config/
+
+# Python bytecode. `just parity` imports scripts/check-parity.py and leaves a .pyc
+# behind; two of them are already tracked from earlier runs, so this only stops the
+# next one (untracking those is a separate, content-changing commit).
+__pycache__/
+*.pyc
