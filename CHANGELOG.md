@@ -6,6 +6,13 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — the advisor card sits under the turn it reviewed
+
+- **It is a row in the stream now**, drawn directly beneath the turn it is about — where a tool
+  chip for that turn would be — instead of at the end of the transcript. Both are "in the chat";
+  this one is in the *place* the notes refer to, so scrolling back to the turn brings its review
+  with it. When that turn is older than what is loaded, the card falls back to the newest end.
+
 ### Added — the agent answers the advisor in one new turn
 
 - **A review with a `concern` or a `blocker` gets exactly one follow-up turn** in the chat: the

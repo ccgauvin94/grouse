@@ -34,7 +34,9 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
   follow-up turn is never reviewed (and its live advisor is silent), and a review with only
   `nit`s costs no turn. A sticky `system_prompt_extras` entry was tried first and rejected: it
   re-sends the advice on every inference, so the agent re-reads it forever and never acts.
-- **Delivery** is ONE card IN the transcript (the view's footer), held per chat: every note still held for that
+- **Delivery** is ONE card IN the transcript, drawn under the turn it reviewed (the row a tool
+  chip for that turn would occupy; the newest end when that turn is no longer loaded), held per
+  chat: every note still held for that
   chat (a turn's live note and its post-turn review are the same card), newest first,
   de-duplicated, capped, with tap-to-jump to the turn the newest note is about. There is no
   reviews dialog and no per-review history UI — the card is the surface, and dismissing it

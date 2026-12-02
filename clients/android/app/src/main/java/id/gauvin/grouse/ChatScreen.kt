@@ -766,6 +766,7 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                     pins = pins,
                     jumpTo = jumpTo,
                     onJumped = { jumpTo = null },
+                    advisorAnchor = cm.advisorAnchor(sessionKey),
                     advisorCard = advisorCard@{
                         if (cm.devChat) {
                             AdvisorCard(
