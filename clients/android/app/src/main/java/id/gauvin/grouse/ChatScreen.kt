@@ -766,13 +766,13 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                     pins = pins,
                     jumpTo = jumpTo,
                     onJumped = { jumpTo = null },
+                    // Only when there ARE notes: the card is output, not a status light.
                     advisorAnchor = cm.advisorAnchor(sessionKey),
-                    advisorCard = advisorCard@{
-                        if (cm.devChat) {
+                    advisorCard = cm.advisorNotes(sessionKey).takeIf { it.isNotEmpty() }?.let { notes ->
+                        {
                             AdvisorCard(
-                                notes = cm.advisorNotes(sessionKey),
+                                notes = notes,
                                 anchor = cm.advisorAnchor(sessionKey),
-                                advisorOn = cm.store.advisor,
                                 onJumpTo = { id -> jumpTo = id },
                                 onDismiss = { cm.dismissAdvisorReviews(sessionKey) },
                             )
@@ -1108,10 +1108,12 @@ private fun AdvisorNotes(notes: List<ConnectionManager.AdvisorNote>) {
 fun AdvisorCard(
     notes: List<ConnectionManager.AdvisorNote>,
     anchor: Long?,
-    advisorOn: Boolean,
     onJumpTo: (Long?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Nothing to read, nothing to draw. The card is the advisor's OUTPUT, not a status light:
+    // an empty one is clutter that outlives the turn it was about (2026-12-01).
+    if (notes.isEmpty()) return
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
@@ -1124,37 +1126,20 @@ fun AdvisorCard(
                 Spacer(Modifier.width(6.dp))
                 Text("Advisor", style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = if (notes.isEmpty()) Modifier
-                    else Modifier
+                    modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable { onJumpTo(anchor) }
                         .padding(horizontal = 4.dp, vertical = 2.dp))
                 Spacer(Modifier.weight(1f))
-                if (notes.isNotEmpty()) {
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = "dismiss review",
-                            modifier = Modifier.size(16.dp))
-                    }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = "dismiss review",
+                        modifier = Modifier.size(16.dp))
                 }
             }
             Spacer(Modifier.height(4.dp))
-            if (notes.isNotEmpty()) {
-                // Scrollable and capped: the notes must not push the composer off the screen.
-                Box(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
-                    AdvisorNotes(notes)
-                }
-            } else {
-                Text(
-                    if (!advisorOn) {
-                        "Off. Settings → Dev → \"Review each dev turn with an advisor\" adds " +
-                            "a second opinion after each turn here."
-                    } else {
-                        "On. It reviews each turn that did work — and speaks up mid-turn when " +
-                            "something is going wrong."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
-                )
+            // Scrollable and capped: the notes must not push the composer off the screen.
+            Box(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+                AdvisorNotes(notes)
             }
         }
     }
