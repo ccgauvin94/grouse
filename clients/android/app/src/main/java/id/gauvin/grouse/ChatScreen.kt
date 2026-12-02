@@ -766,18 +766,6 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                     pins = pins,
                     jumpTo = jumpTo,
                     onJumped = { jumpTo = null },
-                    // Only when there ARE notes: the card is output, not a status light.
-                    advisorAnchor = cm.advisorAnchor(sessionKey),
-                    advisorCard = cm.advisorNotes(sessionKey).takeIf { it.isNotEmpty() }?.let { notes ->
-                        {
-                            AdvisorCard(
-                                notes = notes,
-                                anchor = cm.advisorAnchor(sessionKey),
-                                onJumpTo = { id -> jumpTo = id },
-                                onDismiss = { cm.dismissAdvisorReviews(sessionKey) },
-                            )
-                        }
-                    },
                 )
                 ChatComposer(
                     cm = cm,
@@ -1104,43 +1092,58 @@ private fun AdvisorNotes(notes: List<ConnectionManager.AdvisorNote>) {
     }
 }
 
+/** One advisor note, drawn as a row in the stream: small, quiet, and badged so it reads as the
+ *  advisor's and not the assistant's. There is no card and no panel — the note is a message that
+ *  arrived, and it scrolls with the ones around it (docs/ADVISOR.md). */
 @Composable
-fun AdvisorCard(
-    notes: List<ConnectionManager.AdvisorNote>,
-    anchor: Long?,
-    onJumpTo: (Long?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    // Nothing to read, nothing to draw. The card is the advisor's OUTPUT, not a status light:
-    // an empty one is clutter that outlives the turn it was about (2026-12-01).
-    if (notes.isEmpty()) return
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+fun AdvisorInStreamRow(message: ChatMessage) {
+    val colour = when (message.advisorSeverity) {
+        "blocker" -> MaterialTheme.colorScheme.error
+        "nit" -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Column(Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 10.dp)) {
+        // The gutter marker: the same accent the tool chips carry, so the row reads as
+        // "something the system said" rather than as part of the reply.
+        Box(
+            Modifier
+                .padding(top = 3.dp, end = 8.dp)
+                .size(width = 3.dp, height = 28.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(colour),
+        )
+        Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.FactCheck, contentDescription = null,
-                    modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(6.dp))
-                Text("Advisor", style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onJumpTo(anchor) }
-                        .padding(horizontal = 4.dp, vertical = 2.dp))
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "dismiss review",
-                        modifier = Modifier.size(16.dp))
+                Icon(
+                    Icons.Filled.FactCheck,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = colour,
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "Advisor",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colour,
+                )
+                if (message.advisorSeverity.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        message.advisorSeverity.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colour,
+                    )
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            // Scrollable and capped: the notes must not push the composer off the screen.
-            Box(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
-                AdvisorNotes(notes)
-            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                message.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

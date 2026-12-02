@@ -325,6 +325,10 @@ internal val chatMessageSeq = java.util.concurrent.atomic.AtomicLong(0)
 data class ChatMessage(
     val role: String,
     val text: String,
+    /** Advisor rows only (`role == "advisor"`): `blocker`, `concern` or `nit`. Empty on every
+     *  other row, and on advisor rows the UI draws it as the small badge that marks the row as
+     *  the advisor's and not the assistant's. */
+    val advisorSeverity: String = "",
     val images: List<ImageBlock> = emptyList(),
     // Files that rode this prompt, for the bubble's attachment cards. The core's
     // own record (AttachedFile, built from Item.files) is preferred because it

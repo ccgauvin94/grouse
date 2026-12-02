@@ -180,8 +180,6 @@ internal fun lockPermits(unlocked: Boolean, intent: AgentIntent): Boolean = unlo
  */
 /** How many of a chat's advisor reviews are kept for the dialog. A dev chat can review
  *  every turn; the newest twenty are what anyone would read back. */
-private const val MAX_ADVISOR_REVIEWS = 20
-
 class ConnectionManager private constructor(context: Context) {
     val store = SecureStore(context)
     private val appContext = context.applicationContext
@@ -591,27 +589,30 @@ class ConnectionManager private constructor(context: Context) {
             sessionId: String,
             notes: List<uniffi.grouse_core.AdvisorNote>,
         ) {
-            // About the TURN, not the chat: never added to `messages` — a review replayed
-            // into the transcript would be sent back to the model as history next turn.
-            // Held for its OWN chat, so a review that lands while the reader is elsewhere
-            // is waiting when they come back instead of being thrown away.
+            // A note is a ROW IN THE STREAM, like any other message and in the order it arrived:
+            // "inline" means you read it where it happened, not in a panel that follows you.
+            // `role = "advisor"` is what makes the bubble draw it differently (the small badge),
+            // and the row never goes near the wire — the transcript this app shows is local, and
+            // the model gets its own copy through the advisor's follow-up turn.
             if (notes.isEmpty()) return
             val marks = notes.joinToString(",") { it.severity }
             val mapped = notes.map { AdvisorNote(it.severity, it.text) }
             main.post {
-                // A review can arrive WHILE the turn runs (the live advisor, docs/ADVISOR.md
-                // phase 4): its subject is the turn in flight, so the anchor is the newest row
-                // NOW — `advisorAnchors` holds the row the last FINISHED turn ended on.
-                val anchor = if (inFlight.contains(sessionId)) messages.lastOrNull()?.id
-                else advisorAnchors[sessionId]
-                noteApp(
-                    "app: advisor ${notes.size} notes [$marks] for $sessionId " +
-                        "anchor=$anchor live=${inFlight.contains(sessionId)}",
-                )
-                val list = listOf(
-                    AdvisorReview(mapped, anchor, System.currentTimeMillis()),
-                ) + advisorReviews[sessionId].orEmpty()
-                advisorReviews[sessionId] = list.take(MAX_ADVISOR_REVIEWS)
+                noteApp("app: advisor ${notes.size} notes [$marks] for $sessionId")
+                if (sessionId == currentSession.value) {
+                    mapped.forEach { note ->
+                        messages.add(
+                            ChatMessage(
+                                role = "advisor",
+                                text = note.text,
+                                advisorSeverity = note.severity,
+                            ),
+                        )
+                    }
+                } else {
+                    // Not on screen: it joins that chat's stream the moment it is opened.
+                    pendingAdvisorNotes.getOrPut(sessionId) { mutableListOf() }.addAll(mapped)
+                }
             }
         }
         override fun onFile(event: uniffi.grouse_core.FileEvent) {
@@ -1387,51 +1388,14 @@ class ConnectionManager private constructor(context: Context) {
     fun setAdvisor(v: Boolean) { store.advisor = v; core.setAdvisor(v) }
 
     /** One advisor note: what to say, and how hard it presses (`blocker`/`concern`/`nit`,
-     *  docs/ADVISOR.md). The severity is what tells the reader which line to act on first. */
+     *  docs/ADVISOR.md). */
     data class AdvisorNote(val severity: String, val text: String)
 
-    /** One advisor review — the notes of a single turn — kept with the transcript row it is
-     *  ABOUT: `anchor` is the last row the reviewed turn produced, so tapping the review can
-     *  take the reader back to that turn instead of describing it. */
-    data class AdvisorReview(val notes: List<AdvisorNote>, val anchor: Long?, val at: Long)
+    /** Notes that arrived while their chat was NOT on screen: they join that chat's stream the
+     *  moment it is opened, so a review is never lost to a chat switch. */
+    private val pendingAdvisorNotes = mutableMapOf<String, MutableList<AdvisorNote>>()
 
-    /** Reviews waiting to be read, newest first, keyed by CHAT — not a single slot, and not
-     *  cleared by the next turn either. A review takes 10–40 s, so switching chats while it
-     *  runs is normal, and a send retiring the whole list meant the review you had just
-     *  earned vanished with the next "test" (measured 2026-11-30). They accumulate up to
-     *  [MAX_ADVISOR_REVIEWS] and are retired one at a time by dismissing the newest. It is
-     *  not transcript. */
-    val advisorReviews = mutableStateMapOf<String, List<AdvisorReview>>()
 
-    /** The row the last turn ended on, per chat. The review only arrives 10–40 s later, so
-     *  it cannot read the transcript itself to learn which turn it was about. */
-    private val advisorAnchors = mutableMapOf<String, Long>()
-
-    /** Every note held for a chat, newest first, de-duplicated and capped — what the card
-     *  draws. A turn can produce a live note AND a post-turn review, and the card is the only
-     *  surface now (the reviews dialog is gone), so it shows the union rather than hiding the
-     *  older ones behind the newest. */
-    fun advisorNotes(session: String?, limit: Int = 8): List<AdvisorNote> {
-        val held = session?.let { advisorReviews[it] }.orEmpty()
-        val out = ArrayList<AdvisorNote>(limit)
-        val seen = HashSet<String>()
-        for (review in held) {
-            for (note in review.notes) {
-                if (seen.add("${note.severity}\u0000${note.text}")) out.add(note)
-                if (out.size == limit) return out
-            }
-        }
-        return out
-    }
-
-    /** The row the card's newest review is about, for tap-to-jump. */
-    fun advisorAnchor(session: String?): Long? =
-        session?.let { advisorReviews[it] }?.firstOrNull()?.anchor
-
-    /** Retire every note held for the chat: the card is a readout, not an inbox. */
-    fun dismissAdvisorReviews(session: String) {
-        advisorReviews.remove(session)
-    }
     /** Outbound image rescale (CONTRACT §8.1). Core policy, app toggle. */
     fun setRescaleImages(v: Boolean) { store.rescaleImages = v; core.setImageRescale(v) }
 
@@ -1956,6 +1920,11 @@ class ConnectionManager private constructor(context: Context) {
         // turn still running in the chat you left is neither steered nor cleared.
         resetTurnRouting(sessionId)
         messages.clear(); lastSessionId = sessionId; currentSession.value = sessionId
+        // Notes that arrived while this chat was in the background join the stream now, in the
+        // order they were raised, so a reviewer never loses to a chat switch.
+        pendingAdvisorNotes.remove(sessionId)?.forEach { note ->
+            messages.add(ChatMessage(role = "advisor", text = note.text, advisorSeverity = note.severity))
+        }
         voiceChatChanged()
         resetContextUsage()
         // A new tap supersedes any earlier failure notice.
@@ -4002,9 +3971,6 @@ class ConnectionManager private constructor(context: Context) {
         // saying "running" after the turn is over.
         refreshActivity()
         noteApp("app: runEnded $sessionId stop=$stopReason shown=${sessionId == currentSession.value} current=${currentSession.value}")
-        // The advisor's review of THIS turn arrives later; the row it ended on is what the
-        // card scrolls back to. Read here, while the turn is still the newest thing there.
-        messages.lastOrNull()?.let { advisorAnchors[sessionId] = it.id }
         // The turn is over. A queued follow-up in this same chat re-acquires below,
         // before the short release grace expires, so the CPU hold never lapses
         // between back-to-back turns.

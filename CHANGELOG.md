@@ -6,6 +6,17 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — an advisor note is a message in the stream
+
+- **Each note arrives as its own row in the transcript**, in the order it happened, exactly where
+  the conversation was at that moment — mid-turn notes land mid-turn. No card, no panel, no
+  footer, no anchor: a note is a message that arrived, and it scrolls with the ones around it.
+- **The row is marked as the advisor's**: a severity-coloured gutter bar, the advisor icon, the
+  word "Advisor" and the severity, then the note in the small body font. Everything else about it
+  is an ordinary row.
+- Notes raised for a chat that is not on screen join that chat's stream the moment it is opened.
+- `ui.advisor` evidence moves to `AdvisorInStreamRow`.
+
 ### Changed — the advisor card sits under the turn it reviewed
 
 - **It is a row in the stream now**, drawn directly beneath the turn it is about — where a tool

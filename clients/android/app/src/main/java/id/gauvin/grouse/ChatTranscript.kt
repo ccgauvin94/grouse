@@ -152,12 +152,6 @@ internal fun ColumnScope.ChatTranscript(
      *  built; cleared through [onJumped] whether or not the row is still on screen. */
     jumpTo: Long? = null,
     onJumped: () -> Unit = {},
-    /** The advisor's card and the row it belongs after. It is drawn IN the stream, right under
-     *  the turn it reviewed — a row like a tool chip, not a panel pinned to the bottom. When the
-     *  anchor is no longer in the window (older than what is loaded) the card falls back to the
-     *  newest end, which is still in the stream. */
-    advisorCard: (@Composable () -> Unit)? = null,
-    advisorAnchor: Long? = null,
 ) {
     val ctx = LocalContext.current
     val link = ui.link
@@ -385,19 +379,6 @@ internal fun ColumnScope.ChatTranscript(
                         // bottom), then messages newest→oldest upward. Bottom is always index 0, so
                         // "open at bottom", "jump to bottom", and streaming-stays-pinned are trivial.
                         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize()) {
-                            // The advisor's anchor decides where it goes: under the turn it
-                            // reviewed (below), or here at the newest end when that turn is no
-                            // longer in the loaded window. Either way it is an item in the stream,
-                            // so it scrolls with the conversation.
-                            val anchorInWindow = advisorAnchor != null && chatRows.any { row ->
-                                when (row) {
-                                    is ChatItem.Msg -> row.m.id == advisorAnchor
-                                    is ChatItem.Tools -> row.items.any { it.id == advisorAnchor }
-                                }
-                            }
-                            if (advisorCard != null && !anchorInWindow) item(key = "advisor-card") {
-                                Box(Modifier.padding(horizontal = 4.dp)) { advisorCard() }
-                            }
                             if (cm.busy.value) item {
                                 // The readout only fills in when the turn has gone
                                 // quiet (see ConnectionManager.turnDiag). Gated with the
@@ -418,13 +399,6 @@ internal fun ColumnScope.ChatTranscript(
                             // i==0 is the newest item → mark an assistant Msg streaming so it renders as plain
                             // text until the turn finishes (skips the per-token Markdown re-parse).
                             itemsIndexed(grouped, key = { _, item -> item.firstId }) { i, item ->
-                                // The card rides in the anchor row's slot: reverseLayout puts it
-                                // directly UNDER the turn it reviewed, which is where a tool
-                                // chip for that turn would be.
-                                val carriesAdvisor = advisorCard != null && anchorInWindow &&
-                                    (item.firstId == advisorAnchor ||
-                                        (item is ChatItem.Tools && item.items.any { it.id == advisorAnchor }))
-                                Column(Modifier.fillMaxWidth()) {
                                 when (item) {
                                     // `live` is what lets a running step's chip pulse: it is this
                                     // CHAT's turn, and a chip in a finished chat must not animate.
@@ -434,7 +408,9 @@ internal fun ColumnScope.ChatTranscript(
                                     // did not (a blob in a tool result would be stored in
                                     // the session and replayed on every open). Tapping
                                     // fetches it; tapping a fetched one opens it.
-                                    is ChatItem.Msg -> if (item.m.role == "file") {
+                                    is ChatItem.Msg -> if (item.m.role == "advisor") {
+                                        AdvisorInStreamRow(item.m)
+                                    } else if (item.m.role == "file") {
                                         SharedFileRow(cm, item.m, ctx)
                                     } else {
                                         val pinned = item.m.role == "mcpapp" &&
@@ -468,10 +444,6 @@ internal fun ColumnScope.ChatTranscript(
                                             onUnpin = { cm.unpinApp() },
                                         )
                                     }
-                                }
-                                if (carriesAdvisor) {
-                                    Box(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) { advisorCard!!() }
-                                }
                                 }
                             }
                             // The top of the scroll-back is where the CORE goes to the
