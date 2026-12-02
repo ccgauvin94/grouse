@@ -6,6 +6,19 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Removed — the mid-turn ("live") advisor
+
+- **The advisor reviews the turn once, when it ends.** There was a second path that reviewed at
+  step boundaries while the turn was still running (up to three times a turn, its own hidden
+  session, repeat suppression by fingerprint). It worked and it is gone: on a real turn — one in
+  this repo closed 1,637 steps — it is a second model call competing with the work it is
+  watching, to say things the end-of-turn review already says about the finished turn. Cost was
+  inference on every long turn; the gain was a nudge the post-turn review covers anyway.
+- `schedule_live_advisor`/`live_review` (hidden.rs), `advisor::live_prompt`, the per-turn
+  `live_advisor` budget/state and the `step_closed` hook are removed. Notes as
+  `ItemKind::Advisor` rows, severity, read-only verification, review priorities and the
+  follow-up turn are unchanged.
+
 ### Fixed — the follow-up reads as the advisor, and a mid-turn send no longer confuses the review
 
 - **The follow-up prompt is echoed as an `advisor` row**, not as a user message: it is our text

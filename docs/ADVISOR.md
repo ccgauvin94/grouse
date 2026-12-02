@@ -3,8 +3,8 @@
 Status: **shipped as an end-of-turn review; OMP-parity is phased.** This file owns the
 rationale for the advisor and the plan for closing the gap to Oh My Pi's advisor. The
 implementation lives in `core/grouse-core/src/advisor.rs` (prompt + note shaping, no network),
-`core/grouse-core/src/hidden.rs` (the hidden side channel, the pin, the emit), and one card per
-client.
+`core/grouse-core/src/hidden.rs` (the hidden side channel, the pin, the emit), and one inline row
+per note in each client.
 
 ## What ours is
 
@@ -31,21 +31,16 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
   `blocker` sends a follow-up prompt into the chat: here are the notes, fix what is right, say
   why where it is not, do not repeat the previous answer. The exchange lands in the transcript,
   so the advice is acted on instead of archived. Guards: one follow-up per reviewed turn, the
-  follow-up turn is never reviewed (and its live advisor is silent), and a review with only
+  follow-up turn is never reviewed, and a review with only
   `nit`s costs no turn. A sticky `system_prompt_extras` entry was tried first and rejected: it
   re-sends the advice on every inference, so the agent re-reads it forever and never acts.
 - **Delivery is an ITEM**: each note is `ItemKind::Advisor` in the chat's store — an ordinary
   text row whose `detail` is the severity — so it reaches every client through the path a
   thought or a tool call takes, in the order it arrived, and a background chat keeps its notes
-  in the store until it is opened. In the stream, in the order the notes arrived — mid-turn notes
-  land mid-turn — badged as the advisor's (severity gutter, icon, "Advisor", severity) and
-  otherwise an ordinary message. There is no card, no panel and no anchor. Notes raised for a
-  chat that is not on screen join that chat's stream when it is opened. (The desktop still draws
-  a card at the end of the stream; bringing it to rows is the open parity item.) every note still held for that
-  chat (a turn's live note and its post-turn review are the same card), newest first,
-  de-duplicated, capped, with tap-to-jump to the turn the newest note is about. There is no
-  reviews dialog and no per-review history UI — the card is the surface, and dismissing it
-  clears the chat's notes.
+  in the store until it is opened. Drawn as an ordinary message badged as the advisor's — a
+  severity gutter, the icon, "Advisor" and the severity word, then the note — in the order the
+  notes arrived. There is no card, no panel, no anchor and no reviews dialog; notes raised for a
+  chat that is not on screen join that chat's stream when it is opened.
 
 ## What Oh My Pi's advisor is
 
@@ -79,11 +74,11 @@ Source: `can1357/oh-my-pi`, `packages/coding-agent/src/advisor/` and
 
 | property | OMP | ours |
 |---|---|---|
-| when it reviews | every update (default), or yield-only (`agent-end`) | turn end only |
+| when it reviews | every update (default), or yield-only (`agent-end`) | turn end only (phase 4 was removed; see below) |
 | can interrupt / wake a finished turn | yes (`blocker`) | no — the turn is over, the note is for the human |
-| severity on a note | `nit` / `concern` / `blocker` | none; one prose review |
-| tool access to verify a claim | `read`/`grep`/`glob`, extendable | none — sees only the clipped call record |
-| per-project review priorities | `WATCHDOG.md`, walked to the git root | none (prompt is fixed) |
+| severity on a note | `nit` / `concern` / `blocker` | same three (phase 1) |
+| tool access to verify a claim | `read`/`grep`/`glob`, extendable | same intent: ≤3 read-only calls, and the core refuses any permission request raised on a side channel (phase 2) |
+| per-project review priorities | `WATCHDOG.md`, walked to the git root | `GROUSE_ADVISOR_RULES` (server config) + `.grouse/ADVISOR.md` in the cwd (phase 3) |
 | multiple advisors | `WATCHDOG.yml` roster | one |
 | status/dump | `/advisor status|dump` | turn log lines only |
 | context | transcript delta (grows over a chat) | exactly one turn, by construction |
@@ -100,9 +95,8 @@ never demoting an untagged or unrecognised note below `concern`; the guard still
 listener is `on_advisor_report(session_id, notes: Vec<AdvisorNote{severity, text}>)` — the
 event name and arity are unchanged, the payload is now an array, which is why the C ABI version
 went to 22 rather than the table layout changing. Both clients render a badge per note
-(`blocker` = error colour, `nit` = muted) in the card and in the reviews dialog. Delivery stays
-post-turn (OMP's `agent-end`); `nit` is not deferred to a boundary, it is simply the quiet end
-of the same card.
+(`blocker` = error colour, `nit` = muted) on the row. Delivery is post-turn (OMP's
+`agent-end`); `nit` is simply the quiet end of the same review.
 
 **Phase 2 — verification without granted actions** (DONE).
 Measured against the live server first: a hidden session ALREADY inherits the server's tools
@@ -133,26 +127,15 @@ Both are capped (2,500 chars of operator rules) and both are optional: with neit
 has no extra section at all. Notes are asked to cite the rule they rest on, which is what makes
 a project policy checkable rather than a matter of taste.
 
-**Phase 4 — mid-turn review** (first slice DONE: step boundaries).
-OMP reviews every update; we review at **step boundaries**, which is the granularity the turn
-actually has a shape at (a step closes where the agent finishes a tool run and starts the next
-thing). The hook is `step_closed` — the same event the run-labeller uses.
-
-- **Delta, not transcript.** Each review gets the runs closed since the last look plus the
-  ask, under an instruction that the turn is STILL RUNNING: raise only what is worth
-  interrupting for (wrong direction, destructive step, a claim that does not hold), never
-  "this is unfinished".
-- **Budget and pacing, per turn:** at most 3 reviews, at least 20 s apart, cleared when the
-  turn ends. Measured need, not caution: one turn in this repo closed 1,637 steps.
-- **Its own hidden session** (`advisor-live:<endpoint>`, purpose `live:<endpoint>`), so a live
-  review can never collide with the post-turn one on the side-channel slot — the post-turn
-  review is the authoritative read of the finished turn and must not be dropped because a
-  live one happened to be in flight.
-- **Turn-scoped memory lives in the core**, keyed by note fingerprint: each review runs on a
-  truncated session and cannot see what it said last time, so the core holds the turn's set of
-  already-raised notes and drops repeats before they are delivered.
-- **Delivery is the same** `on_advisor_report` → the clients' card, held per chat. A live note
-  anchors to the row that exists NOW (the turn in flight), not to the previous turn's last row.
+**Phase 4 — mid-turn review** (built, then REMOVED 2026-12-02: not worth the tokens).
+A first slice reviewed at step boundaries — its own hidden session, ≤3 reviews per turn at least
+20 s apart, turn-scoped repeat suppression. It worked, and it was cut anyway: a review per step
+in a real turn (one turn in this repo closed 1,637 steps) is a second model call competing with
+the work it is watching, on top of the end-of-turn review that already reads the finished turn
+and can raise anything that mattered. Everything it could contribute is in the post-turn review;
+what it cost was inference on every long turn. Removed: `schedule_live_advisor`/`live_review`
+(hidden.rs), `advisor::live_prompt`, the `live_advisor` per-turn budget/state, and the
+`step_closed` hook. The `ItemKind::Advisor` rows, severity, verification and priorities stay.
 
 Deliberately NOT done, and why: **no interrupting and no waking a finished turn.** OMP's
 `blocker` can abort in-flight work because it *is* the agent; we are a client. Two options were
@@ -163,9 +146,9 @@ considered and both are worse than holding the note:
   wrong turn.
 - Prompting the finished turn again is not a thing goose offers; the turn is over.
 
-So a `blocker` is delivered as a note while the turn runs and as a card when it is done: the
-human decides, and the next send can carry the advice. That is a real gap against OMP, stated
-rather than papered over.
+So a `blocker` arrives as a row when the review lands, and the agent gets it as the one
+follow-up turn: the human can read it, and the next turn can act on it. That is a real gap
+against OMP, stated rather than papered over.
 
 ## Invariants to keep
 
@@ -174,5 +157,6 @@ rather than papered over.
 - The review's context is one turn; nothing else reaches the hidden session, and it is emptied
   after each use.
 - A declined or failed review is silent to the reader; the reason goes to the turn log.
-- The switch is global and off by default; a dev chat's card is always on screen so "no card"
-  can never mean "no advisor".
+- The switch is global and off by default. A chat that gets no rows is a chat with no review:
+  the switch is off, the chat is not `grouse.mode=dev`, or the review found nothing material —
+  and the turn log says which (`advisor <key>: …`).
