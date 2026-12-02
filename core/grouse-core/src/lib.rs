@@ -504,8 +504,8 @@ pub struct SubagentStep {
 ///
 /// Emitted as a LIST, because a review is several notes and the severity is per note: the
 /// reader acts on the `[blocker]` first. The batch reaches the clients as this event and the
-/// human as a row per note (`ItemKind::Advisor`); the agent is shown the same notes on its NEXT
-/// prompt, as a one-turn system-prompt extra (`Core::attach_advisor_notes`).
+/// human as a row per note (`ItemKind::Advisor`); the agent is given the same notes as one
+/// follow-up turn it answers (`Core::maybe_follow_up`).
 #[derive(uniffi::Record, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AdvisorNote {
     /// `blocker`, `concern` or `nit`, in the advisor's own vocabulary (Oh My Pi's, which the
@@ -1109,11 +1109,14 @@ struct CoreState {
     /// The ask each chat's current turn is answering, captured when the prompt was sent: a
     /// user message typed MID-turn must not become the "request" the review measures against.
     turn_ask: HashMap<String, String>,
-    /// Chats with notes the advisor has raised and the agent has not been shown yet. They ride
-    /// the chat's NEXT prompt as a one-turn system-prompt extra — see `attach_advisor_notes`:
-    /// a fabricated user turn is the only other way to reach the agent, and it costs a whole
-    /// inference to say what the next real turn can carry for free (2026-12-02).
+    /// Notes the advisor has raised and the agent has not answered yet, per chat. Usually
+    /// emptied within a second by `maybe_follow_up`; they wait here when the chat is busy or its
+    /// owner is not ready, and `finish_turn` retries.
     advisor_notes: HashMap<String, Vec<AdvisorNote>>,
+    /// Chats with a follow-up turn in flight or being sent. That turn is never reviewed: without
+    /// this a cautious advisor and a cooperative agent would answer each other forever, one turn
+    /// at a time.
+    advisor_followup: HashSet<String>,
 }
 
 struct CoreInner {
@@ -3152,6 +3155,19 @@ impl Core {
         prompt: Prompt,
         files: Vec<crate::attachments::UploadedFile>,
     ) {
+        self.spawn_prompt_inner(owner, session_id, prompt, files, true);
+    }
+
+    /// `echo` draws the prompt's own row at send time. FALSE for the advisor's follow-up: its
+    /// text is the notes again, and the notes are already rows.
+    fn spawn_prompt_inner(
+        &self,
+        owner: Arc<dyn crate::session::ChatEndpoint>,
+        session_id: String,
+        prompt: Prompt,
+        files: Vec<crate::attachments::UploadedFile>,
+        echo: bool,
+    ) {
         let params = crate::session::prompt_params(&prompt, &owner.wire_id(&session_id));
         let core = self.clone();
         let store = self.store_for(&session_id);
@@ -3167,7 +3183,7 @@ impl Core {
         let text = crate::prompt_text(&prompt);
         let attachments = crate::prompt_attachments(&prompt);
         let images = crate::prompt_image_uris(&prompt);
-        if text.is_some() || attachments > 0 || !images.is_empty() {
+        if echo && (text.is_some() || attachments > 0 || !images.is_empty()) {
             store.echo_prompt(
                 text.as_deref().unwrap_or(""),
                 attachments,
@@ -3202,11 +3218,6 @@ impl Core {
         self.note(format!("send {session_id} wire={}", owner.wire_id(&session_id)));
         let summary_owner = owner.clone();
         crate::roam::runtime().spawn(async move {
-            // The advisor's unread notes ride THIS prompt as a one-turn system-prompt extra,
-            // written just before the send so it cannot outlive the turn that reads it. With
-            // nothing to carry the same call CLEARS the key, which is also what heals an extra
-            // left behind by a turn whose reply never came back.
-            core.attach_advisor_notes(owner.as_ref(), &key).await;
             let result = owner.request("session/prompt", params).await;
             core.note(match &result {
                 Ok(_) => format!("reply {key} ok"),
@@ -3223,61 +3234,72 @@ impl Core {
         });
     }
 
-    /// Show the agent the advisor's unread notes on the turn it is about to run.
+    /// The agent answers the advisor NOW, in one new turn of its own.
     ///
-    /// The channel is `_goose/unstable/session/system-prompt/set` with `mode: append` — goose's
-    /// own "Additional Instructions" slot. It is keyed, so a second call REPLACES the text and an
-    /// empty one CLEARS it, and it renders after the base prompt, so a chat's long cacheable
-    /// prefix stays put and only the tail moves.
+    /// `session/prompt` is the only thing ACP can carry text in and it is always a USER message,
+    /// so that is what this is on the wire — the user asked for exactly that: the advisor comes
+    /// back at the end without them typing anything. It is made invisible instead of disguised:
+    /// the text starts with `advisor::FOLLOWUP_MARKER`, nothing is echoed locally, and the store
+    /// drops any user row that starts with the marker (at send and on every replay), so the chat
+    /// reads as the advisor's notes and then the agent's answer. The server's history does hold
+    /// a user message it did not get from a person; that is the cost of immediacy, and it is
+    /// stated rather than hidden (docs/ADVISOR.md).
     ///
-    /// This replaces a fabricated user turn. `session/prompt` is the only thing ACP can carry
-    /// text in and it is always a USER message, so the agent read our words as something the
-    /// person had typed — and the turn cost a whole extra inference (measured: 42,991 input
-    /// tokens) to say what the next real turn can carry for nothing. Written at send and
-    /// replaced at the following send, a note is live for exactly one turn: the first one the
-    /// user asks for after it landed.
-    ///
-    /// Dev chats only: no other chat can have notes, and issuing the call unconditionally there
-    /// is what clears an extra left behind by a turn whose reply never came back.
-    async fn attach_advisor_notes(&self, owner: &dyn crate::session::ChatEndpoint, key: &str) {
-        let notes = {
+    /// Nothing to answer, or no answer worth a turn (only `nit`s), costs nothing. A chat that is
+    /// busy keeps its notes pending and retries when the turn ends (`finish_turn`), so a review
+    /// that lands mid-turn still gets addressed instead of dropped.
+    fn maybe_follow_up(&self, key: &str) {
+        let (owner, notes) = {
             let mut state = self.inner.state.lock();
+            if !state.advisor || state.in_flight.contains(key) {
+                return;
+            }
             let is_dev = state
                 .session_modes
                 .get(key)
                 .is_some_and(|mode| mode == crate::session::DEV_MODE);
-            if !is_dev {
+            let pressed = state.advisor_notes.get(key).is_some_and(|notes| {
+                notes.iter().any(|note| {
+                    note.severity.eq_ignore_ascii_case("blocker")
+                        || note.severity.eq_ignore_ascii_case("concern")
+                })
+            });
+            if !is_dev || !pressed || state.advisor_followup.contains(key) {
                 return;
             }
-            state.advisor_notes.remove(key).unwrap_or_default()
+            let notes = state.advisor_notes.remove(key).unwrap_or_default();
+            state.advisor_followup.insert(key.to_string());
+            (self.owner_for(key), notes)
         };
-        let count = notes.len();
-        let params = json!({
-            "sessionId": owner.wire_id(key),
-            "mode": "append",
-            "key": crate::advisor::EXTRA_KEY,
-            "text": crate::advisor::carried_notes_text(&notes),
-        });
-        match crate::session::request(owner, "_goose/unstable/session/system-prompt/set", params)
-            .await
-        {
-            Ok(_) if count > 0 => {
-                self.note(format!("advisor {key}: {count} notes ride this turn"));
-            }
-            Ok(_) => {}
-            Err(error) => {
-                // Never fatal: the turn matters more than the advice. The notes go back so the
-                // next send tries again rather than dropping them.
-                self.note(format!("advisor {key}: notes not attached ({error})"));
-                if count > 0 {
-                    self.inner
-                        .state
-                        .lock()
-                        .advisor_notes
-                        .insert(key.to_string(), notes);
-                }
-            }
+        let Some(owner) = owner else {
+            // Nothing to send it through (not connected, or the peer is down): keep the notes
+            // for the next chance rather than spending them on nothing.
+            let mut state = self.inner.state.lock();
+            state.advisor_followup.remove(key);
+            state.advisor_notes.insert(key.to_string(), notes);
+            return;
+        };
+        if !owner.accepts_prompt() {
+            let mut state = self.inner.state.lock();
+            state.advisor_followup.remove(key);
+            state.advisor_notes.insert(key.to_string(), notes);
+            return;
         }
+        self.note(format!(
+            "advisor {key}: the agent answers {} notes in a follow-up turn",
+            notes.len()
+        ));
+        self.spawn_prompt_inner(
+            owner,
+            key.to_string(),
+            Prompt {
+                blocks: vec![PromptBlock::Text {
+                    text: crate::advisor::followup_prompt(&notes),
+                }],
+            },
+            Vec::new(),
+            false,
+        );
     }
 
     /// A turn finished on `key`'s connection. One path for every transport:
@@ -3445,6 +3467,9 @@ impl Core {
             self.refresh_stamp(key, true);
         }
         self.flush_pending();
+        // A review that landed while the chat was busy left its notes waiting; the turn that
+        // held them up has just released, so this is the first moment they can be answered.
+        self.maybe_follow_up(key);
         true
     }
 

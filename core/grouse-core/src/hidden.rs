@@ -447,6 +447,13 @@ impl Core {
         // dev chat of prose turns produced no review at all — 2026-11-30). "nothing
         // material" keeps the quiet turns quiet, which is the silence rule's job, not a
         // gate's.
+        //
+        // A follow-up turn is the agent answering the advisor: reviewing it would start the
+        // next follow-up, and the chat would take turns with itself forever.
+        if self.inner.state.lock().advisor_followup.remove(&key) {
+            self.note(format!("advisor {key}: this turn IS the follow-up — not reviewing it"));
+            return;
+        }
         if !enabled || !is_dev {
             return;
         }
@@ -630,21 +637,21 @@ impl Core {
             self.store_for(&key).push_advisor_note(&note.severity, &note.text);
         }
         // The listener event stays for clients that want the batch (and for the log); the notes
-        // are also held for the chat's next prompt, which is where the agent sees them.
+        // are also what the agent answers, in one follow-up turn of its own.
         self.inner.listener.on_advisor_report(key.clone(), wire.clone());
         self.queue_advisor_notes(&key, &wire);
+        self.maybe_follow_up(&key);
     }
 
-    /// Hold the notes for the chat's NEXT prompt (docs/ADVISOR.md, "the agent sees the notes").
+    /// Hold the notes until the agent can answer them (`Core::maybe_follow_up`).
     ///
-    /// The agent is shown them as a one-turn system-prompt extra at send time
-    /// (`Core::attach_advisor_notes`), never as a fabricated user message and never as a turn of
-    /// its own: a `session/prompt` is always a user turn, and spending one to deliver advice
-    /// costs a full inference and puts our words in the person's mouth.
+    /// Normally that is the same second: the review runs after the turn, the chat is idle, and a
+    /// follow-up goes out immediately. The hold is for the other case — a review that lands while
+    /// the user has already started the next turn, or a peer that is not ready — where the notes
+    /// wait for `finish_turn` instead of being dropped.
     ///
-    /// Merged, not replaced: a review can land AFTER the user has already sent the next turn, so
-    /// two unread sets can exist at once. Same guard as the review itself — a repeat is dropped
-    /// by fingerprint, and the whole carry is capped.
+    /// Merged, not replaced: two unread sets can exist at once. Same guard as the review itself —
+    /// a repeat is dropped by fingerprint, and the whole carry is capped.
     fn queue_advisor_notes(&self, key: &str, notes: &[crate::AdvisorNote]) {
         if notes.is_empty() {
             return;
@@ -666,7 +673,7 @@ impl Core {
         }
         let total = held.len();
         drop(state);
-        self.note(format!("advisor {key}: {total} notes held for the next turn"));
+        self.note(format!("advisor {key}: {total} notes waiting for the agent"));
     }
 
     /// Ask the model for a one-line label per tool run of the turn that just

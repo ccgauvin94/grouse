@@ -1126,6 +1126,17 @@ impl TranscriptStore {
         thought: bool,
         created: i64,
     ) {
+        // The advisor's follow-up is OUR prompt sent on the reader's behalf: machinery, not a
+        // message. It is marked on the wire (`advisor::FOLLOWUP_MARKER`) and dropped wherever it
+        // arrives. The send suppresses the local echo, so this is the REPLAY path — and it has to
+        // drop BEFORE `anchor_merge`, so a row nobody will ever see cannot become the anchor.
+        // goose emits one chunk per content block, so the marker is always at the head of the
+        // chunk it names.
+        if role == "user"
+            && text.is_some_and(|t| t.trim_start().starts_with(crate::advisor::FOLLOWUP_MARKER))
+        {
+            return;
+        }
         // An explicitly empty id is "no id", not a distinct identity. Only a
         // non-empty id may open a bubble or gate one; the accumulation branch
         // below adopts the first such id an id-less bubble receives, so the
@@ -3265,6 +3276,39 @@ mod tests {
         }
 
         // Every successful tool update fires a transcript Update.
+    }
+
+    #[test]
+    fn the_advisors_followup_is_never_a_user_row() {
+        // The follow-up is our prompt sent on the reader's behalf: after a replay it comes back
+        // as an ordinary USER message, and the marker is the only thing that can tell the store
+        // not to draw it. Everything around it must still land normally.
+        let (l, evts) = listener();
+        let store = TranscriptStore::new(l);
+        store.append_chunk("agent", "an answer", Some("m1"), false);
+        store.append_chunk(
+            "user",
+            &format!("{}\nYour advisor reviewed your last turn", crate::advisor::FOLLOWUP_MARKER),
+            Some("m2"),
+            false,
+        );
+        store.append_chunk("agent", "fixed it", Some("m3"), false);
+
+        let texts: Vec<String> = store
+            .rich_transcript()
+            .iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(texts, vec!["an answer", "fixed it"], "{texts:?}");
+        assert!(
+            !store
+                .rich_transcript()
+                .iter()
+                .any(|item| item.text.contains("advisor reviewed")),
+            "the follow-up must not become a row"
+        );
+        // No op was emitted for it either, so nothing repaints it on the client.
+        let _ = evts;
     }
 
     #[test]

@@ -27,19 +27,29 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
 - **Model is per SERVER**, not per client: `GROUSE_ADVISOR_PROVIDER` / `GROUSE_ADVISOR_MODEL`
   are read from the chat's own goose (`_goose/unstable/config/read`) and pinned on the hidden
   session (`provider` then `model`). Unset, the review runs on the server's default.
-- **The agent is shown the notes on the NEXT turn it runs, through the system prompt.** The
-  core holds unread notes and, at the moment the user's next prompt goes out, writes them to
-  `_goose/unstable/session/system-prompt/set` (`mode: append`, key `advisor-notes`) — goose's
-  "Additional Instructions" slot, which renders after the base prompt so a chat's cacheable
-  prefix is untouched. The next send REPLACES or CLEARS that key, so a note is live for exactly
-  one turn: the first one the user asks for after it landed. Cost: one JSON-RPC write per send.
-  - **It used to be one new turn, and that was wrong twice over.** `session/prompt` is the only
-    thing ACP can carry text in and it is always a USER message, so the agent read our words as
-    something the person had typed; and the turn cost a full extra inference (measured 42,991
-    input tokens) to say what the next real turn carries for free. Removed 2026-12-02.
-  - **A permanently sticky extra was tried first and rejected** for the opposite reason: it is
-    re-sent on every inference of every later turn, so the agent re-reads old advice forever and
-    nothing acts on it. Keyed-and-replaced is what makes it one turn long.
+- **The agent answers the notes immediately, in one follow-up turn** — no waiting for the
+  user to type. When a review carries a `concern` or a `blocker` and the chat is idle, the core
+  sends one `session/prompt` carrying the notes and the instruction to fix what is right, say in
+  one line why where it is not, and not repeat the previous answer.
+  - **The turn exists on the wire as a USER message, and is invisible in the chat.** ACP has
+    exactly one way to make the agent run (`session/prompt`, always user role) and no way to post
+    a system message into a live session, so immediacy and impersonation are the same coin. The
+    prompt therefore starts with `[[advisor]]`, carries the notes (the server never saw our rows)
+    and is **dropped by the store wherever it arrives** — no local echo, and the marker filters
+    it out of every replay — so what the reader sees is the advisor's rows and then the agent's
+    answer. The cost, stated instead of hidden: the server's history holds one user message per
+    follow-up that nobody typed, and a client that does not know the marker (the goose CLI) shows
+    it.
+  - **Nothing to answer costs nothing.** `nit`-only reviews do not spend a turn. A chat that is
+    busy holds its notes and `finish_turn` retries, so a review that lands mid-turn is answered
+    when the turn releases. The follow-up turn is never reviewed itself (a marker in core state),
+    or two models would take turns forever.
+  - **Rejected alternatives, measured.** A one-turn system-prompt extra
+    (`session/system-prompt/set`, keyed, replaced at the next send) is the only non-impersonating
+    channel, but it delivers the advice with the user's *next* ask — not at the end of the turn,
+    which is what this is for. A permanently sticky extra is worse still: re-sent on every
+    inference of every later turn, so the agent re-reads old advice forever.
+
 - **Delivery is an ITEM**: each note is `ItemKind::Advisor` in the chat's store — an ordinary
   text row whose `detail` is the severity — so it reaches every client through the path a
   thought or a tool call takes, in the order it arrived, and a background chat keeps its notes
@@ -152,15 +162,17 @@ considered and both are worse than holding the note:
   wrong turn.
 - Prompting the finished turn again is not a thing goose offers; the turn is over.
 
-So a `blocker` arrives as a row when the review lands, and the agent is shown it on the next
-turn (the system-prompt extra above): the human can read it now, and the work can act on it as
-soon as it resumes. That is a real gap against OMP, stated rather than papered over.
+So a `blocker` arrives as a row and as one immediate follow-up turn: the agent addresses it at
+once, but on a model's say-so rather than by interrupting work in progress — the human reads the
+same rows and nothing is steered mid-flight. That is a real gap against OMP, stated rather than
+papered over.
 
 ## Invariants to keep
 
 - A review never enters the transcript (it would be replayed into the conversation and sent
-  back to the model as history, and the advisor would end up reviewing itself). The notes reach
-  the agent only as a one-turn system-prompt extra — never as a user turn, never as history.
+  back to the model as history, and the advisor would end up reviewing itself). The follow-up
+  prompt is the ONE user row the core writes without a person, it is marked (`[[advisor]]`) and
+  it is never drawn.
 - The review's context is one turn; nothing else reaches the hidden session, and it is emptied
   after each use.
 - A declined or failed review is silent to the reader; the reason goes to the turn log.

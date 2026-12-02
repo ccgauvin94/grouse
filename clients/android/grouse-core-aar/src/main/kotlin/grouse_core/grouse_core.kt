@@ -6655,8 +6655,8 @@ public object FfiConverterTypeActiveWork: FfiConverterRustBuffer<ActiveWork> {
  *
  * Emitted as a LIST, because a review is several notes and the severity is per note: the
  * reader acts on the `[blocker]` first. The batch reaches the clients as this event and the
- * human as a row per note (`ItemKind::Advisor`); the agent is shown the same notes on its NEXT
- * prompt, as a one-turn system-prompt extra (`Core::attach_advisor_notes`).
+ * human as a row per note (`ItemKind::Advisor`); the agent is given the same notes as one
+ * follow-up turn it answers (`Core::maybe_follow_up`).
  */
 data class AdvisorNote (
     /**

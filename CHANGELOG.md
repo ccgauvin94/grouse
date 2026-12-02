@@ -6,20 +6,24 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
-### Changed — the agent sees the notes on its next turn, not in a fake user message
+### Changed — the agent answers the notes at once, and the turn is never drawn
 
-- **The advisor's notes now ride the chat's next prompt as a one-turn system-prompt extra**
-  (`_goose/unstable/session/system-prompt/set`, `mode: append`, key `advisor-notes`). It is
-  written just before the user's prompt goes out and replaced or cleared by the following send,
-  so a note is live for exactly one turn — the first one the user asks for after it landed — and
-  it renders after the base prompt, leaving the chat's cacheable prefix alone.
-- **The follow-up turn is gone.** ACP can only carry text in `session/prompt`, which is always a
-  USER message, so the agent read our words as something the person had typed — and the turn
-  cost a whole extra inference (measured 42,991 input tokens) to say what the next real turn
-  carries for one small write. `Core::attach_advisor_notes` and `advisor::carried_notes_text`
-  replace `maybe_follow_up`, the `advisor_followup` state and the `echo_prompt_as` role.
-- What stays: the notes as inline `ItemKind::Advisor` rows, severity, read-only verification and
-  review priorities. The rows are the human's copy; the extra is the agent's.
+- **The advisor comes back immediately: as soon as a review carries a `concern` or a `blocker`,
+  the core sends ONE follow-up turn** carrying the notes and asking the agent to fix what is
+  right, say in one line why where it is not, and not repeat its previous answer. No waiting for
+  the user to type, and no extra turn when the review is only `nit`s.
+- **That turn is invisible.** ACP can only make the agent run through `session/prompt`, which is
+  always a USER message, and there is no way to post a system message into a live session — so
+  the immediate turn exists on the wire as one. Instead of disguising it, it is marked: the
+  prompt opens with `[[advisor]]`, the core does not echo it, and the store drops any user row
+  that starts with the marker at send and on every replay. The chat reads as the advisor's rows
+  and then the agent's answer. The cost, stated: the server's history holds a user message
+  nobody typed, and a client that does not know the marker (the goose CLI) will show it.
+- **A busy chat holds its notes instead of losing them**: `finish_turn` retries, so a review that
+  lands mid-turn is answered when the turn releases. The follow-up itself is never reviewed, so
+  two models cannot take turns with each other forever.
+- Removed with the previous shape: `attach_advisor_notes`, `advisor::carried_notes_text` and the
+  `advisor-notes` system-prompt extra.
 
 ### Removed — the mid-turn ("live") advisor
 
