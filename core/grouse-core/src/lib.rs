@@ -898,10 +898,6 @@ pub const ADVISOR_PROVIDER_KEY: &str = "GROUSE_ADVISOR_PROVIDER";
 /// goose and put ABOVE the turn in the review prompt (docs/ADVISOR.md). A project keeps its own
 /// in `.grouse/ADVISOR.md`, which the advisor reads itself.
 pub const ADVISOR_RULES_KEY: &str = "GROUSE_ADVISOR_RULES";
-/// The `system_prompt_extras` key the advisor's notes ride under. Fixed, because goose keys
-/// extras by name and REPLACES on reuse: each review overwrites the previous one, and the
-/// agent re-reads it on every inference of that session until then.
-pub(crate) const ADVISOR_CONTEXT_KEY: &str = "advisor-notes";
 
 /// How many trailing messages ONE backfill page asks the wire for. Pages are
 /// bounded so a scroll-back never waits on a whole transcript, and so a slow
@@ -1111,6 +1107,10 @@ struct CoreState {
     /// One reusable hidden summarizer per endpoint (`""` = main, else the peer
     /// label): `(display id, wire id)`. Truncated after every use.
     summarizer_sessions: HashMap<String, (String, String)>,
+    /// Chats whose in-flight turn IS the advisor's follow-up. A follow-up turn is never
+    /// reviewed: without this a cautious advisor and a cooperative agent would talk to each
+    /// other forever, one turn at a time.
+    advisor_followup: HashSet<String>,
     /// Mid-turn ("live") advisor bookkeeping per chat: which runs have been reviewed, how
     /// many reviews have gone out this turn, when the last one did, and the notes already
     /// raised — a turn where the agent keeps doing the same thing must not repeat the same

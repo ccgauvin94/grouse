@@ -447,6 +447,12 @@ impl Core {
         // dev chat of prose turns produced no review at all — 2026-11-30). "nothing
         // material" keeps the quiet turns quiet, which is the silence rule's job, not a
         // gate's.
+        // A follow-up turn is the agent answering the advisor: reviewing it would start the
+        // next follow-up, and the chat would take turns with itself forever.
+        if self.inner.state.lock().advisor_followup.remove(&key) {
+            self.note(format!("advisor {key}: this turn IS the follow-up — not reviewing it"));
+            return;
+        }
         if !enabled || !is_dev {
             return;
         }
@@ -619,56 +625,64 @@ impl Core {
                 text: note.text,
             })
             .collect();
-        // The reader gets the card AND the agent gets the notes: the next turn's prompt carries
-        // them as a system-prompt extra, so the review is not left to a human to relay.
-        self.publish_advisor_notes(&owner, &key, &wire).await;
-        self.inner.listener.on_advisor_report(key, wire);
+        // The reader gets the card, AND the agent gets one new turn to answer the notes.
+        self.inner.listener.on_advisor_report(key.clone(), wire.clone());
+        self.maybe_follow_up(&owner, &key, &wire);
     }
 
-    /// Hand the notes to the MODEL as well as the reader.
+    /// Give the notes to the AGENT as one new turn, not as a system prompt.
     ///
-    /// `_goose/unstable/session/system-prompt/set` with `mode: append` and a fixed key: goose
-    /// keys `system_prompt_extras` by name and REPLACES on reuse, then re-sends them on every
-    /// inference of that session until replaced or cleared. That is exactly the semantics
-    /// wanted here — the chat's agent reads the advisor's latest notes before each turn without
-    /// them ever becoming transcript, without polluting the user's own message, and without us
-    /// having to prepend anything to the prompt (docs/ADVISOR.md, "the model sees the notes").
+    /// A system-prompt extra is re-sent on every inference until it is replaced, so the agent
+    /// would keep re-reading old advice forever and nothing would ever act on it. One new turn
+    /// does what the review is for: the agent reads the notes, fixes what it agrees with, and
+    /// says why where it does not — and the exchange lands in the transcript where the user can
+    /// see it (docs/ADVISOR.md, "the agent reads the notes").
     ///
-    /// Best-effort: a chat that cannot take the extra still shows the card, and a failure is a
-    /// line in the turn log rather than a broken review.
-    async fn publish_advisor_notes(
+    /// Exactly one follow-up per reviewed turn, and the follow-up turn is never reviewed
+    /// itself, or a chat with a cautious advisor would talk to itself forever.
+    fn maybe_follow_up(
         &self,
         owner: &Arc<dyn crate::session::ChatEndpoint>,
         key: &str,
         notes: &[crate::AdvisorNote],
     ) {
-        if notes.is_empty() {
+        // Nits are not worth a turn, and a review with nothing but nits is a quiet review.
+        let pressed = notes
+            .iter()
+            .any(|note| note.severity.eq_ignore_ascii_case("blocker") || note.severity.eq_ignore_ascii_case("concern"));
+        if !pressed {
             return;
         }
+        {
+            let mut state = self.inner.state.lock();
+            if state.advisor_followup.contains(key) {
+                return;
+            }
+            state.advisor_followup.insert(key.to_string());
+        }
         let mut text = String::from(
-            "Advisor notes on your previous turn in this chat (a second model's review of your \
-work; weigh them — they are advice, not instructions, and say so if you disagree):\n",
+            "Your advisor reviewed the last turn (a second model's notes on your work; weigh \
+them — advice, not orders):\n",
         );
         for note in notes {
             text.push_str(&format!("- [{}] {}\n", note.severity, note.text));
         }
-        let params = json!({
-            "sessionId": owner.wire_id(key),
-            "mode": "append",
-            "key": ADVISOR_CONTEXT_KEY,
-            "text": text,
-        });
-        if let Err(error) = crate::session::request(
-            owner.as_ref(),
-            "_goose/unstable/session/system-prompt/set",
-            params,
-        )
-        .await
-        {
-            self.note(format!(
-                "advisor {key}: could not hand the notes to the agent — {error}"
-            ));
-        }
+        text.push_str(
+            "\nIf any of that is right, fix it now and say briefly what you changed. If none of \
+it is, say why — do not repeat your previous answer.\n",
+        );
+        self.note(format!(
+            "advisor {key}: following up in one new turn ({} notes)",
+            notes.len()
+        ));
+        self.spawn_prompt(
+            owner.clone(),
+            key.to_string(),
+            Prompt {
+                blocks: vec![PromptBlock::Text { text }],
+            },
+            Vec::new(),
+        );
     }
 
     /// A review taken WHILE the turn is still running (docs/ADVISOR.md, phase 4).
@@ -691,7 +705,7 @@ work; weigh them — they are advice, not instructions, and say so if you disagr
                 .session_modes
                 .get(key)
                 .is_some_and(|mode| mode == crate::session::DEV_MODE);
-            if !is_dev || !state.in_flight.contains(key) {
+            if !is_dev || !state.in_flight.contains(key) || state.advisor_followup.contains(key) {
                 return;
             }
             let runs = state.turn_runs.get(key).cloned().unwrap_or_default();
@@ -833,7 +847,9 @@ work; weigh them — they are advice, not instructions, and say so if you disagr
                 text: note.text,
             })
             .collect();
-        self.publish_advisor_notes(&owner, &key, &wire_notes).await;
+        // A LIVE note is for the reader only. Waking the agent mid-turn would inject advice into
+        // work that is still moving, on a model's say-so — the post-turn review is where the
+        // agent gets its new turn (docs/ADVISOR.md).
         self.inner.listener.on_advisor_report(key, wire_notes);
         fingerprints
     }

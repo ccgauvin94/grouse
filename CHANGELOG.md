@@ -6,13 +6,18 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
-### Added — the agent reads the advisor's notes
+### Added — the agent answers the advisor in one new turn
 
-- **Every review is also handed to the chat's agent**, as a session `system_prompt_extras` entry
-  (`_goose/unstable/session/system-prompt/set`, `mode: append`, key `advisor-notes`). goose
-  replaces an extra on reuse and re-sends it on every inference of that session, so the agent
-  reads the latest notes before each of its turns. It never becomes transcript, never touches
-  the user's own message, and a failure is a turn-log line rather than a lost review.
+- **A review with a `concern` or a `blocker` gets exactly one follow-up turn** in the chat: the
+  agent is given the notes and asked to fix what it agrees with, or say why it disagrees — and
+  not to repeat its previous answer. The exchange lands in the transcript, so the advice is
+  acted on rather than archived.
+- **The follow-up turn is never reviewed itself** (and its live advisor stays quiet): a follow-up
+  exists to answer a review, and reviewing it would start the next follow-up — two models taking
+  turns with each other forever.
+- A review with nothing but `nit`s does **not** cost a turn, and neither does a live note: those
+  are for the reader. This replaces the session `system_prompt_extras` route, which was sticky —
+  the agent would have re-read the same advice on every inference and never acted on it.
 
 ### Changed — the card is inline
 
