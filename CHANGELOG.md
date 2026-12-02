@@ -6,6 +6,24 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — the review was reading an empty turn, so it invented work that was never done
+
+- **The review's two inputs were both empty, for two unrelated reasons.** The reply was built by
+  walking the transcript back and keeping rows whose role is `assistant` — but the store's agent
+  role is `agent`, so the filter never matched and every review was told "the turn produced no
+  reply text". The ask was read from state that `finish_turn` had already cleared, because the
+  review task runs after the turn's cleanup. Together that is the review that claimed a turn
+  which had answered at length had "told the user nothing".
+- **The turn is now snapshotted when it seals** (`TurnSnapshot`: ask, reply, run ids, and
+  anything the user typed while the turn ran), before `finish_turn` drains the queue — the point
+  where the rows are final and the next turn cannot have started. The review and the run-labeller
+  both read that snapshot, so neither can be handed the next turn's state by a queued send.
+- **A steer is part of what the turn had to satisfy**, so it is carried into the prompt as its
+  own section instead of being read as a turn boundary. That is what "steering completely fucks
+  it up" was: a mid-turn `user` row sat between the turn and its reply.
+- The turn log line now carries the sizes it reviewed (`calls`, `chars of reply`, `chars added
+  mid-turn`), so an empty input is visible in the log instead of only in the advisor's prose.
+
 ### Changed — the agent answers the notes at once, and the turn is never drawn
 
 - **The advisor comes back immediately: as soon as a review carries a `concern` or a `blocker`,

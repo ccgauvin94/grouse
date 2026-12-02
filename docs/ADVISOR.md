@@ -18,6 +18,15 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
   empty afterwards, so nothing accumulates and nothing from the rest of the chat can leak in.
   The prompt carries: the user's ask, the tools the turn ran with clipped arguments and
   results, and what the agent told the user.
+  - **All of it comes from a snapshot taken the instant the turn sealed** (`TurnSnapshot`: ask,
+    reply, run ids, and anything the user typed while the turn ran). Never from live state at
+    review time: `finish_turn` drains the prompt queue before the review task runs, so a queued
+    send would hand the review the NEXT turn's rows and ask. Two more bugs came from reading it
+    live (2026-12-02): the store's agent role is `agent`, so a filter for `assistant` matched
+    nothing and every review reported "the turn produced no reply text"; and a steer is a
+    `user` row, so "walk back to the last user row" stopped before the reply it was after. A
+    steer now travels in the prompt as its own section — it is part of what the turn had to
+    satisfy, and the ask alone cannot carry it.
 - **The prompt frames it as an advisor**, not an author: no authority, nothing it writes is
   executed, silence by default (`nothing material`), cite the file/command/line, no praise,
   no restating, no style, no scope policing, no unsolicited backwards compatibility.

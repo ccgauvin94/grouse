@@ -1109,6 +1109,17 @@ struct CoreState {
     /// The ask each chat's current turn is answering, captured when the prompt was sent: a
     /// user message typed MID-turn must not become the "request" the review measures against.
     turn_ask: HashMap<String, String>,
+    /// The bubble the current turn started after (`TranscriptStore::mark`), so the review reads
+    /// THIS turn's reply instead of "everything after the last user row" — a steer is a user row
+    /// and the store's agent role is `agent`, and both broke that walk (2026-12-02).
+    turn_mark: HashMap<String, Option<String>>,
+    /// The finished turn's `(ask, what the agent said, what the user added mid-turn)`, taken at
+    /// SEAL time and consumed by the review.
+    ///
+    /// Snapshotted rather than re-read: `finish_turn` drains the queue before the review runs, so
+    /// by then the store and `turn_ask` may already belong to the NEXT turn — which is exactly why
+    /// the ask was empty and the reply "not there" (2026-12-02).
+    turn_review: HashMap<String, TurnSnapshot>,
     /// Notes the advisor has raised and the agent has not answered yet, per chat. Usually
     /// emptied within a second by `maybe_follow_up`; they wait here when the chat is busy or its
     /// owner is not ready, and `finish_turn` retries.
@@ -1117,6 +1128,18 @@ struct CoreState {
     /// this a cautious advisor and a cooperative agent would answer each other forever, one turn
     /// at a time.
     advisor_followup: HashSet<String>,
+}
+
+/// What a review is given about the turn it is reviewing, captured the moment the turn sealed.
+#[derive(Default, Clone)]
+pub(crate) struct TurnSnapshot {
+    pub ask: String,
+    /// What the agent told the user.
+    pub reply: String,
+    /// What the user said DURING the turn (a steer, or a message typed while it ran).
+    pub steers: String,
+    /// The turn's tool-run ids, in order.
+    pub runs: Vec<String>,
 }
 
 struct CoreInner {
@@ -3203,6 +3226,14 @@ impl Core {
                 .turn_ask
                 .insert(session_id.clone(), ask);
         }
+        // Where this turn starts. Taken AFTER the echo, so the prompt's own row is not part of
+        // what the turn produced.
+        let mark = store.mark();
+        self.inner
+            .state
+            .lock()
+            .turn_mark
+            .insert(session_id.clone(), mark);
         {
             let mut state = self.inner.state.lock();
             // A marker left by a remote touch before an earlier turn ended is
@@ -3224,13 +3255,17 @@ impl Core {
                 Err(error) => format!("reply {key} ERR {error}"),
             });
             core.on_turn_ended(&key, result);
-            // The turn is over: review it if this is a dev chat and the advisor is
-            // on. BEFORE the summariser, which CONSUMES the turn's run ids.
-            core.spawn_advisor_review(summary_owner.clone(), summary_key.clone());
+            // The turn's own record, taken when it sealed. Both passes below read it instead of
+            // the live state: `on_turn_ended` drains the queue, so by now the state may already
+            // belong to the next turn (this is why a queued send left reviews with no runs).
+            let snapshot = core.inner.state.lock().turn_review.remove(&key);
+            // Review it if this is a dev chat and the advisor is on.
+            core.spawn_advisor_review(summary_owner.clone(), summary_key.clone(), snapshot.clone());
             // Then rewrite its tool runs' labels (issue #13), after the reply and
             // on a hidden session on the SAME connection, so it costs the user no
             // latency.
-            core.spawn_run_summaries(summary_owner, summary_key);
+            let runs = snapshot.map(|turn| turn.runs).unwrap_or_default();
+            core.spawn_run_summaries(summary_owner, summary_key, runs);
         });
     }
 
@@ -3374,9 +3409,10 @@ impl Core {
     fn finish_turn(&self, key: &str, stop: &str, clean: bool) -> bool {
         let (ignored, remote_touched) = {
             let mut state = self.inner.state.lock();
-            // The turn is over: the ask it was answering dies with it, so a later review of a
-            // turn started by something else cannot measure the work against it.
-            state.turn_ask.remove(key);
+            // The turn is over: its ask and its mark are consumed by the review snapshot below,
+            // so a later turn cannot be measured against them. (Taken below, after the seal:
+            // reading them here, before the store is final, is what made every review claim the
+            // turn produced no reply — 2026-12-02.)
             // Consume the "someone else edited this chat while we were
             // streaming" marker. Its rows are not in our store, so this turn
             // must NOT be allowed to declare the cache current (below).
@@ -3423,6 +3459,30 @@ impl Core {
         self.note("  stage: sealing");
         self.store_for(key).seal_turn();
         self.note("  stage: sealed");
+        // The turn is final RIGHT HERE — sealed, and before `flush_pending` can start a queued
+        // one — so this is the only moment its ask, its reply and its mid-turn messages can be
+        // read together without racing the next turn.
+        {
+            let (ask, mark, runs) = {
+                let mut state = self.inner.state.lock();
+                (
+                    state.turn_ask.remove(key).unwrap_or_default(),
+                    state.turn_mark.remove(key).flatten(),
+                    // Taken here for the same reason: a queued prompt clears this list at send.
+                    state.turn_runs.remove(key).unwrap_or_default(),
+                )
+            };
+            let (reply, steers) = self.store_for(key).turn_texts_since(mark.as_deref());
+            self.inner.state.lock().turn_review.insert(
+                key.to_string(),
+                TurnSnapshot {
+                    ask,
+                    reply,
+                    steers,
+                    runs,
+                },
+            );
+        }
         if remote_touched {
             self.save_cache_unstamped(key);
         } else {

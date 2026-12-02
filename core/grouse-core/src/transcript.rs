@@ -2391,6 +2391,64 @@ impl TranscriptStore {
     }
 
     /// Snapshot of the accumulated transcript (flat `Message` projection).
+    /// The uid of the newest bubble, or `None` on an empty store: the mark a TURN is measured
+    /// from (`Core::spawn_prompt` records it, `finish_turn` reads the turn's own text since it).
+    pub fn mark(&self) -> Option<String> {
+        self.state
+            .lock()
+            .bubbles
+            .last()
+            .map(bubble_uid)
+    }
+
+    /// The visible text this TURN produced, read from where the turn started.
+    ///
+    /// `(what the agent said, what the user added mid-turn)` — the second is a STEER, or a
+    /// message queued while the turn ran. Both matter to a review and neither is derivable from
+    /// the ask.
+    ///
+    /// The old rule was "walk back from the end until a user row", which failed twice: the
+    /// store's agent role is `agent`, so the `assistant` filter matched nothing at all (every
+    /// review said "the turn produced no reply text" — 2026-12-02), and a steer is a user row,
+    /// so one typed mid-turn hid the reply behind it. Starting from the turn's own mark fixes
+    /// both: the rows are this turn's by construction, and the roles only decide which pile they
+    /// go in.
+    pub fn turn_texts_since(&self, anchor: Option<&str>) -> (String, String) {
+        let st = self.state.lock();
+        // A mark that no longer exists (a replay replaced the store under the turn) falls back to
+        // the last user row: the best boundary left without inventing one.
+        let start = match anchor {
+            Some(anchor) => st
+                .bubbles
+                .iter()
+                .position(|bubble| bubble_uid(bubble) == anchor)
+                .map(|idx| idx + 1)
+                .unwrap_or_else(|| {
+                    st.bubbles
+                        .iter()
+                        .rposition(|bubble| matches!(bubble, Bubble::Text { role, .. } if role == "user"))
+                        .map(|idx| idx + 1)
+                        .unwrap_or(0)
+                }),
+            None => 0,
+        };
+        let mut agent: Vec<&str> = Vec::new();
+        let mut user: Vec<&str> = Vec::new();
+        for bubble in st.bubbles.get(start..).unwrap_or_default() {
+            if let Bubble::Text { role, text, .. } = bubble {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                match role.as_str() {
+                    "agent" => agent.push(text),
+                    "user" => user.push(text),
+                    _ => {}
+                }
+            }
+        }
+        (agent.join("\n\n"), user.join("\n\n"))
+    }
+
     pub fn transcript(&self) -> Vec<Message> {
         let st = self.state.lock();
         st.bubbles.iter().map(Bubble::project).collect()
@@ -3309,6 +3367,31 @@ mod tests {
         );
         // No op was emitted for it either, so nothing repaints it on the client.
         let _ = evts;
+    }
+
+    #[test]
+    fn a_turns_text_is_read_from_its_own_mark_not_the_last_user_row() {
+        // Two regressions in one: the store's agent role is `agent` (the review filtered for
+        // `assistant` and matched nothing, so every review said "no reply text"), and a STEER is
+        // a user row, so "walk back until a user row" stopped before the reply it was after.
+        let (l, _evts) = listener();
+        let store = TranscriptStore::new(l);
+        store.echo_prompt("the ask", 0, Vec::new(), Vec::new());
+        let mark = store.mark();
+        store.append_chunk("agent", "the report", Some("m2"), false);
+        store.append_chunk("user", "also check the clock", Some("m3"), false);
+
+        let (reply, steers) = store.turn_texts_since(mark.as_deref());
+        assert_eq!(reply, "the report", "the steer must not hide the reply");
+        assert_eq!(steers, "also check the clock");
+
+        // A second turn starts after ITS mark: nothing from the first leaks in.
+        store.echo_prompt("the next ask", 0, Vec::new(), Vec::new());
+        let next = store.mark();
+        store.append_chunk("agent", "the next report", Some("m4"), false);
+        let (reply, steers) = store.turn_texts_since(next.as_deref());
+        assert_eq!(reply, "the next report");
+        assert!(steers.is_empty(), "no steer this time: {steers:?}");
     }
 
     #[test]

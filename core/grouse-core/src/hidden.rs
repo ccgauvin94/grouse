@@ -416,8 +416,9 @@ impl Core {
         &self,
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
+        snapshot: Option<crate::TurnSnapshot>,
     ) {
-        let (enabled, is_dev, run_ids) = {
+        let (enabled, is_dev) = {
             let state = self.inner.state.lock();
             (
                 state.advisor,
@@ -425,10 +426,11 @@ impl Core {
                     .session_modes
                     .get(&key)
                     .is_some_and(|mode| mode == crate::session::DEV_MODE),
-                // A CLONE: the summariser consumes this list a moment later.
-                state.turn_runs.get(&key).cloned().unwrap_or_default(),
             )
         };
+        // The turn's record, captured at seal. No record means nothing to review against.
+        let snapshot = snapshot.unwrap_or_default();
+        let run_ids = snapshot.runs.clone();
         // A declined review is SILENT to the reader, which is right — but it left no
         // way to tell "declined at a gate" from "ran and answered nothing material",
         // and the three gates live in two different pieces of client state. One line
@@ -459,7 +461,7 @@ impl Core {
         }
         let core = self.clone();
         crate::roam::runtime().spawn(async move {
-            core.review_turn(owner, key, run_ids).await;
+            core.review_turn(owner, key, run_ids, snapshot).await;
         });
     }
 
@@ -474,6 +476,7 @@ impl Core {
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
         run_ids: Vec<String>,
+        snapshot: crate::TurnSnapshot,
     ) {
         // Its OWN slot, never the endpoint's: the run-labeller shares this busy set and
         // is still running when the turn ends (it is scheduled by the same run-end), so
@@ -501,7 +504,7 @@ impl Core {
             }
         }
         let _release = ReleaseSlot(self.clone(), slot.clone());
-        self.review_turn_serial(owner, key, run_ids, slot.clone()).await;
+        self.review_turn_serial(owner, key, run_ids, snapshot, slot.clone()).await;
     }
 
     pub(crate) async fn review_turn_serial(
@@ -509,45 +512,30 @@ impl Core {
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
         run_ids: Vec<String>,
+        snapshot: crate::TurnSnapshot,
         slot: String,
     ) {
         let store = self.store_for(&key);
         let calls = store.run_calls(&run_ids);
-        // The turn's own reply, so the review can check what the agent CLAIMED as well as
-        // what it ran. Everything said after the last user message belongs to this turn.
-        let reply = {
-            let transcript = store.transcript();
-            let mut said: Vec<&str> = transcript
-                .iter()
-                .rev()
-                .take_while(|message| message.role != "user")
-                .filter(|message| message.role == "assistant")
-                .map(|message| message.content.as_str())
-                .collect();
-            said.reverse();
-            said.join("\n\n")
-        };
-        // What the user asked, because "unfinished work" is measured against it.
-        // The ask the TURN answered, captured at send. Reading "the last user message" from the
-        // transcript was wrong whenever someone typed while the turn ran — the review then
-        // measured the work against a request the turn never saw (2026-12-01).
-        let ask = self
-            .inner
-            .state
-            .lock()
-            .turn_ask
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
+        // Read from the SNAPSHOT taken when the turn sealed, never from the store now: the queue
+        // is drained (and the next turn may already be streaming) before this task runs.
+        let crate::TurnSnapshot {
+            ask,
+            reply,
+            steers,
+            runs: _,
+        } = snapshot;
         // Review priorities are per SERVER and per PROJECT: an operator document read from the
         // chat's own goose, plus the project's `.grouse/ADVISOR.md` (which the advisor reads
         // itself, because the cwd is that server's filesystem, not ours).
         let rules = self.read_config(&owner, ADVISOR_RULES_KEY).await.unwrap_or_default();
         let cwd = owner.session_cwd(&key).unwrap_or_default();
         self.note(format!(
-            "advisor {key}: {} calls, {} chars of reply, {} chars of rules, cwd={cwd}",
+            "advisor {key}: {} calls, {} chars of reply, {} chars added mid-turn, {} chars of \
+rules, cwd={cwd}",
             calls.len(),
             reply.len(),
+            steers.len(),
             rules.len()
         ));
         let purpose = slot.clone();
@@ -564,7 +552,7 @@ impl Core {
         let params = crate::session::prompt_params(
             &Prompt {
                 blocks: vec![PromptBlock::Text {
-                    text: crate::advisor::prompt(&ask, &reply, &calls, &rules, &cwd),
+                    text: crate::advisor::prompt(&ask, &reply, &calls, &rules, &cwd, &steers),
                 }],
             },
             &wire,
@@ -684,10 +672,11 @@ impl Core {
         &self,
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
+        run_ids: Vec<String>,
     ) {
         let (enabled, run_ids, already) = {
             let mut state = self.inner.state.lock();
-            let ids = state.turn_runs.remove(&key).unwrap_or_default();
+            let ids = run_ids;
             // Steps the live passes already labelled while the turn ran are done;
             // the rest of the turn (including the step that was still open) is
             // this pass's work. The bookkeeping is per turn.
