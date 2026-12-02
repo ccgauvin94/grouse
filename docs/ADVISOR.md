@@ -27,13 +27,19 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
 - **Model is per SERVER**, not per client: `GROUSE_ADVISOR_PROVIDER` / `GROUSE_ADVISOR_MODEL`
   are read from the chat's own goose (`_goose/unstable/config/read`) and pinned on the hidden
   session (`provider` then `model`). Unset, the review runs on the server's default.
-- **The agent answers the notes in ONE new turn.** A review carrying a `concern` or a
-  `blocker` sends a follow-up prompt into the chat: here are the notes, fix what is right, say
-  why where it is not, do not repeat the previous answer. The exchange lands in the transcript,
-  so the advice is acted on instead of archived. Guards: one follow-up per reviewed turn, the
-  follow-up turn is never reviewed, and a review with only
-  `nit`s costs no turn. A sticky `system_prompt_extras` entry was tried first and rejected: it
-  re-sends the advice on every inference, so the agent re-reads it forever and never acts.
+- **The agent is shown the notes on the NEXT turn it runs, through the system prompt.** The
+  core holds unread notes and, at the moment the user's next prompt goes out, writes them to
+  `_goose/unstable/session/system-prompt/set` (`mode: append`, key `advisor-notes`) — goose's
+  "Additional Instructions" slot, which renders after the base prompt so a chat's cacheable
+  prefix is untouched. The next send REPLACES or CLEARS that key, so a note is live for exactly
+  one turn: the first one the user asks for after it landed. Cost: one JSON-RPC write per send.
+  - **It used to be one new turn, and that was wrong twice over.** `session/prompt` is the only
+    thing ACP can carry text in and it is always a USER message, so the agent read our words as
+    something the person had typed; and the turn cost a full extra inference (measured 42,991
+    input tokens) to say what the next real turn carries for free. Removed 2026-12-02.
+  - **A permanently sticky extra was tried first and rejected** for the opposite reason: it is
+    re-sent on every inference of every later turn, so the agent re-reads old advice forever and
+    nothing acts on it. Keyed-and-replaced is what makes it one turn long.
 - **Delivery is an ITEM**: each note is `ItemKind::Advisor` in the chat's store — an ordinary
   text row whose `detail` is the severity — so it reaches every client through the path a
   thought or a tool call takes, in the order it arrived, and a background chat keeps its notes
@@ -146,14 +152,15 @@ considered and both are worse than holding the note:
   wrong turn.
 - Prompting the finished turn again is not a thing goose offers; the turn is over.
 
-So a `blocker` arrives as a row when the review lands, and the agent gets it as the one
-follow-up turn: the human can read it, and the next turn can act on it. That is a real gap
-against OMP, stated rather than papered over.
+So a `blocker` arrives as a row when the review lands, and the agent is shown it on the next
+turn (the system-prompt extra above): the human can read it now, and the work can act on it as
+soon as it resumes. That is a real gap against OMP, stated rather than papered over.
 
 ## Invariants to keep
 
 - A review never enters the transcript (it would be replayed into the conversation and sent
-  back to the model as history, and the advisor would end up reviewing itself).
+  back to the model as history, and the advisor would end up reviewing itself). The notes reach
+  the agent only as a one-turn system-prompt extra — never as a user turn, never as history.
 - The review's context is one turn; nothing else reaches the hidden session, and it is emptied
   after each use.
 - A declined or failed review is silent to the reader; the reason goes to the turn log.

@@ -6654,14 +6654,15 @@ public object FfiConverterTypeActiveWork: FfiConverterRustBuffer<ActiveWork> {
  * One piece of advice from the dev-session advisor (docs/ADVISOR.md).
  *
  * Emitted as a LIST, because a review is several notes and the severity is per note: the
- * reader acts on the `[blocker]` first. Never part of the transcript — it describes the work,
- * so replaying it into the conversation would send the review back to the model as history.
+ * reader acts on the `[blocker]` first. The batch reaches the clients as this event and the
+ * human as a row per note (`ItemKind::Advisor`); the agent is shown the same notes on its NEXT
+ * prompt, as a one-turn system-prompt extra (`Core::attach_advisor_notes`).
  */
 data class AdvisorNote (
     /**
-     * `blocker`, `concern` or `nit`, in the advisor's own vocabulary (Oh My Pi's, which a
-     * future mid-turn mode reuses). Clients colour by it and sort by it; an unknown value is
-     * treated as `concern` rather than trusted to be the mild one.
+     * `blocker`, `concern` or `nit`, in the advisor's own vocabulary (Oh My Pi's, which the
+     * review parses from the note's tag). Clients colour by it and sort by it; an unknown value
+     * is treated as `concern` rather than trusted to be the mild one.
      */
     var `severity`: kotlin.String
     , 

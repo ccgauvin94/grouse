@@ -6,6 +6,21 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — the agent sees the notes on its next turn, not in a fake user message
+
+- **The advisor's notes now ride the chat's next prompt as a one-turn system-prompt extra**
+  (`_goose/unstable/session/system-prompt/set`, `mode: append`, key `advisor-notes`). It is
+  written just before the user's prompt goes out and replaced or cleared by the following send,
+  so a note is live for exactly one turn — the first one the user asks for after it landed — and
+  it renders after the base prompt, leaving the chat's cacheable prefix alone.
+- **The follow-up turn is gone.** ACP can only carry text in `session/prompt`, which is always a
+  USER message, so the agent read our words as something the person had typed — and the turn
+  cost a whole extra inference (measured 42,991 input tokens) to say what the next real turn
+  carries for one small write. `Core::attach_advisor_notes` and `advisor::carried_notes_text`
+  replace `maybe_follow_up`, the `advisor_followup` state and the `echo_prompt_as` role.
+- What stays: the notes as inline `ItemKind::Advisor` rows, severity, read-only verification and
+  review priorities. The rows are the human's copy; the extra is the agent's.
+
 ### Removed — the mid-turn ("live") advisor
 
 - **The advisor reviews the turn once, when it ends.** There was a second path that reviewed at
@@ -16,22 +31,15 @@ All notable changes to Grouse are recorded here. The format is based on
   inference on every long turn; the gain was a nudge the post-turn review covers anyway.
 - `schedule_live_advisor`/`live_review` (hidden.rs), `advisor::live_prompt`, the per-turn
   `live_advisor` budget/state and the `step_closed` hook are removed. Notes as
-  `ItemKind::Advisor` rows, severity, read-only verification, review priorities and the
-  follow-up turn are unchanged.
+  `ItemKind::Advisor` rows, severity, read-only verification and review priorities are
+  unchanged.
 
-### Fixed — the follow-up reads as the advisor, and a mid-turn send no longer confuses the review
+### Fixed — a mid-turn message no longer becomes the thing the review measures
 
-- **The follow-up prompt is echoed as an `advisor` row**, not as a user message: it is our text
-  asking the agent to answer the notes above, and drawing it as something the user typed made
-  the review look like it had been pasted into the conversation twice. It also no longer repeats
-  the notes — they are already rows, so the prompt just points at them.
 - **The reviewed turn's ask is captured at send.** It used to be read as "the last user message
   in the transcript", so a message typed while the turn ran became the request the review
   measured the work against — and the review of the *previous* turn then complained about work
   that was never asked for.
-- **No follow-up while a turn is in flight.** It would have queued behind the user's new turn and
-  answered the wrong one; the notes stay as rows, and the next send carries them. A user prompt
-  also clears a pending follow-up marker, so the marker can never be consumed by the wrong turn.
 
 ### Changed — an advisor note is a transcript ITEM
 
@@ -45,73 +53,6 @@ All notable changes to Grouse are recorded here. The format is based on
 - The old client-side plumbing is gone (the app's buffered notes, the desktop's band and its
   review list). `ui.advisor` evidence moves to the row in each client, and `kind.Advisor` is a
   new ledger surface.
-
-### Changed — an advisor note is a message in the stream
-
-- **Each note arrives as its own row in the transcript**, in the order it happened, exactly where
-  the conversation was at that moment — mid-turn notes land mid-turn. No card, no panel, no
-  footer, no anchor: a note is a message that arrived, and it scrolls with the ones around it.
-- **The row is marked as the advisor's**: a severity-coloured gutter bar, the advisor icon, the
-  word "Advisor" and the severity, then the note in the small body font. Everything else about it
-  is an ordinary row.
-- Notes raised for a chat that is not on screen join that chat's stream the moment it is opened.
-- `ui.advisor` evidence moves to `AdvisorInStreamRow`.
-
-### Changed — the advisor card sits under the turn it reviewed
-
-- **It is a row in the stream now**, drawn directly beneath the turn it is about — where a tool
-  chip for that turn would be — instead of at the end of the transcript. Both are "in the chat";
-  this one is in the *place* the notes refer to, so scrolling back to the turn brings its review
-  with it. When that turn is older than what is loaded, the card falls back to the newest end.
-
-### Added — the agent answers the advisor in one new turn
-
-- **A review with a `concern` or a `blocker` gets exactly one follow-up turn** in the chat: the
-  agent is given the notes and asked to fix what it agrees with, or say why it disagrees — and
-  not to repeat its previous answer. The exchange lands in the transcript, so the advice is
-  acted on rather than archived.
-- **The follow-up turn is never reviewed itself** (and its live advisor stays quiet): a follow-up
-  exists to answer a review, and reviewing it would start the next follow-up — two models taking
-  turns with each other forever.
-- A review with nothing but `nit`s does **not** cost a turn, and neither does a live note: those
-  are for the reader. This replaces the session `system_prompt_extras` route, which was sticky —
-  the agent would have re-read the same advice on every inference and never acted on it.
-
-### Changed — the card is inline
-
-- **The advisor card lives IN the transcript** on both clients — the end of the stream, so it
-  scrolls away with the turn it is about — instead of floating above the composer. On the
-  desktop it is part of the view's footer Column, beside the waiting bubble, so both stay in
-  `contentHeight` and neither is covered.
-
-### Changed — one advisor card, no popup
-
-- **The reviews dialog is gone**, on both clients, with the count chip that opened it. A turn
-  can produce a live note *and* a post-turn review, and the card now carries **every note held
-  for the chat** — newest first, de-duplicated, capped at eight — instead of hiding the older
-  ones behind the newest. Dismissing clears the chat's notes; it is a readout, not an inbox.
-- Tapping the card's title jumps to the turn the newest note is about (it was the review's
-  title before; the notes are the card now, so the note carries its own anchor).
-
-### Added — the advisor can speak while the turn is still running
-
-- **A mid-turn review at each step boundary**, on the delta since the last look: what the agent
-  ran, the ask, and an instruction that the turn is STILL RUNNING — so it raises a wrong
-  direction, a destructive step or a claim that does not hold, and says nothing about work that
-  is merely unfinished.
-- **Budgeted per turn: at most three, at least 20 s apart**, cleared when the turn ends. Not
-  caution — one turn in this repo closed 1,637 steps, and a review per step would cost more
-  than the turn it watches.
-- **Its own hidden session** (`advisor-live:<endpoint>`), so a live review can never take the
-  side-channel slot from the post-turn review, which is the authoritative read of the finished
-  turn.
-- **The core remembers what was already said this turn** (by note fingerprint) and drops
-  repeats: each review runs on a truncated session and cannot see its own earlier notes.
-- **A live note anchors to the row that exists now** — in both clients — so tapping it lands on
-  the turn in flight rather than the previous turn's end.
-- No interrupting and no waking a finished turn: a `blocker` is a note to the reader, because we
-  are a client and the alternatives (steering the running turn on a model's say-so, or
-  re-entering a finished one) are worse. `docs/ADVISOR.md` says so explicitly.
 
 ### Added — the advisor reads the project's review priorities
 
@@ -217,24 +158,6 @@ All notable changes to Grouse are recorded here. The format is based on
   `mimo-v2.6-pro` arrived, and a one-word "test" turn wiped it before it was ever read.
   Reviews now accumulate (twenty per chat) and dismissing retires **one**, so the previous
   review becomes the card instead of the whole history disappearing.
-
-### Changed — the advisor lives on screen in a dev chat, and its reviews are tappable
-
-- **A dev chat always shows the advisor card**, whatever its state: the review, or `On. It
-  reviews each turn that did work…`, or `Off. Settings → Dev …`. A card that only existed
-  once a review had landed made a working advisor indistinguishable from a broken one — the
-  review races the reader (10–40 s) and "nothing material" is silent by design, so a dozen
-  real reviews could go by with nothing ever seen (2026-11-30).
-- **Reviews collect in a dialog.** The card holds the newest; the count chip beside its title
-  (e.g. `4`) opens every review held for this chat, newest first, with the time each arrived.
-  Twenty are kept per chat; a chat's next turn retires them, and dismissing one drops them.
-- **Tapping a review scrolls the chat to the turn it advises.** Every review is stored with
-  the transcript row its turn ended on (captured when the run ended, since the review only
-  arrives later), so the jump lands on the actual turn instead of describing it. Following is
-  dropped first, or the follower would pull the view straight back to the bottom.
-- **The app's turn log now stamps the running build** (`app: grouse 0.3.x (NNN)`) at startup.
-  There is no About screen, several sideloads ship a day, and "which build is installed" was
-  unanswerable from the app.
 
 ### Fixed — a review waits for its own chat instead of being thrown away
 

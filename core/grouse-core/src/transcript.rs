@@ -1375,15 +1375,11 @@ impl TranscriptStore {
         files: Vec<crate::attachments::UploadedFile>,
         images: Vec<String>,
     ) {
-        self.echo_prompt_as("user", text, attachments, files, images);
+        self.echo_prompt_as(text, attachments, files, images);
     }
 
-    /// The same echo under another role. Only the advisor's follow-up uses it: that prompt is
-    /// OUR text asking the agent to answer the notes above, and drawing it as a user message
-    /// made it look as though the user had typed the review (docs/ADVISOR.md).
-    pub fn echo_prompt_as(
+    fn echo_prompt_as(
         &self,
-        role: &str,
         text: &str,
         attachments: u32,
         files: Vec<crate::attachments::UploadedFile>,
@@ -1415,7 +1411,7 @@ impl TranscriptStore {
             st.bubbles.push(Bubble::Text {
                 id: String::new(),
                 uid,
-                role: role.to_string(),
+                role: "user".to_string(),
                 text: text.to_string(),
                 detail: String::new(),
                 thought: false,

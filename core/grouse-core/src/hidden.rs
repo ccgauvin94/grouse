@@ -447,12 +447,6 @@ impl Core {
         // dev chat of prose turns produced no review at all — 2026-11-30). "nothing
         // material" keeps the quiet turns quiet, which is the silence rule's job, not a
         // gate's.
-        // A follow-up turn is the agent answering the advisor: reviewing it would start the
-        // next follow-up, and the chat would take turns with itself forever.
-        if self.inner.state.lock().advisor_followup.remove(&key) {
-            self.note(format!("advisor {key}: this turn IS the follow-up — not reviewing it"));
-            return;
-        }
         if !enabled || !is_dev {
             return;
         }
@@ -635,65 +629,44 @@ impl Core {
         for note in &wire {
             self.store_for(&key).push_advisor_note(&note.severity, &note.text);
         }
-        // The listener event stays for clients that want the batch (and for the log), and the
-        // agent gets one new turn to answer the notes.
+        // The listener event stays for clients that want the batch (and for the log); the notes
+        // are also held for the chat's next prompt, which is where the agent sees them.
         self.inner.listener.on_advisor_report(key.clone(), wire.clone());
-        self.maybe_follow_up(&owner, &key, &wire);
+        self.queue_advisor_notes(&key, &wire);
     }
 
-    /// Give the notes to the AGENT as one new turn, not as a system prompt.
+    /// Hold the notes for the chat's NEXT prompt (docs/ADVISOR.md, "the agent sees the notes").
     ///
-    /// A system-prompt extra is re-sent on every inference until it is replaced, so the agent
-    /// would keep re-reading old advice forever and nothing would ever act on it. One new turn
-    /// does what the review is for: the agent reads the notes, fixes what it agrees with, and
-    /// says why where it does not — and the exchange lands in the transcript where the user can
-    /// see it (docs/ADVISOR.md, "the agent reads the notes").
+    /// The agent is shown them as a one-turn system-prompt extra at send time
+    /// (`Core::attach_advisor_notes`), never as a fabricated user message and never as a turn of
+    /// its own: a `session/prompt` is always a user turn, and spending one to deliver advice
+    /// costs a full inference and puts our words in the person's mouth.
     ///
-    /// Exactly one follow-up per reviewed turn, and the follow-up turn is never reviewed
-    /// itself, or a chat with a cautious advisor would talk to itself forever.
-    fn maybe_follow_up(
-        &self,
-        owner: &Arc<dyn crate::session::ChatEndpoint>,
-        key: &str,
-        notes: &[crate::AdvisorNote],
-    ) {
-        // Nits are not worth a turn, and a review with nothing but nits is a quiet review.
-        let pressed = notes
-            .iter()
-            .any(|note| note.severity.eq_ignore_ascii_case("blocker") || note.severity.eq_ignore_ascii_case("concern"));
-        if !pressed {
+    /// Merged, not replaced: a review can land AFTER the user has already sent the next turn, so
+    /// two unread sets can exist at once. Same guard as the review itself — a repeat is dropped
+    /// by fingerprint, and the whole carry is capped.
+    fn queue_advisor_notes(&self, key: &str, notes: &[crate::AdvisorNote]) {
+        if notes.is_empty() {
             return;
         }
-        {
-            let mut state = self.inner.state.lock();
-            if state.advisor_followup.contains(key) {
-                return;
-            }
-            state.advisor_followup.insert(key.to_string());
-        }
-        let mut text = String::from(
-            "Your advisor reviewed the last turn (a second model's notes on your work; weigh \
-them — advice, not orders):\n",
-        );
+        let mut state = self.inner.state.lock();
+        let held = state.advisor_notes.entry(key.to_string()).or_default();
         for note in notes {
-            text.push_str(&format!("- [{}] {}\n", note.severity, note.text));
+            let print = crate::advisor::fingerprint(&note.text);
+            if held
+                .iter()
+                .any(|have| crate::advisor::fingerprint(&have.text) == print)
+            {
+                continue;
+            }
+            if held.len() >= crate::advisor::MAX_NOTES {
+                break;
+            }
+            held.push(note.clone());
         }
-        text.push_str(
-            "\nIf any of that is right, fix it now and say briefly what you changed. If none of \
-it is, say why — do not repeat your previous answer.\n",
-        );
-        self.note(format!(
-            "advisor {key}: following up in one new turn ({} notes)",
-            notes.len()
-        ));
-        self.spawn_prompt(
-            owner.clone(),
-            key.to_string(),
-            Prompt {
-                blocks: vec![PromptBlock::Text { text }],
-            },
-            Vec::new(),
-        );
+        let total = held.len();
+        drop(state);
+        self.note(format!("advisor {key}: {total} notes held for the next turn"));
     }
 
     /// Ask the model for a one-line label per tool run of the turn that just
