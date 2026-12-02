@@ -18,8 +18,6 @@
 
 /// How many of a chat's advisor reviews are kept for the popup. A dev chat can review every
 /// turn; the newest twenty are what anyone would read back.
-constexpr int kMaxAdvisorReviews = 20;
-
 /// How many notes one band shows. A turn's live notes plus its review can be a handful; past
 /// this the card is taller than the composer it sits above.
 constexpr int kMaxAdvisorNotes = 8;
@@ -1455,108 +1453,12 @@ void Manager::coreOnConfig(const QString &json)
 
 void Manager::coreOnAdvisorReport(const QString &sid, const QString &notesJson)
 {
-    // A review is about the TURN, not the chat: it is never put in the transcript, or it
-    // would be replayed into the conversation and sent back to the model as history —
-    // the advisor would end up reviewing itself. It is HELD per chat (a review takes
-    // 10–40 s, so it often lands after the reader has moved on) and carries the item its
-    // turn ended on, which is what a tap on it scrolls back to.
-    //
-    // The payload is an array of {severity, text} (docs/ADVISOR.md): the core has already
-    // dropped acknowledgements, repeats and the seventh note, and the severity is what the
-    // band colours by.
-    AdvisorReview review;
-    const QJsonArray parsed = QJsonDocument::fromJson(notesJson.toUtf8()).array();
-    for (const QJsonValue &value : parsed) {
-        const QJsonObject note = value.toObject();
-        const QString text = note.value(QStringLiteral("text")).toString().trimmed();
-        if (text.isEmpty())
-            continue;
-        review.notes.append(qMakePair(note.value(QStringLiteral("severity")).toString(), text));
-    }
-    if (review.notes.isEmpty())
-        return;
-    // A review can arrive WHILE the turn runs (the live advisor, docs/ADVISOR.md phase 4): its
-    // subject is the turn in flight, so the anchor is the newest row now rather than the row
-    // the last FINISHED turn ended on.
-    const bool live = !m_activeRunIds.value(sid).isEmpty() || !m_activeRunId.isEmpty();
-    review.anchor = live && m_messageModel ? m_messageModel->lastId()
-                                           : m_advisorAnchors.value(sid);
-    review.at = QDateTime::currentMSecsSinceEpoch();
-    QVector<AdvisorReview> &held = m_advisorReviews[sid];
-    held.prepend(review);
-    while (held.size() > kMaxAdvisorReviews)
-        held.removeLast();
-    emit advisorReviewsChanged();
-}
-
-QVariantList Manager::advisorReviews() const
-{
-    QVariantList out;
-    if (m_currentSessionId.isEmpty())
-        return out;
-    const QVector<AdvisorReview> held = m_advisorReviews.value(m_currentSessionId);
-    out.reserve(held.size());
-    for (const AdvisorReview &review : held) {
-        QVariantList notes;
-        for (const auto &[severity, text] : review.notes) {
-            QVariantMap note;
-            note.insert(QStringLiteral("severity"), severity);
-            note.insert(QStringLiteral("text"), text);
-            notes.append(note);
-        }
-        QVariantMap row;
-        row.insert(QStringLiteral("notes"), notes);
-        row.insert(QStringLiteral("anchor"), review.anchor);
-        row.insert(QStringLiteral("at"), review.at);
-        out.append(row);
-    }
-    return out;
-}
-
-QVariantList Manager::advisorNotes() const
-{
-    QVariantList out;
-    if (m_currentSessionId.isEmpty())
-        return out;
-    QSet<QString> seen;
-    for (const AdvisorReview &review : m_advisorReviews.value(m_currentSessionId)) {
-        for (const auto &[severity, text] : review.notes) {
-            const QString key = severity + QChar(0) + text;
-            if (seen.contains(key))
-                continue;
-            seen.insert(key);
-            QVariantMap note;
-            note.insert(QStringLiteral("severity"), severity);
-            note.insert(QStringLiteral("text"), text);
-            // Each note carries its own turn, so a tap lands on the turn it is about.
-            note.insert(QStringLiteral("anchor"), review.anchor);
-            note.insert(QStringLiteral("at"), review.at);
-            out.append(note);
-            if (out.size() >= kMaxAdvisorNotes)
-                return out;
-        }
-    }
-    return out;
-}
-
-void Manager::dismissAdvisorReviews()
-{
-    if (m_currentSessionId.isEmpty())
-        return;
-    if (m_advisorReviews.remove(m_currentSessionId) > 0)
-        emit advisorReviewsChanged();
-}
-
-int Manager::advisorRowAt(int index)
-{
-    if (m_currentSessionId.isEmpty() || !m_messageModel)
-        return -1;
-    // Indexed against the FLAT list the band draws (`advisorNotes`), not per review: the band
-    // is one card of notes now, so a tap names a note, and the note names its turn.
-    const QVariantList notes = advisorNotes();
-    if (index < 0 || index >= notes.size())
-        return -1;
-    return m_messageModel->rowForId(notes.at(index).toMap().value(QStringLiteral("anchor")).toString());
+    // Rows, not a panel: the core emits each note as an `ItemKind::Advisor` item, so there is
+    // nothing to store or draw here. Keep the line for the batch — it names the chat and the
+    // severities, which is the only place a delivery problem shows up.
+    const int count = QJsonDocument::fromJson(notesJson.toUtf8()).array().size();
+    if (count > 0)
+        qInfo().noquote() << "advisor:" << count << "notes for" << sid;
 }
 
 QVariantMap Manager::parsePermissionRequest(const QString &json)

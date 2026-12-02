@@ -137,6 +137,10 @@ enum Bubble {
         uid: String,
         role: String,
         text: String,
+        /// Advisor rows only (`role == "advisor"`): the severity tag, carried to the clients
+        /// as `Item::detail`. Empty on every other text row — which is why it lives here rather
+        /// than in a new bubble type: an advisor note IS a text row, it just wears a badge.
+        detail: String,
         thought: bool,
         /// Transcript position (see `Item::seq`).
         seq: u32,
@@ -216,6 +220,7 @@ impl Bubble {
                 uid,
                 role,
                 text,
+                detail,
                 seq,
                 created,
                 attachments,
@@ -229,8 +234,10 @@ impl Bubble {
                     "user" => ItemKind::User,
                     "thought" => ItemKind::Thought,
                     "error" => ItemKind::Error,
+                    "advisor" => ItemKind::Advisor,
                     _ => ItemKind::Agent,
                 },
+                detail: detail.clone(),
                 text: text.clone(),
                 seq: *seq,
                 created: *created,
@@ -867,7 +874,8 @@ fn call_to_row(c: &ToolCall) -> ToolRow {
 /// toolgroup (nothing to draw).
 fn bubble_from_item(it: &Item) -> Option<Bubble> {
     match it.kind {
-        ItemKind::User | ItemKind::Agent | ItemKind::Thought | ItemKind::Error => {
+        ItemKind::User | ItemKind::Agent | ItemKind::Thought | ItemKind::Error
+        | ItemKind::Advisor => {
             // A whitespace-only agent/thought item is goose's "\n\n" between
             // tool calls (see `append_chunk`): dropping it keeps a cache paint
             // or a replay from re-creating an empty bubble.
@@ -878,6 +886,7 @@ fn bubble_from_item(it: &Item) -> Option<Bubble> {
                 ItemKind::User => "user",
                 ItemKind::Thought => "thought",
                 ItemKind::Error => "error",
+                ItemKind::Advisor => "advisor",
                 _ => "agent",
             };
             // The server's own id travels separately now, so a cached row keeps
@@ -900,6 +909,7 @@ fn bubble_from_item(it: &Item) -> Option<Bubble> {
                 // timeline after a reopen.
                 created: it.created,
                 text: it.text.clone(),
+                detail: it.detail.clone(),
                 thought: matches!(it.kind, ItemKind::Thought),
                 seq: it.seq,
                 attachments: it.attachments,
@@ -1238,6 +1248,7 @@ impl TranscriptStore {
                     uid,
                     role: role.to_string(),
                     text: opening,
+                    detail: String::new(),
                     thought,
                     seq,
                     created,
@@ -1392,6 +1403,7 @@ impl TranscriptStore {
                 uid,
                 role: "user".to_string(),
                 text: text.to_string(),
+                detail: String::new(),
                 thought: false,
                 seq,
                 // A prompt we echo ourselves has no server stamp yet; the replayed
@@ -1412,6 +1424,45 @@ impl TranscriptStore {
             ops
         };
         self.emit_ops(ops);
+    }
+
+    /// Append one advisor note as a ROW in this chat's stream (docs/ADVISOR.md).
+    ///
+    /// It is a `Bubble::Text` with `role = "advisor"` and the severity in `detail`, which means
+    /// it goes out as an ordinary `Upsert` item — the same path a thought or a tool call takes —
+    /// so every client draws it inline in the order it arrived with nothing new to learn. It is
+    /// not persisted as transcript by the SERVER (the note never leaves this client), so a replay
+    /// cannot resurrect an old one; the cache keeps it like any other row until the chat reloads.
+    pub fn push_advisor_note(&self, severity: &str, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let item = {
+            let mut st = self.state.lock();
+            // A note lands after the reply it is about: close the open stream so the next
+            // assistant chunk opens a NEW bubble instead of appending into the note.
+            st.stream_idx = None;
+            let uid = st.new_uid();
+            let seq = st.new_seq();
+            st.bubbles.push(Bubble::Text {
+                id: String::new(),
+                uid,
+                role: "advisor".to_string(),
+                text: text.to_string(),
+                detail: severity.to_string(),
+                thought: false,
+                seq,
+                created: 0,
+                attachments: 0,
+                files: Vec::new(),
+                images: Vec::new(),
+            });
+            st.trim();
+            let idx = st.bubbles.len().saturating_sub(1);
+            st.bubbles[idx].item()
+        };
+        self.emit_ops(vec![TranscriptOp::Upsert { item }]);
     }
 
     /// A thought from a `session/load` replay. goose re-sends the reasoning trail
@@ -2627,13 +2678,13 @@ impl TranscriptStore {
                         uid,
                         role: m.role.clone(),
                         text: m.content.clone(),
+                        detail: String::new(),
                         thought: m.role == "thought",
                         seq,
                         created: 0,
                         attachments: 0,
                         files: Vec::new(),
                         images: Vec::new(),
-                        
                     });
                 }
             }

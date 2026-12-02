@@ -310,6 +310,8 @@ unit_enum_surface!(
     McpApp,
     File,
     Error,
+    // Appended, never reordered: the ids are the parity ledger's primary keys.
+    Advisor,
 );
 
 /// Every [`crate::CoreListener`] callback, in trait order.
@@ -488,7 +490,7 @@ mod tests {
             (FILE_EVENT_VARIANTS, 3),
             (FILE_EVENT_FIELDS, 2),
             (TRANSCRIPT_OPS, 6),
-            (ITEM_KINDS, 9),
+            (ITEM_KINDS, 10),
             (LISTENER_EVENTS, 24),
             (LISTENER_SIGNATURES, 24),
             (UNSTABLE_LISTENER_SIGNATURES, 24),

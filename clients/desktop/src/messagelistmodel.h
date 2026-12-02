@@ -51,6 +51,10 @@ public:
         ExpandedRole,      // "expanded" — per-row UI state kept in the model so it
                            //              survives delegate recycling AND the row
                            //              shifting (thinking bubble, tool chip)
+        AdvisorSeverityRole, // "advisorSeverity" — `blocker`/`concern`/`nit` on an advisor row
+                           //              (`role == "advisor"`), empty everywhere else. Appended
+                           //              LAST: the enum's order is part of the vtable the
+                           //              delegate reads.
     };
 
     explicit MessageListModel(QObject *parent = nullptr);

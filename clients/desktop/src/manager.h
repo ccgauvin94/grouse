@@ -100,11 +100,8 @@ class Manager : public QObject
     /// not transcript — a second opinion about a turn, shown beside it, never replayed into
     /// the conversation. Held per chat and never cleared by a new turn: a review takes 10–40 s
     /// to arrive, so a send used to delete the review the turn had just earned (2026-11-30).
-    Q_PROPERTY(QVariantList advisorReviews READ advisorReviews NOTIFY advisorReviewsChanged)
-    /// Every note held for the CURRENT chat, newest first, de-duplicated and capped: what the
-    /// band draws. A turn can produce a live note AND a post-turn review, and the band is the
-    /// only surface now, so it shows the union instead of hiding the older ones.
-    Q_PROPERTY(QVariantList advisorNotes READ advisorNotes NOTIFY advisorReviewsChanged)
+    // Advisor notes are ROWS in the transcript (docs/ADVISOR.md): the core emits them as
+    // `ItemKind::Advisor` items, so there is no list to publish here and no band to draw.
     // Outbound image rescale (CONTRACT §8.1). Default ON; persisted in QSettings
     // and pushed into the core on Ready + on toggle.
     Q_PROPERTY(bool rescaleImages READ rescaleImages WRITE setRescaleImages NOTIFY settingsChanged)
@@ -234,12 +231,7 @@ public:
     bool runSummaries() const;
     bool advisor() const;
     void setAdvisor(bool v);
-    QVariantList advisorReviews() const;
-    QVariantList advisorNotes() const;
-    /// Retire every note held for the chat: the band is a readout, not an inbox.
-    Q_INVOKABLE void dismissAdvisorReviews();
-    /// The transcript row for reviewer `index` (−1 when its turn is no longer on screen).
-    Q_INVOKABLE int advisorRowAt(int index);
+
     bool rescaleImages() const;
     bool debugTools() const;
     QString workingDir() const;
@@ -597,19 +589,7 @@ public:
     bool compacting() const { return m_compacting; }
     QString compactionStatus() const { return m_compactionStatus; }
     bool devChat() const;
-    /// One review: its notes (severity, text), the transcript item its turn ended on (so a
-    /// tap can take the reader back there), and when it arrived.
-    struct AdvisorReview {
-        QVector<QPair<QString, QString>> notes;
-        QString anchor;
-        qint64 at = 0;
-    };
-    /// Per chat, newest first. Reviews are per chat because a review that lands while the
-    /// reader is in another chat has to be waiting when they come back.
-    QHash<QString, QVector<AdvisorReview>> m_advisorReviews;
-    /// The last transcript item each chat's most recent turn produced. The review arrives
-    /// long after the turn, so it cannot read this for itself at arrival time.
-    QHash<QString, QString> m_advisorAnchors;
+
     int contextUsed() const { return m_contextUsed; }
     int contextSize() const { return m_contextSize; }
     QVariant availableCommands() const { return m_availableCommands; }
@@ -838,8 +818,6 @@ signals:
     void toolsChanged();
     void toolGroupsChanged();
     void activityChanged();
-    /// A review arrived, or one was retired: the band and the dialog re-read the list.
-    void advisorReviewsChanged();
     void contextReportChanged();
     void globalExtensionsChanged();
     void currentSessionChanged();

@@ -73,6 +73,7 @@ fn report(core: &Core, tag: &str, marker: &str) -> usize {
             ItemKind::McpApp => "app",
             ItemKind::File => "file",
             ItemKind::Error => "error",
+            ItemKind::Advisor => "advisor",
         };
         let body: String = it.text.chars().take(90).collect();
         println!("--   {kind} id={} :: {body}", it.id);

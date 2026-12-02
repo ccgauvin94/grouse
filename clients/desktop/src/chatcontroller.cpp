@@ -121,7 +121,6 @@ void ChatController::onError(const QString &text, bool background) { m_manager.o
 void ChatController::notifyTurnFinished() { m_manager.notifyTurnFinished(); }
 void ChatController::refreshActivity() { m_manager.refreshActivity(); }
 void ChatController::finishTail(int lookback) { m_manager.finishTail(lookback); }
-void ChatController::dismissAdvisorReviews() { m_manager.dismissAdvisorReviews(); }
 void ChatController::loadToolCache(const QString &sid) { m_manager.loadToolCache(sid); }
 void ChatController::publishToolGroups() { m_manager.publishToolGroups(); }
 QString ChatController::serverConfigJson() { return CoreApi::serverConfigJson(m_manager); }

@@ -1188,149 +1188,11 @@ Kirigami.Page {
                     // The waiting bubble is an INLINE footer row: it participates in
                     // contentHeight, so positionViewAtEnd reveals the last message and
                     // the bubble together and neither is ever covered.
-                    // One inline block at the end of the stream, holding both end-of-stream
-                    // rows: the advisor's card (about the newest turn, so it scrolls away with
-                    // it — the card no longer floats above the composer) and the waiting bubble.
-                    // A Column keeps both in contentHeight, so positionViewAtEnd reveals them.
-                    footer: Column {
-                        width: ListView.view ? ListView.view.width : 0
-
-                // The dev advisor. In a DEV chat this band is ALWAYS here, whatever its state:
-                // a band that only appeared once a review had landed made a working advisor
-                // indistinguishable from a broken one — the review races the reader (10–40 s) and
-                // "nothing material" is silent by design (2026-11-30). Its text is the state: the
-                // notes, "on", or "off". It is drawn IN the stream (this is the view's footer),
-                // not above the composer, and the agent gets the same notes as a session
-                // system-prompt extra — the review is not left for a human to relay.
-                Rectangle {
-                    id: advisorCard
-                    width: ListView.view ? ListView.view.width : 0
-                    readonly property var notes: Mgr.advisorNotes
-                    readonly property bool showing: Mgr.devChat
-                    visible: showing
-                    implicitHeight: showing ? advisorCol.implicitHeight + Kirigami.Units.smallSpacing * 2 : 0
-                    color: Kirigami.Theme.alternateBackgroundColor
-
-                    /// Take the transcript to the turn a review advises. −1 means that turn is no
-                    /// longer in the window (older than what is loaded), so nothing moves.
-                    function jumpToNote(index) {
-                        const row = Mgr.advisorRowAt(index)
-                        if (row >= 0)
-                            list.positionViewAtIndex(row, ListView.Center)
-                    }
-
-                    // A left accent, not a border: the band's top edge is shared with the
-                    // transcript and a full border reads as yet another divider.
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        width: 3
-                        color: Kirigami.Theme.highlightColor
-                    }
-
-                    ColumnLayout {
-                        id: advisorCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: Kirigami.Units.largeSpacing
-                        anchors.rightMargin: Kirigami.Units.smallSpacing
-                        anchors.topMargin: Kirigami.Units.smallSpacing
-                        spacing: Kirigami.Units.smallSpacing
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            Kirigami.Icon {
-                                source: "document-edit-verify"
-                                color: Kirigami.Theme.highlightColor
-                                implicitWidth: Kirigami.Units.iconSizes.small
-                                implicitHeight: Kirigami.Units.iconSizes.small
-                            }
-                            Controls.Label {
-                                text: qsTr("Advisor")
-                                font.bold: true
-                                font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
-                                renderType: Text.NativeRendering
-                                Layout.fillWidth: true
-                                // The review names the turn it advises; the title is the jump target.
-                                // Not the text itself: that stays selectable, and a tap there is a
-                                // selection gesture, not a navigation one.
-                                TapHandler {
-                                    enabled: advisorCard.notes.length > 0
-                                    onTapped: advisorCard.jumpToNote(0)
-                                }
-                            }
-                            Controls.ToolButton {
-                                visible: advisorCard.notes.length > 0
-                                icon.name: "window-close"
-                                display: Controls.AbstractButton.IconOnly
-                                implicitWidth: Kirigami.Units.iconSizes.small
-                                implicitHeight: Kirigami.Units.iconSizes.small
-                                ToolTip.visible: hovered
-                                ToolTip.text: qsTr("Dismiss this review")
-                                onClicked: Mgr.dismissAdvisorReviews()
-                            }
-                        }
-                        // The notes, each with its severity: `blocker` is the line to act on first, so
-                        // the badge is what the eye sorts by. Scrollable and capped — six notes must not
-                        // push the composer off the screen.
-                        Controls.ScrollView {
-                            Layout.fillWidth: true
-                            visible: advisorCard.notes.length > 0
-                            Layout.preferredHeight: Math.min(advisorNotes.implicitHeight,
-                                                             Kirigami.Units.gridUnit * 9)
-                            clip: true
-
-                            ColumnLayout {
-                                id: advisorNotes
-                                width: advisorCard.width - Kirigami.Units.largeSpacing * 2
-                                spacing: 2
-                                Repeater {
-                                    model: advisorCard.notes
-                                    delegate: RowLayout {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        spacing: Kirigami.Units.smallSpacing
-                                        Controls.Label {
-                                            text: String(modelData.severity || "").toUpperCase()
-                                            font.bold: true
-                                            font.pixelSize: Math.max(9, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.75))
-                                            color: modelData.severity === "blocker"
-                                                   ? Kirigami.Theme.negativeTextColor
-                                                   : modelData.severity === "nit"
-                                                     ? Kirigami.Theme.disabledTextColor
-                                                     : Kirigami.Theme.highlightColor
-                                            Layout.preferredWidth: Kirigami.Units.gridUnit * 3
-                                            renderType: Text.NativeRendering
-                                        }
-                                        Controls.Label {
-                                            text: modelData.text
-                                            wrapMode: Text.Wrap
-                                            Layout.fillWidth: true
-                                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Controls.Label {
-                            Layout.fillWidth: true
-                            visible: advisorCard.notes.length === 0
-                            wrapMode: Text.Wrap
-                            color: Kirigami.Theme.disabledTextColor
-                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
-                            text: Mgr.advisor
-                                  ? qsTr("On. It reviews each turn that did work — files touched, commands run. A turn that only talks has nothing to review.")
-                                  : qsTr("Off. Settings → Dev → \"Review each dev turn with an advisor\" adds a second opinion after each turn here.")
-                        }
-                    }
-                }
-
-                // The waiting bubble: the same inline row it has always been, now the second
-                // child of this footer so the advisor card sits above it rather than covering it.
-                Rectangle {
+                    // The waiting bubble is an INLINE footer row: it participates in
+                    // contentHeight, so positionViewAtEnd reveals the last message and the
+                    // bubble together and neither is ever covered. (The advisor's notes are
+                    // ordinary ROWS in the stream, not a card down here — docs/ADVISOR.md.)
+                    footer: Rectangle {
                                 visible: Mgr.prompting
                                 width: ListView.view ? ListView.view.width : 0
                                 height: visible ? waitRow.implicitHeight + Kirigami.Units.smallSpacing : 0
@@ -1377,7 +1239,6 @@ Kirigami.Page {
                                     }
                                 }
                             }
-                    }
 
                     // Inline delegate (a separate-file delegate loses the `model`
                     // context for root-object bindings; inline works). Reads role names
@@ -1423,6 +1284,10 @@ Kirigami.Page {
                         readonly property bool isToolGroup: mdel.messageRole === "toolgroup"
                         readonly property bool isThought: mdel.messageRole === "thought"
                         readonly property bool isError: mdel.messageRole === "error"
+                        // The dev advisor's note: an ordinary row in the stream, badged by
+                        // severity (docs/ADVISOR.md).
+                        readonly property bool isAdvisor: mdel.messageRole === "advisor"
+                        readonly property string advisorSeverity: model.advisorSeverity || ""
                         readonly property bool isChart: mdel.messageRole === "chart"
                         readonly property bool isMcpApp: mdel.messageRole === "mcpapp"
                         // A file the SERVER shared: the row is a reference, and the card
@@ -1521,6 +1386,7 @@ Kirigami.Page {
                              : mdel.isMcpApp ? mcpAppChip.implicitHeight
                              : mdel.isFile ? (mdel.inlineFileImage ? imageCard.implicitHeight
                                                                    : fileCard.implicitHeight)
+                             : mdel.isAdvisor ? advisorRow.implicitHeight
                              : errorBanner.implicitHeight
 
                         // The selectable bubble text under the cursor (user or agent).
@@ -2400,6 +2266,65 @@ Row {
 
                         // ---------------- error banner ----------------
                         Rectangle {
+                            // The dev advisor's note, drawn like any other row and marked by a
+                            // severity gutter + the word "Advisor" — nothing else special.
+                            Rectangle {
+                                id: advisorRow
+                                visible: mdel.isAdvisor
+                                anchors.top: parent.top
+                                anchors.left: parent.left
+                                anchors.leftMargin: mdel.gap
+                                anchors.right: parent.right
+                                anchors.rightMargin: mdel.gap + mdel.scrollbarReserve
+                                implicitHeight: advRow.implicitHeight + Kirigami.Units.smallSpacing * 2
+                                radius: 6
+                                color: Kirigami.Theme.alternateBackgroundColor
+
+                                RowLayout {
+                                    id: advRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: Kirigami.Units.smallSpacing
+                                    spacing: Kirigami.Units.smallSpacing
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 3
+                                        Layout.fillHeight: true
+                                        radius: 2
+                                        color: mdel.advisorSeverity === "blocker"
+                                               ? Kirigami.Theme.negativeTextColor
+                                               : mdel.advisorSeverity === "nit"
+                                                 ? Kirigami.Theme.disabledTextColor
+                                                 : Kirigami.Theme.highlightColor
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Controls.Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Advisor") +
+                                                  (mdel.advisorSeverity.length > 0
+                                                   ? " · " + mdel.advisorSeverity.toUpperCase() : "")
+                                            font.bold: true
+                                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.85))
+                                            color: mdel.advisorSeverity === "blocker"
+                                                   ? Kirigami.Theme.negativeTextColor
+                                                   : Kirigami.Theme.highlightColor
+                                            renderType: Text.NativeRendering
+                                        }
+                                        Controls.Label {
+                                            Layout.fillWidth: true
+                                            text: mdel.messageText
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                                            color: Kirigami.Theme.textColor
+                                        }
+                                    }
+                                }
+                            }
+
                             id: errorBanner
                             visible: mdel.isError
                             anchors.top: parent.top

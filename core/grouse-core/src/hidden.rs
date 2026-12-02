@@ -625,7 +625,14 @@ impl Core {
                 text: note.text,
             })
             .collect();
-        // The reader gets the card, AND the agent gets one new turn to answer the notes.
+        // A note is a ROW in the chat's stream, emitted through the store like a thought or a
+        // tool call — that is what "inline" means, and it is the same signal every client
+        // already renders.
+        for note in &wire {
+            self.store_for(&key).push_advisor_note(&note.severity, &note.text);
+        }
+        // The listener event stays for clients that want the batch (and for the log), and the
+        // agent gets one new turn to answer the notes.
         self.inner.listener.on_advisor_report(key.clone(), wire.clone());
         self.maybe_follow_up(&owner, &key, &wire);
     }
@@ -847,9 +854,12 @@ it is, say why — do not repeat your previous answer.\n",
                 text: note.text,
             })
             .collect();
-        // A LIVE note is for the reader only. Waking the agent mid-turn would inject advice into
-        // work that is still moving, on a model's say-so — the post-turn review is where the
-        // agent gets its new turn (docs/ADVISOR.md).
+        // A LIVE note is a row in the stream like the others (that IS the delivery), but it does
+        // not wake the agent: injecting advice into work that is still moving, on a model's
+        // say-so, is the thing the post-turn review exists to do instead.
+        for note in &wire_notes {
+            self.store_for(&key).push_advisor_note(&note.severity, &note.text);
+        }
         self.inner.listener.on_advisor_report(key, wire_notes);
         fingerprints
     }

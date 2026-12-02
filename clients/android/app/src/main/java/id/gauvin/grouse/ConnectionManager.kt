@@ -589,31 +589,12 @@ class ConnectionManager private constructor(context: Context) {
             sessionId: String,
             notes: List<uniffi.grouse_core.AdvisorNote>,
         ) {
-            // A note is a ROW IN THE STREAM, like any other message and in the order it arrived:
-            // "inline" means you read it where it happened, not in a panel that follows you.
-            // `role = "advisor"` is what makes the bubble draw it differently (the small badge),
-            // and the row never goes near the wire — the transcript this app shows is local, and
-            // the model gets its own copy through the advisor's follow-up turn.
+            // The ROWS arrive as transcript items (`ItemKind.ADVISOR`) — the same path a thought
+            // or a tool call takes, which is what makes them inline and keeps them in the store
+            // for a chat that is not on screen. This callback is the batch, for the log only.
             if (notes.isEmpty()) return
             val marks = notes.joinToString(",") { it.severity }
-            val mapped = notes.map { AdvisorNote(it.severity, it.text) }
-            main.post {
-                noteApp("app: advisor ${notes.size} notes [$marks] for $sessionId")
-                if (sessionId == currentSession.value) {
-                    mapped.forEach { note ->
-                        messages.add(
-                            ChatMessage(
-                                role = "advisor",
-                                text = note.text,
-                                advisorSeverity = note.severity,
-                            ),
-                        )
-                    }
-                } else {
-                    // Not on screen: it joins that chat's stream the moment it is opened.
-                    pendingAdvisorNotes.getOrPut(sessionId) { mutableListOf() }.addAll(mapped)
-                }
-            }
+            noteApp("app: advisor ${notes.size} notes [$marks] for $sessionId")
         }
         override fun onFile(event: uniffi.grouse_core.FileEvent) {
             // The core now stamps every file event with the requesting session, so
@@ -1391,9 +1372,7 @@ class ConnectionManager private constructor(context: Context) {
      *  docs/ADVISOR.md). */
     data class AdvisorNote(val severity: String, val text: String)
 
-    /** Notes that arrived while their chat was NOT on screen: they join that chat's stream the
-     *  moment it is opened, so a review is never lost to a chat switch. */
-    private val pendingAdvisorNotes = mutableMapOf<String, MutableList<AdvisorNote>>()
+
 
 
     /** Outbound image rescale (CONTRACT §8.1). Core policy, app toggle. */
@@ -1920,11 +1899,7 @@ class ConnectionManager private constructor(context: Context) {
         // turn still running in the chat you left is neither steered nor cleared.
         resetTurnRouting(sessionId)
         messages.clear(); lastSessionId = sessionId; currentSession.value = sessionId
-        // Notes that arrived while this chat was in the background join the stream now, in the
-        // order they were raised, so a reviewer never loses to a chat switch.
-        pendingAdvisorNotes.remove(sessionId)?.forEach { note ->
-            messages.add(ChatMessage(role = "advisor", text = note.text, advisorSeverity = note.severity))
-        }
+
         voiceChatChanged()
         resetContextUsage()
         // A new tap supersedes any earlier failure notice.
@@ -3902,6 +3877,12 @@ class ConnectionManager private constructor(context: Context) {
             status = item.status, output = item.output, id = appIdFor(item.id),
             summary = item.summary, stepThought = item.thought, stepId = item.id,
             steps = item.steps, seq = item.seq.toInt()))
+        // The dev advisor's note: a row in the stream like a thought or a tool call, with its
+        // severity in `detail`. Nothing is synthesized client-side any more — the core emits the
+        // item, so a background chat keeps its notes in the store until it is opened.
+        ItemKind.ADVISOR -> listOf(item.id to ChatMessage(
+            "advisor", item.text, detail = item.detail,
+            advisorSeverity = item.detail, id = appIdFor(item.id), seq = item.seq.toInt()))
         ItemKind.USER, ItemKind.THOUGHT, ItemKind.ERROR, ItemKind.AGENT -> {
             // The core carries the pixels now (Item::images, data URIs): the
             // row itself is authoritative, and the text-matching pixel queue

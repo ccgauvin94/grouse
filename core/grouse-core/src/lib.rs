@@ -260,6 +260,11 @@ pub enum ItemKind {
     /// stay small (see `attachments::SharedFile`).
     File,
     Error,
+    /// One note from the dev-chat advisor (docs/ADVISOR.md): a text row that wears a severity
+    /// badge (`Item::detail`). It is an ordinary row in the stream — the same path a thought or
+    /// a tool call takes — and it is NOT transcript in the sense that matters: the server never
+    /// stores it, so a replay does not resurrect it.
+    Advisor,
 }
 
 /// One tool call inside a [`ItemKind::ToolGroup`] item.

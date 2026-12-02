@@ -172,7 +172,8 @@ private:
     void notifyTurnFinished();
     void refreshActivity();
     void finishTail(int lookback = 4);
-    void dismissAdvisorReviews();
+    /// The chat this controller has open (empty when none).
+    QString openedSessionId() const { return m_currentSessionId; }
     void loadToolCache(const QString &sessionId);
     void publishToolGroups();
     QString sessionPeerLabel(const QString &sessionId) const;

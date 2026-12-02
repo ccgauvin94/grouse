@@ -8637,7 +8637,14 @@ enum class ItemKind {
      * stay small (see `attachments::SharedFile`).
      */
     FILE,
-    ERROR;
+    ERROR,
+    /**
+     * One note from the dev-chat advisor (docs/ADVISOR.md): a text row that wears a severity
+     * badge (`Item::detail`). It is an ordinary row in the stream — the same path a thought or
+     * a tool call takes — and it is NOT transcript in the sense that matters: the server never
+     * stores it, so a replay does not resurrect it.
+     */
+    ADVISOR;
 
     
 

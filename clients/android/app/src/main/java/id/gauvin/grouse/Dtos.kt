@@ -390,6 +390,8 @@ internal fun itemRole(kind: uniffi.grouse_core.ItemKind): String = when (kind) {
     uniffi.grouse_core.ItemKind.FILE -> "file"
     uniffi.grouse_core.ItemKind.CHART -> "chart"
     uniffi.grouse_core.ItemKind.MCP_APP -> "mcpapp"
+    // The dev advisor's note: its own row, wearing a severity badge (docs/ADVISOR.md).
+    uniffi.grouse_core.ItemKind.ADVISOR -> "advisor"
 }
 
 /** UI-facing event records translated from the grouse-core listeners. Only the shapes the

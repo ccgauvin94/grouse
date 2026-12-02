@@ -6,6 +6,19 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — an advisor note is a transcript ITEM
+
+- **The core emits each note as a row in the chat's stream** (`ItemKind::Advisor`, an ordinary
+  text row whose `detail` carries the severity), through the same path a thought or a tool call
+  takes. That is what makes it inline in both clients, in the order it arrived, and it is why a
+  chat that is not on screen keeps its notes: they live in the core's store, not in a client-side
+  list that a repaint or a chat switch could drop.
+- Both clients render it as a row: a severity gutter, the advisor icon and the severity word,
+  then the note — no card, no panel, no dialog, nothing pinned above the composer.
+- The old client-side plumbing is gone (the app's buffered notes, the desktop's band and its
+  review list). `ui.advisor` evidence moves to the row in each client, and `kind.Advisor` is a
+  new ledger surface.
+
 ### Changed — an advisor note is a message in the stream
 
 - **Each note arrives as its own row in the transcript**, in the order it happened, exactly where

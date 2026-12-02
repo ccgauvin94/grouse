@@ -446,9 +446,12 @@ QVariantMap TranscriptProjection::rowFromItem(const QJsonObject &item)
                            {"appHtml", m_appHtml.value(appKey)},
                            {"toolCallId", id}, {"status", status}, {"seq", seq}};
     }
-    const QString role = kind == QLatin1String("User")     ? QStringLiteral("user")
+    // The dev advisor's note is an ordinary row in the stream with a severity badge
+    // (docs/ADVISOR.md): `role` says what it is, `detail` carries `blocker`/`concern`/`nit`.
+    const QString role = kind == QLatin1String("User")      ? QStringLiteral("user")
                          : kind == QLatin1String("Thought") ? QStringLiteral("thought")
                          : kind == QLatin1String("Error")   ? QStringLiteral("error")
+                         : kind == QLatin1String("Advisor") ? QStringLiteral("advisor")
                                                             : QStringLiteral("agent");
     // The plan sentinel is a SIGNAL, not content: it tells the client a plan is ready to
     // approve, and showing it would read as debris in the reply.

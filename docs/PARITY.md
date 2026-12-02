@@ -183,6 +183,7 @@ excluded = 30
 | `kind.Chart` | yes: ConnectionManager.kt#ItemKind.CHART | yes: src/transcriptprojection.cpp#QLatin1String("Chart") |
 | `kind.McpApp` | yes: ConnectionManager.kt#ItemKind.MCP_APP | yes: src/transcriptprojection.cpp#QLatin1String("McpApp") |
 | `kind.Error` | yes: ConnectionManager.kt#ItemKind.ERROR | yes: src/transcriptprojection.cpp#QLatin1String("Error") |
+| `kind.Advisor` | yes: Dtos.kt#ItemKind.ADVISOR -> "advisor" | yes: src/transcriptprojection.cpp#QLatin1String("Advisor") |
 | `listener.on_status` | yes: ConnectionManager.kt#override fun onStatus | yes: src/corebridge.cpp#cb_on_status |
 | `listener.on_sessions` | yes: ConnectionManager.kt#override fun onSessions | yes: src/corebridge.cpp#cb_on_sessions |
 | `listener.on_item` | yes: ConnectionManager.kt#override fun onItem | yes: src/corebridge.cpp#cb_on_item |
@@ -225,7 +226,7 @@ excluded = 30
 | `ui.chat-stream-markdown` | yes: Bubbles.kt#fun settledParagraphEnd | excluded: the desktop streams the reply as plain text and re-parses rich text once at finalize (ui/ChatPage.qml) — its own answer to the same per-token cost |
 | `ui.tools-sheet-catalog` | yes: ConnectionManager.kt#fun onExtensionCatalog | yes: src/manager.cpp#void Manager::coreOnExtensionCatalog |
 | `ui.dev-mode` | yes: Drawer.kt#ic_dev_mode+ConnectionManager.kt#fun newRoamSession | yes: ui/main.qml#newChatInMode+ui/main.qml#dev-mode-symbolic |
-| `ui.advisor` | yes: ChatScreen.kt#fun AdvisorInStreamRow+SettingsScreens.kt#Review each dev turn | yes: ui/ChatPage.qml#advisorCard+ui/SettingsDialog.qml#advisorBox |
+| `ui.advisor` | yes: ChatScreen.kt#fun AdvisorInStreamRow+SettingsScreens.kt#Review each dev turn | yes: ui/ChatPage.qml#advisorRow+ui/SettingsDialog.qml#advisorBox |
 | `ui.push-reply-target` | yes: Push.kt#validatedPushSession | excluded: desktop notifications are show-only — Notifier::send has no Reply action — so no push id is ever routed into a chat |
 | `ui.push-armed-owner` | excluded: the phone accepts a turn target only when it is a known session and the exact id it armed (validatedPushSession), so no sender-chosen roam label can become a destination | excluded: a single-client desktop announces live turns and never routes a push id to a wire, so no roam owner declaration is used |
 | `ui.roam-card-pin` | excluded: the core pins the saved card on every dial; the phone shows the computed fingerprint but has no pin-view or re-enroll UI, so the getter/enroll/clear calls have no consumer | excluded: ABI 20 exports `grouse_roam_card_pin`/`_pins`/`_enroll`/`_clear` and the desktop resolves all four, but there is still no pin-view or re-enroll screen; the core's dial-time check remains the only enforcement |

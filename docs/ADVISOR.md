@@ -34,7 +34,10 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
   follow-up turn is never reviewed (and its live advisor is silent), and a review with only
   `nit`s costs no turn. A sticky `system_prompt_extras` entry was tried first and rejected: it
   re-sends the advice on every inference, so the agent re-reads it forever and never acts.
-- **Delivery** is a ROW PER NOTE in the stream, in the order the notes arrived — mid-turn notes
+- **Delivery is an ITEM**: each note is `ItemKind::Advisor` in the chat's store — an ordinary
+  text row whose `detail` is the severity — so it reaches every client through the path a
+  thought or a tool call takes, in the order it arrived, and a background chat keeps its notes
+  in the store until it is opened. In the stream, in the order the notes arrived — mid-turn notes
   land mid-turn — badged as the advisor's (severity gutter, icon, "Advisor", severity) and
   otherwise an ordinary message. There is no card, no panel and no anchor. Notes raised for a
   chat that is not on screen join that chat's stream when it is opened. (The desktop still draws
