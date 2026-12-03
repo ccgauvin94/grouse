@@ -21,6 +21,7 @@ the same invariant in five).
 | Normative — architecture | this file (`AGENTS.md`) | how the pieces talk; protocol notes that bite |
 | Normative — core API | `core/CONTRACT.md` | the uniffi interface and its listener/record semantics |
 | Normative — internal seams | `core/grouse-core/INTERNAL.md` | module boundaries and threading inside the core |
+| Audit — non-ACP surface | `docs/NON_STANDARD.md` | what grouse relies on that ACP does not define (the `_goose/unstable` methods, `_meta` keys, custom notifications, and the assumptions behind them) |
 | Normative — generated surface | `core/grouse-core/src/surface.rs` + generated bindings | the authoritative field / op / callback inventory, checked by `scripts/check-parity.py` (a hand-written list in prose can lag; it is not a second source of truth) |
 | Normative — platform | `clients/desktop/AGENTS.md`, `clients/macos/README.md` | toolkit-specific rules |
 | Rationale / design | `docs/TRANSCRIPT_MODEL.md` | why the transcript is an item stream; historical sections are marked ARCHIVE |
