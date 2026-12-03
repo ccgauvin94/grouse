@@ -29,6 +29,8 @@ What is genuinely non-standard, by count:
 | unstable SDK feature gates | 1 (`unstable_elicitation`) | §2 |
 | semantic assumptions ACP does not guarantee | 10 | §3 |
 | client-visible surfaces with no ACP equivalent | 7 | §5 |
+| operator-side MCP servers the assistant needs | 8 | §6 |
+| conventions with no owner (names two pieces must agree on) | 11 | §6.2 |
 
 ## 1. `_goose/unstable/*` — 45 methods, all present upstream 1.59
 
@@ -152,7 +154,122 @@ What would disappear with the private surface: the whole ABI-22 C surface; the w
 `GROUSE_PUSH_ENDPOINT[_DESKTOP]` into goose's config for the operator's notifier to read); modes
 and project filing; steering; My Day; the thread timeline; the dev advisor; and `roam:` ids.
 
-## 6. Where to look first if this ever needs to shrink
+## 6. The assistant stack
+
+The largest non-ACP surface in the product, and it is not a protocol at all: it is a set of
+**agreements** between the core, four operator-built MCP servers, a notifier and four scheduled
+recipes. None of it exists in stock goose, and almost all of it fails *silently*.
+
+### 6.1 What it needs on the server
+
+| dependency | kind | configured at | breaks without it |
+|---|---|---|---|
+| `assistant-state` (MCP, bearer) | operator-built | `config.yaml:75-111`; recipes | My Day entirely (items, tasks, thread map); briefing/reconcile lose all memory of open loops |
+| `grouse-tools` (one server, **two config blocks**, one URI) | operator-built | `config.yaml:12-25` (attachments), `:338-346` (notify) | file up/down, push, `thread_note`, compaction housekeeping |
+| `nextcloud_mcp` | operator wrapper | `config.yaml:274` | mail/calendar legs of morning and reconcile |
+| `k_ir` | operator-built | `config.yaml:184-217` | reconcile's mail sweep, every evidence lookup, the `now()` clock |
+| `google_calendar_mcp`, `beeper_mcp`, `hass-guard`, `assistant-monitor` | operator-built | `config.yaml:246,354,370`; per-recipe blocks | one content leg each; assistant-monitor's `record_health` and the in-chat dashboard |
+| goose **scheduler** platform extension | upstream goose | `config.yaml:347`; jobs in `goose/data/goose/schedule.json` | no scheduled runs at all |
+
+Client-visible surface needs only `assistant-state`, `grouse-tools`, the scheduler and the
+conventions below; the rest feeds the jobs' *content*.
+
+### 6.2 The names it hardcodes
+
+Goose derives a tool prefix from the extension block's **`name:`**, not from a field we control:
+`name_to_key` lowercases it, drops whitespace and turns other punctuation into `_`
+(`goose:config/extensions.rs:22`, applied at `agents/extension_manager/mod.rs:363`). So
+`Assistant State` → `assistantstate`, and the core hardcodes the result:
+
+```
+assistantstate__{state_items,state_item,state_close,state_snooze,state_react,
+                 state_sensitivity,state_sensitivity_preview,task_list,
+                 thread_sessions,thread_link,thread_timeline}
+notify__thread_note            attachments__attachment_{begin,chunk,commit,share,read}
+```
+
+**Renaming a config block breaks every call to it, with no error to the caller.** The arg names
+are not uniform either: `state_react(item_id, …)` but `state_close`/`state_snooze(id, …)` and
+`thread_link(thread, session_id, session_name)` (`tasks.rs:246-296`).
+
+Threads are the most coupled idea in the product:
+
+- a **label slug** computed in three places that must agree — `normalise_label`
+  (`goose-notify`), `normalise_thread` (`assistant-state/store.py`) and `thread_title`
+  (`tasks.rs:581`);
+- the note key `thread:<label>`, written into the conversation by a *relay* that dedupes by
+  searching history for that key — the dedupe is a text search, not a column;
+- the title `Thread: <Label>`, and the map `thread_sessions` (`{label: session_id}`, schema v6);
+- the literal session title **`Assistant`** for the assistant thread — id-independent on purpose,
+  because ids go stale;
+- the project slug `assistant`, written *twice* (`_meta.projectId` and
+  `_meta.tags["grouse.project"]`) because goose is retiring the column, and filtered out of every
+  list (`session/translate.rs:405`) so "not in the list" never means "deleted".
+
+Push is its own convention: envelope `{type, session, text}`, `type ∈ turn | task | tasks`,
+anything else degrading to `briefing` — so a typo is a silently wrong tap destination, not an
+error. The destination is a goose **config key** the clients write: `GROUSE_PUSH_ENDPOINT`
+(Android) / `GROUSE_PUSH_ENDPOINT_DESKTOP` (desktop), read by the operator's notifier and never
+by goose.
+
+### 6.3 The goose behaviour it leans on
+
+- **`tools/call` is refused outside `auto` mode**, so every client-side tool call runs on a
+  hidden session in `auto` (`tasks.rs:6-19`, `hidden.rs` for file fetch). `_meta.hidden` is what
+  keeps it out of the lists.
+- **`mcpServers: []` means "the server's own configured extensions"**, not "none" — which is why
+  a hidden session inherits `assistantstate` at all.
+- **`session/list` is a 50-row page, excludes 0-message sessions, and hides
+  hidden/subagent/scheduled rows** — so a just-minted thread chat is *unfindable*, and the map is
+  the only way back in. `purge_sessions` reads `sessions.db` directly for the same reason.
+- **The extension set is frozen at session creation**; `available_tools` is an allowlist inside a
+  file in the agent's own writable mount (a policy, not a boundary); and a name that is not in it
+  is not an error — the tool simply does not exist for that session.
+- **`system_prompt_extras` is keyed and REPLACES on reuse.** The thread-context block's "today's
+  rows, not a copy per open" property rests entirely on `IndexMap::insert` in the server.
+
+### 6.4 Failure modes that do not raise
+
+- `thread_note` failures are an `eprintln`; the chat opens context-less and nothing retries until
+  the next open (`my_day.rs:283`).
+- A failed My Day section is a **successful** envelope carrying an empty array plus
+  `errors.open`; a UI that ignores `errors` reads "nothing is open".
+- A failed `thread_link` leaves the map empty, and the next refresh treats "no map entry" as
+  "needs a chat" → a second conversation for the same label (measured 2026-11-01: two
+  "Thread: Global entry" chats).
+- In-band tool errors (text in `content`, `isError` unset) are reported as
+  `unexpected payload`, losing the server's actual reason.
+- The notes name tools **in prose** (`state_items(thread="…")`, `state_item(<id>)`), so a rename
+  makes the thread's own instructions lie to the model, checked nowhere.
+
+### 6.5 Client-side heuristics fed by server state
+
+- **Briefing health** is a hardcoded guess: hourly 07:00–22:00, 90 min healthy / 180 min late
+  (Android, twice). Change the cron and the dot goes red.
+- `"About item <id> (<title>): "` is a prompt convention invented in the clients; it only works
+  if the model can `state_*` that id.
+- The desktop branches on `"Turn"` / `"Tasks"` — serde's default variant spelling, not a wire
+  contract.
+- Label prettifying (`-`/`_` → space, capitalise) is reimplemented in both clients *and* the
+  core; `Thread: ` title generation is duplicated in `myday.cpp` with no production caller.
+- Android writes `ASSISTANT_ENABLED` into goose's config; **no reader for it was found**.
+- **Desktop's known-label thread path skips `open_thread`** (`manager.cpp:1021`), so those chats
+  never get the context notes — the bug Android documented and fixed. `docs/PARITY.md:223`
+  nonetheless records `ui.my-day-thread-chat` as yes/yes.
+
+### 6.6 Defects the audit turned up
+
+- Global `k_ir` allowlist names **`list_sources`** and **`coverage`** — neither is a tool at K_ir
+  HEAD (it is `sources`; `coverage` is a field) — and omits `similar_to`, `sql`, `sources`.
+- Global `assistant-state` allowlist names **`state_thread`** (the tool is `state_threads`) and
+  omits `state_observe`/`state_rank`, which the recipes declare for themselves.
+- **`task_react` is wired in neither client** — the store's only learning signal, plumbing present
+  in both, zero callers.
+- Android-only: area timeline, sensitivity knob, voice, push reply/mark-read, assistant-thread
+  create/heal, briefing dot. Desktop-only: nothing.
+- `GROUSE_ADVISOR_RULES` is unset (§4), so advisor reviews carry no operator rules.
+
+## 7. Where to look first if this ever needs to shrink
 
 Not a plan, just the ordering the audit suggests:
 
