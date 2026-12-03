@@ -2454,11 +2454,24 @@ class ConnectionManager private constructor(context: Context) {
      *  re-reads the ones we know; the core's response is namespaced and needs no hint here. */
     private val knownSecretConfigKeys = mutableSetOf<String>()
 
-    /** Observable master switch (mirrors SecureStore.assistantEnabled for the drawer). */
+    /**
+     * The boundary switch: everything grouse adds that stock goose does not have. OFF is a
+     * plain goose client, and the CORE enforces it (assistant calls, the advisor, tool-run
+     * labels and the grouse session tags), not just this UI.
+     */
+    val features = mutableStateOf(store.features)
+    fun setFeatures(on: Boolean) {
+        store.features = on
+        features.value = on
+        core.setFeatures(on)
+    }
+
+    /** Sub-switch under [features]: the assistant stack only. */
     val assistantEnabled = mutableStateOf(store.assistantEnabled)
     fun setAssistantEnabled(on: Boolean) {
         store.assistantEnabled = on
         assistantEnabled.value = on
+        core.setAssistantStack(on)
         writeServerConfig("ASSISTANT_ENABLED", if (on) "true" else "false")
     }
 
@@ -4681,6 +4694,10 @@ class ConnectionManager private constructor(context: Context) {
                 if (target != null) core.connectResume(cfg, target)
                 else if (attachOnly) core.connectAttach(cfg)
                 else core.connect(cfg)
+                // The boundary is a core setting, and the core is rebuilt on reconnect: push
+                // both levels every time a wire comes up.
+                core.setFeatures(store.features)
+                core.setAssistantStack(store.assistantEnabled)
                 // connect() returned: either Ready arrived (fine) or the bounded wait timed
                 // out / the handshake failed (the core emits no error status for the
                 // never-connected case — surface it here so the UI doesn't hang on

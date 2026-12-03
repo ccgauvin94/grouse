@@ -1000,7 +1000,7 @@ mod tests {
         // column still drives instruction injection, the tag is what survives its
         // retirement. Writing both at creation is the whole P0 — and a server that
         // predates tags just ignores the key.
-        let params = session_new_params("grouse-test", "/w", None, Some("media"), None);
+        let params = session_new_params("grouse-test", "/w", None, Some("media"), None, true);
         assert_eq!(
             params.pointer("/_meta/projectId").and_then(Value::as_str),
             Some("media")
@@ -1014,7 +1014,7 @@ mod tests {
         assert_eq!(PROJECT_TAG_KEY, "grouse.project");
 
         // No project, no tag: an unfiled chat must not grow an empty bag.
-        let unfiled = session_new_params("grouse-test", "/w", Some("recipe-1"), None, None);
+        let unfiled = session_new_params("grouse-test", "/w", Some("recipe-1"), None, None, true);
         assert!(unfiled.pointer("/_meta/tags").is_none());
         assert!(unfiled.pointer("/_meta/projectId").is_none());
     }
@@ -1024,13 +1024,13 @@ mod tests {
         // A mode is a client tag written ONCE, at creation: this server stores and
         // filters on tags but returns none and cannot mutate one, so creation is the
         // only moment a chat can be given a mode at all.
-        let dev = session_new_params("grouse-test", "/w", None, None, Some("dev"));
+        let dev = session_new_params("grouse-test", "/w", None, None, Some("dev"), true);
         assert_eq!(
             dev.pointer("/_meta/tags/grouse.mode").and_then(Value::as_str),
             Some("dev")
         );
         // A mode rides alongside a project rather than replacing its tag.
-        let both = session_new_params("grouse-test", "/w", None, Some("media"), Some("dev"));
+        let both = session_new_params("grouse-test", "/w", None, Some("media"), Some("dev"), true);
         assert_eq!(
             both.pointer("/_meta/tags/grouse.project").and_then(Value::as_str),
             Some("media")
@@ -1040,12 +1040,12 @@ mod tests {
             Some("dev")
         );
         // An unknown mode is dropped: a typo must not mint a tag nothing filters on.
-        let typo = session_new_params("grouse-test", "/w", None, None, Some("devel"));
+        let typo = session_new_params("grouse-test", "/w", None, None, Some("devel"), true);
         assert!(typo.pointer("/_meta/tags").is_none());
         assert_eq!(MODE_VALUES, &["chat", "dev"]);
         assert_eq!(DEFAULT_MODE, "chat");
         // "chat" is the default, so an explicit chat tag is legal but redundant.
-        let chat = session_new_params("grouse-test", "/w", None, None, Some("chat"));
+        let chat = session_new_params("grouse-test", "/w", None, None, Some("chat"), true);
         assert_eq!(
             chat.pointer("/_meta/tags/grouse.mode").and_then(Value::as_str),
             Some("chat")

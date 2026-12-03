@@ -275,7 +275,9 @@ bool Manager::autoConnectEnabled() const
 }
 bool Manager::notificationsEnabled() const
 {
-    return m_settings.notificationsEnabled();
+    // Notifications are a grouse feature (the envelope, the endpoint key, the sender), so the
+    // boundary switch gates them without taking the setting away.
+    return m_settings.features() && m_settings.notificationsEnabled();
 }
 bool Manager::configuredProvidersOnly() const
 {
@@ -288,6 +290,14 @@ bool Manager::runSummaries() const
 bool Manager::rescaleImages() const
 {
     return m_settings.rescaleImages();
+}
+bool Manager::features() const
+{
+    return m_settings.features();
+}
+bool Manager::assistantStack() const
+{
+    return m_settings.assistantStack();
 }
 bool Manager::advisor() const
 {
@@ -376,11 +386,33 @@ QString Manager::turnDiag(const QString &sessionId) const
         m_bridge->api().grouse_turn_diag(m_bridge->handle(), sid.constData()));
 }
 
+void Manager::setFeatures(bool v)
+{
+    m_settings.setFeatures(v);
+}
+void Manager::setAssistantStack(bool v)
+{
+    m_settings.setAssistantStack(v);
+}
 void Manager::setAdvisor(bool v)
 {
     m_settings.setAdvisor(v);
 }
 
+
+void Manager::syncFeaturesToCore()
+{
+    if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_set_features)
+        return;
+    m_bridge->api().grouse_set_features(m_bridge->handle(), features() ? 1 : 0);
+}
+
+void Manager::syncAssistantStackToCore()
+{
+    if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_set_assistant_stack)
+        return;
+    m_bridge->api().grouse_set_assistant_stack(m_bridge->handle(), assistantStack() ? 1 : 0);
+}
 
 void Manager::syncAdvisorToCore()
 {
@@ -1756,6 +1788,12 @@ void Manager::setMyDayVisible(bool v)
 
 void Manager::openMyDay()
 {
+    // The boundary (and its assistant sub-switch) owns this page: with either off there is
+    // nothing on it a plain goose server can answer.
+    if (!features() || !assistantStack()) {
+        setMyDayVisible(false);
+        return;
+    }
     // A second press is the refresh gesture: the lists change inside goose's own
     // scheduled sessions, so there is nothing to subscribe to and re-reading is
     // the only way to see them move.

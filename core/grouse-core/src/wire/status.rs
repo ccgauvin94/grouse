@@ -126,6 +126,16 @@ impl Conn {
         *self.inner.session_id.lock() = Some(session_id.to_string());
     }
 
+    /// The client's grouse-features switch, mirrored from the Core: `session/new` must not
+    /// write `grouse.mode`/`grouse.project` tags for a plain goose client.
+    pub(crate) fn set_features(&self, on: bool) {
+        self.inner.features.store(on, Ordering::Relaxed);
+    }
+
+    pub(crate) fn features(&self) -> bool {
+        self.inner.features.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn set_suppress_replay(&self, suppress: bool) {
         self.inner.suppress_replay.store(suppress, Ordering::SeqCst);
     }

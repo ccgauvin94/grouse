@@ -160,6 +160,18 @@ The largest non-ACP surface in the product, and it is not a protocol at all: it 
 **agreements** between the core, four operator-built MCP servers, a notifier and four scheduled
 recipes. None of it exists in stock goose, and almost all of it fails *silently*.
 
+### 6.0 The boundary switch
+
+Everything this document describes is behind one switch: **`Core::set_features`** ("Grouse
+features"), with sub-switches under it — `assistant_stack` for §6, notifications (client-side,
+gated on the same flag), the advisor and the tool-run labels (their existing switches ANDed with
+the master). OFF is a plain goose client: the core refuses the extra calls, `session/new` writes
+no `grouse.*` tag, and the clients hide the entry points.
+
+Deliberately **not** gated by it, because stock goose provides them: ACP, the 45
+`_goose/unstable/*` methods (§1), recipes, schedules, sources, projects, provider config, MCP
+Apps, roam, and dictation. The boundary is "what goose cannot do", not "what is not ACP".
+
 ### 6.1 What it needs on the server
 
 | dependency | kind | configured at | breaks without it |

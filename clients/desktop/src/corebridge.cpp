@@ -125,6 +125,10 @@ bool CoreBridge::resolve()
     RESOLVE(grouse_ready);
     RESOLVE(grouse_connected);
     RESOLVE(grouse_set_run_summaries);
+    RESOLVE(grouse_set_features);
+    RESOLVE(grouse_features);
+    RESOLVE(grouse_set_assistant_stack);
+    RESOLVE(grouse_assistant_stack);
     RESOLVE(grouse_set_image_rescale);
     RESOLVE(grouse_image_rescale);
     RESOLVE(grouse_tasks_refresh);
@@ -220,7 +224,7 @@ bool CoreBridge::resolve()
     // symbols, and changes both respond_* signatures to take a request id.
     // ABI 21 adds four config-editor intents (read-all, read/upsert/remove with
     // a secret flag); the on_config_value listener slot is unchanged.
-    static constexpr unsigned kExpectedAbiVersion = 22;
+    static constexpr unsigned kExpectedAbiVersion = 23;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -246,7 +250,7 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_cancel); REQUIRE(grouse_set_config_option); REQUIRE(grouse_rename_session); REQUIRE(grouse_open_thread);
     REQUIRE(grouse_current_thread_label); REQUIRE(grouse_archive_session); REQUIRE(grouse_unarchive_session); REQUIRE(grouse_delete_session);
     REQUIRE(grouse_respond_permission); REQUIRE(grouse_status); REQUIRE(grouse_ready); REQUIRE(grouse_connected);
-    REQUIRE(grouse_set_run_summaries); REQUIRE(grouse_set_image_rescale); REQUIRE(grouse_image_rescale); REQUIRE(grouse_tasks_refresh);
+    REQUIRE(grouse_set_features); REQUIRE(grouse_set_assistant_stack); REQUIRE(grouse_set_run_summaries); REQUIRE(grouse_set_image_rescale); REQUIRE(grouse_image_rescale); REQUIRE(grouse_tasks_refresh);
     REQUIRE(grouse_activity); REQUIRE(grouse_tasks_paint); REQUIRE(grouse_task_close); REQUIRE(grouse_task_snooze);
     REQUIRE(grouse_task_react); REQUIRE(grouse_assistant_project); REQUIRE(grouse_run_summaries); REQUIRE(grouse_active_session_id);
     REQUIRE(grouse_sessions); REQUIRE(grouse_session_owner); REQUIRE(grouse_all_sessions); REQUIRE(grouse_transcript);

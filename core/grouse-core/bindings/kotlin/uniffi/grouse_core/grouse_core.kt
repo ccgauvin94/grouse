@@ -1051,6 +1051,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_assistant_project(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_assistant_stack(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_assistant_wanted(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_cancel(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_config(
@@ -1068,6 +1072,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_core_delete_session(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_disconnect(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_features(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_features_wanted(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_fetch_file(
     ): Int
@@ -1135,7 +1143,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_advisor(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_set_assistant_stack(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_config_option(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_set_features(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_image_rescale(
     ): Int
@@ -1402,6 +1414,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_assistant_project(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_assistant_stack(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_grouse_core_fn_method_core_assistant_wanted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_grouse_core_fn_method_core_cancel(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_config(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1420,6 +1436,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_disconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_features(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
+    external fun uniffi_grouse_core_fn_method_core_features_wanted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_grouse_core_fn_method_core_fetch_file(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`sha256`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_flush_caches(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1486,7 +1506,11 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_grouse_core_fn_method_core_set_advisor(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_assistant_stack(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_set_config_option(`ptr`: Long,`configId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_features(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_set_image_rescale(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1782,6 +1806,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_assistant_project() and 0xFFFF) != 34818) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_core_assistant_stack() and 0xFFFF) != 64780) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_assistant_wanted() and 0xFFFF) != 25342) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_core_cancel() and 0xFFFF) != 53904) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1807,6 +1837,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_disconnect() and 0xFFFF) != 29396) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_features() and 0xFFFF) != 3788) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_features_wanted() and 0xFFFF) != 58547) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_fetch_file() and 0xFFFF) != 39749) {
@@ -1908,7 +1944,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_set_advisor() and 0xFFFF) != 54136) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_core_set_assistant_stack() and 0xFFFF) != 58128) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_core_set_config_option() and 0xFFFF) != 58160) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_set_features() and 0xFFFF) != 16585) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_set_image_rescale() and 0xFFFF) != 581) {
@@ -2804,6 +2846,14 @@ public interface CoreInterface {
      */
     fun `assistantProject`(): kotlin.String
     
+    fun `assistantStack`(): kotlin.Boolean
+    
+    /**
+     * Every caller of this one is an assistant-stack call (My Day, threads, timeline,
+     * sensitivity, the Assistant chat), so it checks the sub-switch as well as the master.
+     */
+    fun `assistantWanted`(): kotlin.Boolean
+    
     /**
      * `session/cancel` (a notification; never waits for a reply).
      */
@@ -2880,6 +2930,14 @@ public interface CoreInterface {
      * Explicit close: no reconnect (CONTRACT §3.1).
      */
     fun `disconnect`()
+    
+    fun `features`(): kotlin.Boolean
+    
+    /**
+     * The gate every grouse-only intent goes through. One log line per refused call, not per
+     * turn: a client that keeps asking while the switch is off is a client bug worth seeing.
+     */
+    fun `featuresWanted`(): kotlin.Boolean
     
     /**
      * Send a prompt with files attached.
@@ -3178,9 +3236,40 @@ public interface CoreInterface {
     fun `setAdvisor`(`on`: kotlin.Boolean)
     
     /**
+     * Sub-switch under the master: the assistant stack only (My Day, threads, the Assistant
+     * chat). Its own gate so the boundary can be "goose + my assistant" as well as either
+     * extreme.
+     */
+    fun `setAssistantStack`(`enabled`: kotlin.Boolean)
+    
+    /**
      * `session/set_config_option`; queues until ready (CONTRACT §4).
      */
     fun `setConfigOption`(`configId`: kotlin.String, `value`: kotlin.String)
+    
+    /**
+     * The master switch: everything grouse adds that stock goose does not have
+     * (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
+     *
+     * Gated when OFF, in the core: My Day's `assistantstate__*` calls, the thread map and
+     * its notes, the area timeline, the sensitivity readout, the Assistant chat's entry
+     * points (`open_thread`), the dev advisor and the tool-run labels, plus the
+     * `grouse.mode` / `grouse.project` tags written at `session/new`. The CLIENTS gate their
+     * own halves off the same flag: push registration and handling, the My Day and Assistant
+     * entry points, the thread panel and the advisor setting.
+     *
+     * Nothing a stock goose server provides is gated: ACP, the `_goose/unstable/…` methods
+     * (present in stock 1.59), recipes, schedules, sources, projects, provider config, MCP
+     * Apps, roam, and dictation all keep working with the switch off.
+     *
+     * (No `star` after a slash in these docs: uniffi copies them verbatim into Kotlin, where
+     * a slash-star closes the block comment and breaks every binding after it.)
+     *
+     * Turning it off forgets what the extra stack had cached in memory: the thread map and
+     * the last board notes. The on-disk My Day paint is left alone (it is what a re-enable
+     * wants) and `tasks_paint` refuses to serve it while off.
+     */
+    fun `setFeatures`(`enabled`: kotlin.Boolean)
     
     /**
      * Outbound image rescale (CONTRACT §8.1). UI setting, core policy: the
@@ -3540,6 +3629,36 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     
 
+    override fun `assistantStack`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_assistant_stack(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Every caller of this one is an assistant-stack call (My Day, threads, timeline,
+     * sensitivity, the Assistant chat), so it checks the sub-switch as well as the master.
+     */override fun `assistantWanted`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_assistant_wanted(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     
     /**
      * `session/cancel` (a notification; never waits for a reply).
@@ -3713,6 +3832,36 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 }
     }
     
+    
+
+    override fun `features`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_features(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The gate every grouse-only intent goes through. One log line per refused call, not per
+     * turn: a client that keeps asking while the switch is off is a client bug worth seeing.
+     */override fun `featuresWanted`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_features_wanted(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     
@@ -4400,6 +4549,24 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
     
     /**
+     * Sub-switch under the master: the assistant stack only (My Day, threads, the Assistant
+     * chat). Its own gate so the boundary can be "goose + my assistant" as well as either
+     * extreme.
+     */override fun `setAssistantStack`(`enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_set_assistant_stack(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * `session/set_config_option`; queues until ready (CONTRACT §4).
      */override fun `setConfigOption`(`configId`: kotlin.String, `value`: kotlin.String)
         = 
@@ -4410,6 +4577,41 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         
         FfiConverterString.lower(`configId`),
         FfiConverterString.lower(`value`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The master switch: everything grouse adds that stock goose does not have
+     * (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
+     *
+     * Gated when OFF, in the core: My Day's `assistantstate__*` calls, the thread map and
+     * its notes, the area timeline, the sensitivity readout, the Assistant chat's entry
+     * points (`open_thread`), the dev advisor and the tool-run labels, plus the
+     * `grouse.mode` / `grouse.project` tags written at `session/new`. The CLIENTS gate their
+     * own halves off the same flag: push registration and handling, the My Day and Assistant
+     * entry points, the thread panel and the advisor setting.
+     *
+     * Nothing a stock goose server provides is gated: ACP, the `_goose/unstable/…` methods
+     * (present in stock 1.59), recipes, schedules, sources, projects, provider config, MCP
+     * Apps, roam, and dictation all keep working with the switch off.
+     *
+     * (No `star` after a slash in these docs: uniffi copies them verbatim into Kotlin, where
+     * a slash-star closes the block comment and breaks every binding after it.)
+     *
+     * Turning it off forgets what the extra stack had cached in memory: the thread map and
+     * the last board notes. The on-disk My Day paint is left alone (it is what a re-enable
+     * wants) and `tasks_paint` refuses to serve it while off.
+     */override fun `setFeatures`(`enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_set_features(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
     

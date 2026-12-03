@@ -101,7 +101,7 @@ use crate::{
 /// older `.so` must be refused at load.
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
 /// to 21 with the client-side declarations.
-pub const GROUSE_ABI_VERSION: u32 = 22;
+pub const GROUSE_ABI_VERSION: u32 = 23;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -1116,6 +1116,38 @@ pub extern "C" fn grouse_image_rescale(h: *mut c_void) -> i32 {
         handle(h).core.image_rescale() as i32
     }))
     .unwrap_or(1)
+}
+
+/// The master switch over everything grouse adds that stock goose does not have
+/// (docs/NON_STANDARD.md): My Day, threads, the Assistant chat, the dev advisor, tool-run
+/// labels, the grouse session tags, and — client-side, off the same flag — push. OFF is a
+/// plain goose client. Persisted by the UI; the core gates on it.
+#[no_mangle]
+pub extern "C" fn grouse_set_features(h: *mut c_void, enabled: i32) {
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).core.set_features(enabled != 0);
+    }))
+    .ok();
+}
+
+#[no_mangle]
+pub extern "C" fn grouse_features(h: *mut c_void) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| handle(h).core.features() as i32)).unwrap_or(1)
+}
+
+/// Sub-switch under the master: the assistant stack (My Day, threads, the Assistant chat).
+/// A client that only wants goose plus its own extras keeps the master on and this off.
+#[no_mangle]
+pub extern "C" fn grouse_set_assistant_stack(h: *mut c_void, enabled: i32) {
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).core.set_assistant_stack(enabled != 0);
+    }))
+    .ok();
+}
+
+#[no_mangle]
+pub extern "C" fn grouse_assistant_stack(h: *mut c_void) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| handle(h).core.assistant_stack() as i32)).unwrap_or(1)
 }
 
 /// My Day (CONTRACT §3.3): the task lists come back on the `on_tasks` callback,

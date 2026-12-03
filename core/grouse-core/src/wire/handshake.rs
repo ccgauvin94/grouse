@@ -160,6 +160,7 @@ impl Conn {
             recipe_id.as_deref(),
             project_id.as_deref(),
             mode.as_deref(),
+            self.features(),
         );
         let reply: Value = self
             .rpc_async("session/new", params)
@@ -205,6 +206,7 @@ impl Conn {
             recipe_id.as_deref(),
             project_id.as_deref(),
             mode.as_deref(),
+            self.features(),
         );
         let reply: Value = self.rpc_async("session/new", params).await?;
         let session_id = reply
@@ -230,7 +232,8 @@ impl Conn {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
-        let params = session_new_params(&self.inner.config, None, project_id, None);
+        let params =
+            session_new_params(&self.inner.config, None, project_id, None, self.features());
         let reply: Value = self.rpc_async("session/new", params).await?;
         Ok(reply
             .get("sessionId")
@@ -338,6 +341,7 @@ pub(crate) fn session_new_params(
     recipe_id: Option<&str>,
     project_id: Option<&str>,
     mode: Option<&str>,
+    features: bool,
 ) -> Value {
     crate::session::session_new_params(
         &config.client_id,
@@ -345,6 +349,7 @@ pub(crate) fn session_new_params(
         recipe_id,
         project_id,
         mode,
+        features,
     )
 }
 

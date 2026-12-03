@@ -331,7 +331,7 @@ private fun MainApp(activity: FragmentActivity, cm: ConnectionManager, unlocked:
                             if (drawerTab == "main") R.string.search_chats else R.string.search_endpoints),
                     )
                     if (drawerTab == "main") {
-                        if (cm.assistantEnabled.value) {
+                        if (cm.features.value && cm.assistantEnabled.value) {
                             // My Day replaced the old Assistant button: same privileged thread,
                             // now with the state it maintains under it. Gated by the same switch,
                             // because the state and the assistant are one feature.

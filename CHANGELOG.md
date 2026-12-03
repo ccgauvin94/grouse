@@ -6,6 +6,28 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — one boundary switch between a goose client and grouse
+
+- **`Grouse features`** (Settings, both clients) is the project boundary: everything this
+  client offers that stock goose does not. Each client persists it and pushes both levels into
+  the core, which enforces them (`Core::set_features`, `Core::set_assistant_stack`; ABI 23).
+- **Off is a plain goose client.** The core refuses the extra calls — My Day's
+  `assistantstate__*`, the thread map and its notes, the area timeline, the sensitivity readout,
+  `open_thread` and the Assistant chat's entry points, the dev advisor, the tool-run labels —
+  and `session/new` stops writing `grouse.mode` / `grouse.project` tags. The clients hide My
+  Day, the Assistant entry points and the thread UI, do not register for push, and refuse
+  notifications.
+- **Nothing a stock goose server provides is gated**: ACP, the `_goose/unstable/…` methods
+  (all present in stock 1.59), recipes, schedules, sources, projects, provider config, MCP Apps,
+  roam and dictation all keep working with the switch off.
+- **Sub-switches under it**, so "goose plus my extras" is expressible: the assistant stack
+  (My Day and threads) is its own toggle, and the advisor and the tool-run labels keep theirs
+  (each now ANDed with the master). Sub-switches are disabled in the UI while the master is off.
+- Turning the master off forgets the in-memory thread map and board notes; the on-disk My Day
+  paint is left for a re-enable but is never served while off.
+- The docs now carry the boundary rule (`docs/NON_STANDARD.md` §6.0), which is what the
+  audit's inventory is sorted against.
+
 ### Fixed — the review was reading an empty turn, so it invented work that was never done
 
 - **The review's two inputs were both empty, for two unrelated reasons.** The reply was built by

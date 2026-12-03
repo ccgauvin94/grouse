@@ -1149,6 +1149,17 @@ struct CoreInner {
     /// wire, the echoed row and the transcript. A UI setting (persisted
     /// client-side); the core just applies it. Default ON.
     image_rescale: std::sync::atomic::AtomicBool,
+    /// GR0USE FEATURES — one switch over everything this client offers that stock goose does
+    /// not (docs/NON_STANDARD.md): the assistant stack (My Day, threads, the Assistant chat,
+    /// the thread map and notes), push notifications, the dev advisor, and the tool-run
+    /// labels. OFF is "a plain goose client": none of those calls are made, no grouse tag is
+    /// written at `session/new`, and the UIs hide the entry points. Default ON so a client
+    /// that never sets it keeps its old behaviour.
+    features: std::sync::atomic::AtomicBool,
+    /// Sub-switch under `features`: the assistant stack (My Day, threads, the Assistant chat).
+    /// Off while `features` is on is a grouse client that does not use the operator's
+    /// assistant — a stock-goose-plus-medical-records deployment, for instance.
+    assistant: std::sync::atomic::AtomicBool,
     /// Every session's transcript store, keyed by display id, with the one
     /// display gate the UI follows. Both transports feed it.
     hub: Arc<crate::session::SessionHub>,
@@ -1356,6 +1367,8 @@ impl Core {
             inner: Arc::new(CoreInner {
                 listener,
                 image_rescale: std::sync::atomic::AtomicBool::new(true),
+                features: std::sync::atomic::AtomicBool::new(true),
+                assistant: std::sync::atomic::AtomicBool::new(true),
                 hub,
                 cache: Arc::new(CacheStore::new(cache_dir)),
                 state: Mutex::new(CoreState {
@@ -1549,6 +1562,9 @@ impl Core {
     /// messages). A client that has never refreshed still works — the create path is
     /// here, not in the UI.
     pub fn open_thread(&self, label: String) {
+        if !self.assistant_wanted() {
+            return;
+        }
         let label = label.trim().to_string();
         if label.is_empty() {
             return;
@@ -1593,6 +1609,9 @@ impl Core {
     /// Read from the SAME map the open uses, so a client never has to keep a private
     /// copy to know which area it is looking at.
     pub fn current_thread_label(&self) -> String {
+        if !self.features() || !self.assistant_stack() {
+            return String::new();
+        }
         let Some(current) = self.inner.hub.displayed_key() else { return String::new() };
         for (label, id) in self.inner.thread_map.lock().iter() {
             if crate::session::display_id(None, id) == current {
@@ -2599,6 +2618,94 @@ impl Core {
         self.inner.image_rescale.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The master switch: everything grouse adds that stock goose does not have
+    /// (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
+    ///
+    /// Gated when OFF, in the core: My Day's `assistantstate__*` calls, the thread map and
+    /// its notes, the area timeline, the sensitivity readout, the Assistant chat's entry
+    /// points (`open_thread`), the dev advisor and the tool-run labels, plus the
+    /// `grouse.mode` / `grouse.project` tags written at `session/new`. The CLIENTS gate their
+    /// own halves off the same flag: push registration and handling, the My Day and Assistant
+    /// entry points, the thread panel and the advisor setting.
+    ///
+    /// Nothing a stock goose server provides is gated: ACP, the `_goose/unstable/…` methods
+    /// (present in stock 1.59), recipes, schedules, sources, projects, provider config, MCP
+    /// Apps, roam, and dictation all keep working with the switch off.
+    ///
+    /// (No `star` after a slash in these docs: uniffi copies them verbatim into Kotlin, where
+    /// a slash-star closes the block comment and breaks every binding after it.)
+    ///
+    /// Turning it off forgets what the extra stack had cached in memory: the thread map and
+    /// the last board notes. The on-disk My Day paint is left alone (it is what a re-enable
+    /// wants) and `tasks_paint` refuses to serve it while off.
+    pub fn set_features(&self, enabled: bool) {
+        let was = self.features();
+        self.inner
+            .features
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        if was && !enabled {
+            self.inner.thread_map.lock().clear();
+            self.inner.last_notes.lock().clear();
+            self.note(
+                "features: OFF — no My Day, threads, Assistant, advisor, run labels or push"
+                    .to_string(),
+            );
+        } else if !was && enabled {
+            self.note("features: ON".to_string());
+        }
+        // The live wire writes the tags on `session/new`, so it has to know too.
+        if let Some(conn) = self.inner.conn.lock().clone() {
+            conn.set_features(enabled);
+        }
+    }
+
+    /// Sub-switch under the master: the assistant stack only (My Day, threads, the Assistant
+    /// chat). Its own gate so the boundary can be "goose + my assistant" as well as either
+    /// extreme.
+    pub fn set_assistant_stack(&self, enabled: bool) {
+        self.inner
+            .assistant
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        if !enabled {
+            self.inner.thread_map.lock().clear();
+            self.inner.last_notes.lock().clear();
+        }
+        self.note(format!("features: assistant stack {}", if enabled { "ON" } else { "OFF" }));
+    }
+
+    pub fn assistant_stack(&self) -> bool {
+        self.inner
+            .assistant
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn features(&self) -> bool {
+        self.inner.features.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The gate every grouse-only intent goes through. One log line per refused call, not per
+    /// turn: a client that keeps asking while the switch is off is a client bug worth seeing.
+    fn features_wanted(&self) -> bool {
+        if !self.features() {
+            self.note("features: call refused — the switch is off".to_string());
+            return false;
+        }
+        true
+    }
+
+    /// Every caller of this one is an assistant-stack call (My Day, threads, timeline,
+    /// sensitivity, the Assistant chat), so it checks the sub-switch as well as the master.
+    fn assistant_wanted(&self) -> bool {
+        if !self.features_wanted() {
+            return false;
+        }
+        if !self.assistant_stack() {
+            self.note("features: assistant call refused — its sub-switch is off".to_string());
+            return false;
+        }
+        true
+    }
+
     // -- My Day: assistant-state items over a deterministic tools/call -------
     //
     // No model turn: the tab must open in milliseconds, and a tool call is the
@@ -2608,6 +2715,9 @@ impl Core {
 
     /// Re-read the open and closed task lists; the answer arrives on `on_tasks`.
     pub fn tasks_refresh(&self) {
+        if !self.assistant_wanted() {
+            return;
+        }
         let this = self.clone();
         crate::roam::runtime().spawn(async move { this.tasks_refresh_now().await });
     }
@@ -2626,6 +2736,9 @@ impl Core {
     /// `on_thread_timeline`, and a failure is silent on purpose: an unreadable board must
     /// not take the conversation down with it.
     pub fn thread_timeline(&self, label: String) {
+        if !self.assistant_wanted() {
+            return;
+        }
         let this = self.clone();
         crate::roam::runtime().spawn(async move { load_thread_timeline(&this, label).await });
     }
@@ -2638,6 +2751,9 @@ impl Core {
     /// old level's numbers under the new level's name, which is the one failure a
     /// calibration readout cannot afford.
     pub fn sensitivity(&self, level: String) {
+        if !self.assistant_wanted() {
+            return;
+        }
         let this = self.clone();
         crate::roam::runtime().spawn(async move {
             if !level.is_empty() {
@@ -2780,6 +2896,9 @@ impl Core {
     /// paints is a real answer — never a half-refreshed one whose failed section
     /// would read as "nothing is open".
     pub fn tasks_paint(&self) -> bool {
+        if !self.assistant_stack() || !self.features() {
+            return false;
+        }
         let Some(json) = self.inner.cache.load_tasks() else {
             return false;
         };
@@ -2793,6 +2912,9 @@ impl Core {
     /// `expired`. `resolution` is the one line that makes the history explain
     /// itself — without it the next briefing re-raises what the user just closed.
     pub fn task_close(&self, id: String, state: String, resolution: String) {
+        if !self.assistant_wanted() {
+            return;
+        }
         let this = self.clone();
         crate::roam::runtime().spawn(async move {
             this.task_action(|wire| crate::tasks::close_params(wire, &id, &state, &resolution))
@@ -2801,6 +2923,9 @@ impl Core {
     }
 
     pub fn task_snooze(&self, id: String, until: String, reason: String) {
+        if !self.assistant_wanted() {
+            return;
+        }
         let this = self.clone();
         crate::roam::runtime().spawn(async move {
             this.task_action(|wire| crate::tasks::snooze_params(wire, &id, &until, &reason))
@@ -2812,6 +2937,9 @@ impl Core {
     /// snoozes a week, `wrong` halves its confidence, `muted` silences a month.
     /// The only learning signal assistant-state has.
     pub fn task_react(&self, id: String, reaction: String) {
+        if !self.assistant_wanted() {
+            return;
+        }
         let this = self.clone();
         crate::roam::runtime().spawn(async move {
             this.task_action(|wire| crate::tasks::react_params(wire, &id, &reaction))

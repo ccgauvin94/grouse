@@ -418,10 +418,16 @@ impl Core {
         key: String,
         snapshot: Option<crate::TurnSnapshot>,
     ) {
+        // The advisor is a grouse feature, not a goose one: with the master switch off it is
+        // not spawned at all, whatever its own preference says.
+        if !self.features() {
+            return;
+        }
         let (enabled, is_dev) = {
             let state = self.inner.state.lock();
             (
-                state.advisor,
+                // The advisor is a sub-switch; the master can turn it off without losing it.
+                state.advisor && self.features(),
                 state
                     .session_modes
                     .get(&key)
@@ -674,6 +680,11 @@ rules, cwd={cwd}",
         key: String,
         run_ids: Vec<String>,
     ) {
+        // Tool-run labels are a grouse invention too (a hidden model call per turn), so the
+        // master switch turns them off with everything else.
+        if !self.features() {
+            return;
+        }
         let (enabled, run_ids, already) = {
             let mut state = self.inner.state.lock();
             let ids = run_ids;

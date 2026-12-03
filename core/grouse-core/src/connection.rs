@@ -55,6 +55,7 @@ impl Core {
             config.clone(),
             spec,
         );
+        conn.set_features(self.features());
         conn.set_suppress_replay(suppress_replay);
         conn.set_merge_replay(merge_replay);
         // Every hook is generation-bound. A superseded wire can still deliver a

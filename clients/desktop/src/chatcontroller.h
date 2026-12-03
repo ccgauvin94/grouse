@@ -164,6 +164,8 @@ private:
     void refreshProviders();
     void refreshToolGroups();
     void syncRunSummariesToCore();
+    void syncFeaturesToCore();
+    void syncAssistantStackToCore();
     void syncAdvisorToCore();
     void syncRescaleToCore();
     void maybeShowCardPinRefusal(const QString &status, const QString &peerLabel);

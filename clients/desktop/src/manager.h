@@ -95,6 +95,11 @@ class Manager : public QObject
     Q_PROPERTY(bool runSummaries READ runSummaries WRITE setRunSummaries NOTIFY settingsChanged)
     /// Review every dev-session turn on a hidden session (Settings → Dev). Off by
     /// default: each review is a real model call.
+    // THE BOUNDARY (docs/NON_STANDARD.md): everything grouse adds that stock goose does not
+    // have. Off is a plain goose client, and the CORE enforces it; the QML only hides the
+    // entry points. Sub-switch: the assistant stack (My Day, threads, the Assistant chat).
+    Q_PROPERTY(bool features READ features WRITE setFeatures NOTIFY settingsChanged)
+    Q_PROPERTY(bool assistantStack READ assistantStack WRITE setAssistantStack NOTIFY settingsChanged)
     Q_PROPERTY(bool advisor READ advisor WRITE setAdvisor NOTIFY settingsChanged)
     /// Reviews held for the CURRENT chat, newest first: [{text, anchor, at}]. A REVIEW is
     /// not transcript — a second opinion about a turn, shown beside it, never replayed into
@@ -229,7 +234,11 @@ public:
     bool configuredProvidersOnly() const;
     QStringList configuredProviders() const { return m_configuredProviders; }
     bool runSummaries() const;
+    bool features() const;
+    bool assistantStack() const;
     bool advisor() const;
+    void setFeatures(bool v);
+    void setAssistantStack(bool v);
     void setAdvisor(bool v);
 
     bool rescaleImages() const;
@@ -253,6 +262,8 @@ public:
     /** Push the stored run-summary preference into the core (it defaults ON, so
      *  an OFF setting has to reach it explicitly). */
     void syncRunSummariesToCore();
+    void syncFeaturesToCore();
+    void syncAssistantStackToCore();
     void syncAdvisorToCore();
     /** The ACP endpoint URL the configured host/port/key map to ("wss://host:port/acp"). */
     QString wsUrl() const;

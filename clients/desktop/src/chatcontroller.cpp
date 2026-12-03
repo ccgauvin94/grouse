@@ -113,6 +113,8 @@ void ChatController::refreshRecipes() { m_manager.refreshRecipes(); }
 void ChatController::refreshProviders() { m_manager.refreshProviders(); }
 void ChatController::refreshToolGroups() { m_manager.refreshToolGroups(); }
 void ChatController::syncRunSummariesToCore() { m_manager.syncRunSummariesToCore(); }
+void ChatController::syncFeaturesToCore() { m_manager.syncFeaturesToCore(); }
+void ChatController::syncAssistantStackToCore() { m_manager.syncAssistantStackToCore(); }
 void ChatController::syncAdvisorToCore() { m_manager.syncAdvisorToCore(); }
 void ChatController::syncRescaleToCore() { m_manager.syncRescaleToCore(); }
 void ChatController::maybeShowCardPinRefusal(const QString &status, const QString &peer) { m_manager.maybeShowCardPinRefusal(status, peer); }
@@ -1358,6 +1360,8 @@ void ChatController::onStatus(const QString &json)
             syncRoamIdentityToCore();
             restoreRoamPeers();
         }
+        syncFeaturesToCore();
+        syncAssistantStackToCore();
         syncRunSummariesToCore();
         syncAdvisorToCore();
         syncRescaleToCore();

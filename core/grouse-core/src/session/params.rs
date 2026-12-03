@@ -188,6 +188,10 @@ pub(crate) fn session_new_params(
     recipe_id: Option<&str>,
     project_id: Option<&str>,
     mode: Option<&str>,
+    // `features`: write grouse's own tags (`grouse.project`, `grouse.mode`). FALSE = a plain
+    // goose client: `projectId` is a stock field and still goes, the tag bag does not — a mode
+    // nothing will read is worse than no mode.
+    features: bool,
 ) -> Value {
     let mut meta = Map::new();
     meta.insert("client".into(), Value::String(client_id.to_string()));
@@ -209,7 +213,7 @@ pub(crate) fn session_new_params(
     // tags become the only mechanism. It is also why no backfill exists for older
     // chats: `session_tags` is written only by `session/new` until upstream adds a
     // mutation.
-    if project.is_some() || mode.is_some() {
+    if features && (project.is_some() || mode.is_some()) {
         let mut tags = Map::new();
         if let Some(project) = project {
             tags.insert(PROJECT_TAG_KEY.to_string(), Value::String(project.to_string()));

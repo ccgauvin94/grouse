@@ -107,6 +107,10 @@ public:
         // model-written run labels (issue #13)
         void (*grouse_set_run_summaries)(void *h, int on);
     // Outbound image rescale (CONTRACT §8.1): core policy, UI toggle.
+    void (*grouse_set_features)(void *h, int on);
+    int (*grouse_features)(void *h);
+    void (*grouse_set_assistant_stack)(void *h, int on);
+    int (*grouse_assistant_stack)(void *h);
     void (*grouse_set_image_rescale)(void *h, int on);
     int (*grouse_image_rescale)(void *h);
         // My Day (CONTRACT §3.3): assistant-state's items over a deterministic

@@ -348,15 +348,30 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                         "won't engage until you add one.)" else "")
             }
 
-            // Features still finding their shape, grouped so "this may move" is stated once
-            // instead of as a caption on each. Both are off unless turned on, and each one
-            // changes what the app surfaces (a persistent Assistant thread; a Roam tab for
-            // pairing with `goose serve --roam`).
-            SettingsSection("Experimental") {
-                SettingsSwitchRow("Enable Assistant", cm.assistantEnabled.value) {
+            // THE BOUNDARY. Everything here is something grouse adds on top of stock goose
+            // (docs/NON_STANDARD.md): the assistant stack, the advisor, tool-run labels, push,
+            // and the grouse session tags. Off, the app is a plain goose client — the core
+            // refuses those calls and the entry points disappear, so a server that is just
+            // `goose serve` is never asked for anything it cannot answer.
+            SettingsSection("Grouse features") {
+                SettingsSwitchRow("Grouse features", cm.features.value) { on ->
+                    cm.setFeatures(on)
+                }
+                SettingCaption("Everything this app adds that stock goose does not have. " +
+                    "Off leaves a plain goose client: chat, recipes, tools and the config " +
+                    "editor all keep working, and none of the extra server calls are made.")
+                // Sub-switch: the operator's assistant stack (assistant-state, threads).
+                SettingsSwitchRow("Assistant (My Day and threads)", cm.assistantEnabled.value) {
                     cm.setAssistantEnabled(it)
                 }
-                SettingCaption("Optional assistant thread and functionality.")
+                SettingCaption("My Day, per-area thread chats and the Assistant chat. Needs " +
+                    "the assistant-state MCP server on the goose host.")
+            }
+
+            // Features still finding their shape, grouped so "this may move" is stated once
+            // instead of as a caption on each. Both are off unless turned on, and each one
+            // changes what the app surfaces (a Roam tab for pairing with `goose serve --roam`).
+            SettingsSection("Experimental") {
                 var roamOn by remember { mutableStateOf(cm.store.roamEnabled) }
                 SettingsSwitchRow("Enable Roam", roamOn) { on ->
                     roamOn = on; cm.store.roamEnabled = on

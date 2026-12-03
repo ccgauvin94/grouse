@@ -221,6 +221,9 @@ struct ConnInner {
     connection: Mutex<Option<ConnectionTo<Agent>>>,
     status: Mutex<ConnectionStatus>,
     session_id: Mutex<Option<String>>,
+    /// The client's grouse-features switch, mirrored from the Core: `session/new` must not
+    /// write `grouse.mode`/`grouse.project` tags for a plain goose client.
+    features: AtomicBool,
     /// Fresh-cache opens suppress the replayed stream; cleared on ready.
     suppress_replay: AtomicBool,
     /// Stale-cache opens ask for a bounded TAIL and merge it into the painted
@@ -306,6 +309,7 @@ impl Conn {
                 session_id: Mutex::new(None),
                 shutdown,
                 closing: AtomicBool::new(false),
+                features: AtomicBool::new(true),
                 suppress_replay: AtomicBool::new(false),
                 merge_replay: AtomicBool::new(false),
                 ready: Mutex::new(Some(ready_tx)),
@@ -487,7 +491,7 @@ mod tests {
             initial_recipe_id: None,
             initial_project_id: None,
         };
-        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"));
+        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"), true);
         assert_eq!(
             p.pointer("/_meta/client").and_then(Value::as_str),
             Some("grouse-desktop")
@@ -502,7 +506,7 @@ mod tests {
         );
 
         // Absent/empty ids are omitted, never emitted as `""`.
-        let p = session_new_params(&cfg, None, Some(""), None);
+        let p = session_new_params(&cfg, None, Some(""), None, true);
         assert!(p.pointer("/_meta/recipeId").is_none());
         assert!(p.pointer("/_meta/projectId").is_none());
     }

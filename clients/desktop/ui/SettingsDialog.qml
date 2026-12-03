@@ -51,6 +51,8 @@ Controls.Dialog {
         runSummariesBox.checked = Mgr.runSummaries
         rescaleBox.checked = Mgr.rescaleImages
         debugBox.checked = Mgr.debugTools
+        featuresBox.checked = Mgr.features
+        assistantStackBox.checked = Mgr.assistantStack
         advisorBox.checked = Mgr.advisor
         dialog.testMessage = ""
     }
@@ -70,6 +72,8 @@ Controls.Dialog {
         Mgr.runSummaries = runSummariesBox.checked
         Mgr.rescaleImages = rescaleBox.checked
         Mgr.debugTools = debugBox.checked
+        Mgr.features = featuresBox.checked
+        Mgr.assistantStack = assistantStackBox.checked
         Mgr.advisor = advisorBox.checked
     }
     onClosed: commit()
@@ -138,6 +142,41 @@ Controls.Dialog {
                 width: scroll.availableWidth - Kirigami.Units.gridUnit
                 Layout.fillWidth: true
                 Layout.topMargin: Kirigami.Units.smallSpacing
+
+                // THE BOUNDARY (docs/NON_STANDARD.md): every feature this client adds that
+                // stock goose does not have. Off is a plain goose client — the CORE refuses
+                // the extra calls and the entry points disappear, so a server that is just
+                // `goose serve` is never asked for anything it cannot answer.
+                Controls.Label {
+                    text: qsTr("Grouse features")
+                    font.bold: true
+                    Kirigami.FormData.label: ""
+                }
+                Controls.CheckBox {
+                    id: featuresBox
+                    text: qsTr("Enable everything grouse adds")
+                    Kirigami.FormData.label: qsTr("Boundary:")
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Kirigami.Theme.disabledTextColor
+                    Kirigami.FormData.label: ""
+                    text: qsTr("Off leaves a plain goose client: chat, recipes, tools, projects and the config editor all keep working, and none of the extra server calls (My Day, threads, the advisor, tool-run labels, notifications) are made.")
+                }
+                Controls.CheckBox {
+                    id: assistantStackBox
+                    enabled: featuresBox.checked
+                    text: qsTr("Assistant stack (My Day and threads)")
+                    Kirigami.FormData.label: qsTr("Sub-feature:")
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Kirigami.Theme.disabledTextColor
+                    Kirigami.FormData.label: ""
+                    text: qsTr("Needs the assistant-state MCP server on the goose host. Off, My Day and thread chats disappear but everything else in the boundary stays on.")
+                }
 
                 Controls.Label {
                     text: qsTr("Connection")
@@ -332,6 +371,7 @@ Controls.Dialog {
                 // hidden session, which is why it is off until asked for.
                 Controls.CheckBox {
                     id: advisorBox
+                    enabled: featuresBox.checked
                     text: qsTr("Review each dev turn with an advisor")
                     Kirigami.FormData.label: qsTr("Advisor:")
                 }

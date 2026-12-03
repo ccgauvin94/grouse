@@ -371,6 +371,17 @@ class SecureStore(context: Context) {
      *  Defaulting it off means a fresh install against any goose server is a plain chat client
      *  and nothing is broken-looking; turning it on is an explicit choice by someone who knows
      *  they have the jobs. */
+    /**
+     * The boundary between "a goose client" and "grouse": everything this app adds that stock
+     * goose does not have (docs/NON_STANDARD.md). ON by default so an existing install keeps
+     * what it had; turning it off leaves the assistant stack, the advisor, the tool-run labels
+     * and the grouse session tags all off at the core, and hides their entry points here.
+     */
+    var features: Boolean
+        get() = cfg.getBoolean("features", true)
+        set(v) = cfg.edit().putBoolean("features", v).apply()
+
+    /** Sub-switch under [features]: the assistant stack (My Day, threads, the Assistant chat). */
     var assistantEnabled: Boolean
         get() = cfg.getBoolean("assistant_enabled", false)
         set(v) = cfg.edit().putBoolean("assistant_enabled", v).apply()

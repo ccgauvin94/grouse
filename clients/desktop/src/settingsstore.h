@@ -31,6 +31,8 @@ public:
     bool configuredProvidersOnly() const;
     bool runSummaries() const;
     bool rescaleImages() const;
+    bool features() const;
+    bool assistantStack() const;
     bool advisor() const;
     bool debugTools() const;
     QString workingDir() const;
@@ -46,6 +48,8 @@ public:
     void setConfiguredProvidersOnly(bool v);
     void setRunSummaries(bool v);
     void setRescaleImages(bool v);
+    void setFeatures(bool v);
+    void setAssistantStack(bool v);
     void setAdvisor(bool v);
     void setDebugTools(bool v);
     void setWorkingDir(const QString &v);

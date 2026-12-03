@@ -327,7 +327,9 @@ impl RoamPeer {
         // The remote goose's session/new deserializer REQUIRES mcpServers
         // (a missing field is a hard protocol error, not a default) — the
         // shared builder sends it for every transport.
-        let params = crate::session::session_new_params("grouse", cwd, None, None, mode);
+        // A peer session has no grouse tags to write: the mode is a client convention and
+        // this is the peer's own goose. `features` off is the same packet.
+        let params = crate::session::session_new_params("grouse", cwd, None, None, mode, false);
         let reply = cx
             .send_request(UntypedMessage::new("session/new", params)?)
             .block_task()

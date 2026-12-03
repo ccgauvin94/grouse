@@ -201,7 +201,7 @@ fun LandingScreen(
                     Text("New dev chat")
                 }
             }
-            if (cm.assistantEnabled.value) {
+            if (cm.features.value && cm.assistantEnabled.value) {
                 item {
                     OutlinedButton(onClick = onOpenAssistant, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         Icon(Icons.Filled.Psychology, contentDescription = null)

@@ -49,6 +49,9 @@ internal fun validatedPushSession(
 object Push {
     /** Turn push on: ensure a distributor is chosen, then register (→ GoosePushService.onNewEndpoint). */
     fun enable(activity: Activity) {
+        // Push is part of the grouse boundary (the envelope, the endpoint key, the sender):
+        // a plain-goose client registers nothing.
+        if (!SecureStore(activity).features) return
         SecureStore(activity).pushEnabled = true
         UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { ok ->
             if (ok) UnifiedPush.register(activity)
@@ -64,6 +67,7 @@ object Push {
     /** Re-register on app start so the endpoint is refreshed (endpoints can rotate). */
     fun refresh(context: Context) {
         val store = SecureStore(context)
+        if (!store.features) return
         if (store.pushEnabled && UnifiedPush.getSavedDistributor(context) != null) UnifiedPush.register(context)
     }
 }

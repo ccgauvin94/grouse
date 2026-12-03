@@ -27,6 +27,10 @@ bool SettingsStore::notificationsEnabled() const { return m_store.value(QStringL
 bool SettingsStore::configuredProvidersOnly() const { return m_store.value(QStringLiteral("configured_providers_only"), true).toBool(); }
 bool SettingsStore::runSummaries() const { return m_store.value(QStringLiteral("run_summaries"), true).toBool(); }
 bool SettingsStore::rescaleImages() const { return m_store.value(QStringLiteral("image_rescale"), true).toBool(); }
+// THE BOUNDARY: everything grouse adds that stock goose does not have
+// (docs/NON_STANDARD.md). ON by default so an existing install keeps what it had.
+bool SettingsStore::features() const { return m_store.value(QStringLiteral("features"), true).toBool(); }
+bool SettingsStore::assistantStack() const { return m_store.value(QStringLiteral("assistant"), true).toBool(); }
 bool SettingsStore::advisor() const { return m_store.value(QStringLiteral("advisor"), false).toBool(); }
 bool SettingsStore::debugTools() const { return m_store.value(QStringLiteral("debug_tools"), false).toBool(); }
 QString SettingsStore::workingDir() const { return m_store.value(QStringLiteral("cwd"), QString()).toString(); }
@@ -91,6 +95,22 @@ void SettingsStore::setDebugTools(bool v)
 {
     m_store.setValue(QStringLiteral("debug_tools"), v);
     emit m_manager.settingsChanged();
+}
+void SettingsStore::setFeatures(bool v)
+{
+    if (features() == v)
+        return;
+    m_store.setValue(QStringLiteral("features"), v);
+    emit m_manager.settingsChanged();
+    m_manager.syncFeaturesToCore();
+}
+void SettingsStore::setAssistantStack(bool v)
+{
+    if (assistantStack() == v)
+        return;
+    m_store.setValue(QStringLiteral("assistant"), v);
+    emit m_manager.settingsChanged();
+    m_manager.syncAssistantStackToCore();
 }
 void SettingsStore::setAdvisor(bool v)
 {

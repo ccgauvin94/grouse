@@ -845,6 +845,7 @@ Controls.ApplicationWindow {
                         text: qsTr("My Day")
                         icon.name: "view-calendar-day"
                         Layout.fillWidth: true
+                        visible: Mgr.features && Mgr.assistantStack
                         onClicked: Mgr.openMyDay()
                     }
 
