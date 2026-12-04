@@ -286,7 +286,7 @@ impl GrouseUnstable {
 
     /// List GLOBAL extension defaults (config.yaml); surfaces as `on_extensions`.
     pub fn list_global_extensions(&self) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.relist_global_extensions(&*conn);
     }
 
@@ -295,7 +295,7 @@ impl GrouseUnstable {
     /// `configKey` and rejects the old shape). Re-lists so the UI reflects the
     /// new enabled state.
     pub fn set_extension_enabled(&self, config_key: String, enabled: bool) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/config/extensions/set-enabled",
@@ -313,7 +313,7 @@ impl GrouseUnstable {
             );
             return;
         };
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/config/extensions/add",
@@ -330,7 +330,7 @@ impl GrouseUnstable {
     /// handler branches on the requested `source_type`). Surfaces as `on_projects` /
     /// `on_skills`.
     pub fn sources_list(&self, source_type: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) =
             self.call(&*conn, "_goose/unstable/sources/list", json!({"type": source_type}))
         {
@@ -366,7 +366,7 @@ impl GrouseUnstable {
         description: String,
         content: String,
     ) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/sources/create",
@@ -383,7 +383,7 @@ impl GrouseUnstable {
 
     /// Delete a project or skill by its source PATH; re-lists the touched family.
     pub fn sources_delete(&self, source_type: String, path: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/sources/delete",
@@ -401,7 +401,7 @@ impl GrouseUnstable {
         description: String,
         content: String,
     ) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/sources/update",
@@ -425,7 +425,7 @@ impl GrouseUnstable {
     /// value comes from the server, in key order for a stable UI paint. A reply without an
     /// object `config` yields no events — nothing is inferred or invented locally.
     pub fn config_read_all(&self) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) = self.call(&*conn, "_goose/unstable/config/read-all", json!({})) {
             let Some(config) = result.get("config").and_then(Value::as_object) else { return };
             let mut keys: Vec<_> = config.keys().collect();
@@ -446,7 +446,7 @@ impl GrouseUnstable {
     /// because the callback has no secret flag. Legacy `config_read` keeps the
     /// BARE key: provider pickers have matched on it since the first release.
     pub fn config_read_ex(&self, key: String, is_secret: bool) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) = self.call(
             &*conn,
             "_goose/unstable/config/read",
@@ -463,7 +463,7 @@ impl GrouseUnstable {
     }
 
     pub fn config_read(&self, key: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) =
             self.call(&*conn, "_goose/unstable/config/read", json!({"key": key.clone(), "isSecret": false}))
         {
@@ -475,7 +475,7 @@ impl GrouseUnstable {
     /// Upsert one global config.yaml value (new sessions only). The reply is empty; nothing
     /// to reflect — the caller re-reads if it wants confirmation (desktop behavior).
     pub fn config_upsert_ex(&self, key: String, value: String, is_secret: bool) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.main_or_peer() else { return };
         self.call(
             &*conn,
             "_goose/unstable/config/upsert",
@@ -490,7 +490,7 @@ impl GrouseUnstable {
     /// Remove one global config.yaml value. The reply is empty; the caller re-reads if it
     /// wants confirmation.
     pub fn config_remove(&self, key: String, is_secret: bool) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.main_or_peer() else { return };
         self.call(
             &*conn,
             "_goose/unstable/config/remove",
@@ -572,14 +572,14 @@ impl GrouseUnstable {
 
     /// List saved recipes; surfaces as `on_recipes`.
     pub fn recipes_list(&self) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.relist_recipes(&*conn);
     }
 
     /// Schedule a recipe (`cron_schedule` omitted → explicit null = unschedule); re-lists
     /// schedules AND recipes (a schedule row appears/disappears in both).
     pub fn recipes_schedule(&self, id: String, cron_schedule: Option<String>) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/recipes/schedule",
@@ -593,7 +593,7 @@ impl GrouseUnstable {
     /// raw listed shape — anything modelled would silently drop fields); re-lists.
     pub fn recipes_save(&self, id: String, recipe: String) {
         let Ok(recipe) = serde_json::from_str::<Value>(&recipe) else { return };
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/recipes/save",
@@ -604,7 +604,7 @@ impl GrouseUnstable {
 
     /// Delete a recipe; re-lists.
     pub fn recipes_delete(&self, id: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(&*conn, "_goose/unstable/recipes/delete", json!({"id": id}));
         self.relist_recipes(&*conn);
     }
@@ -615,7 +615,7 @@ impl GrouseUnstable {
 
     /// List schedule jobs; surfaces as `on_schedules`.
     pub fn schedules_list(&self) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.relist_schedules(&*conn);
     }
 
@@ -642,7 +642,7 @@ impl GrouseUnstable {
 
     /// Change a job's cron (recipe content is untouched); re-lists.
     pub fn schedules_update(&self, schedule_id: String, cron: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             "_goose/unstable/schedules/update",
@@ -731,7 +731,7 @@ impl GrouseUnstable {
     /// Which dictation providers the server has configured; surfaces as
     /// `on_dictation_config` (raw JSON map, the shim's list-reply convention).
     pub fn dictation_config(&self) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) = self.call(&*conn, "_goose/unstable/dictation/config", json!({})) {
             let providers = result.get("providers").cloned().unwrap_or(Value::Null);
             self.listener.on_dictation_config(providers.to_string());
@@ -744,7 +744,7 @@ impl GrouseUnstable {
     /// utterance, `mime_type` one of `audio/wav|webm|mp4|m4a|mpeg` — so this is a
     /// blocking round-trip (STT decode + provider). Call it off the UI thread.
     pub fn dictation_transcribe(&self, audio: String, mime_type: String, provider: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) = self.call(
             &*conn,
             "_goose/unstable/dictation/transcribe",
@@ -764,15 +764,19 @@ impl GrouseUnstable {
     /// fails instead of answering a different form. `values` is JSON mapping
     /// key → string.
     pub fn respond_recipe_params(&self, request_id: String, action: String, values: String) {
-        // Disconnected is a silent no-op on the whole shim (CONTRACT §1).
-        if spine::current_conn().is_none() {
-            return;
-        }
+        // No connection check: the request is parked in a table and the answer goes to its
+        // waiter. A roam-only client has no main wire, and this guard silently dropped every
+        // recipe form it was shown.
         if !spine::answer_request(
             PendingRequest::RecipeParams,
             &request_id,
             Self::recipe_params_answer(&action, &values),
         ) {
+            // Disconnected with no waiter left: the shim's no-op contract. Connected (on ANY
+            // wire) an unknown id is a real error — a stale form was answered.
+            if spine::current_conn().is_none() && spine::any_peer().is_none() {
+                return;
+            }
             self.listener.on_error(
                 "_goose/unstable/session/recipe/request-params".to_string(),
                 format!("no pending recipe form for request {request_id}"),
@@ -784,15 +788,15 @@ impl GrouseUnstable {
     /// object, `decline` / `cancel` without one. The id comes from
     /// `on_elicitation`; a stale id fails without touching another request.
     pub fn respond_elicitation(&self, request_id: String, action: String, content: String) {
-        // Disconnected is a silent no-op on the whole shim (CONTRACT §1).
-        if spine::current_conn().is_none() {
-            return;
-        }
+        // As `respond_recipe_params`: parked requests are connection-agnostic.
         if !spine::answer_request(
             PendingRequest::Elicitation,
             &request_id,
             Self::elicitation_answer(&action, &content),
         ) {
+            if spine::current_conn().is_none() && spine::any_peer().is_none() {
+                return;
+            }
             self.listener.on_error(
                 "elicitation/create".to_string(),
                 format!("no pending elicitation for request {request_id}"),
@@ -1006,8 +1010,8 @@ impl GrouseUnstable {
     }
 
     /// The connection that answers a CONNECTION-level question (provider inventory, model
-    /// list, config) for what the reader is looking at: the owner of the displayed chat
-    /// first, then the main wire, then any peer.
+    /// list, extensions, sources, recipes, schedules) for what the reader is looking at: the
+    /// owner of the displayed chat first, then the main wire, then any peer.
     ///
     /// `spine::current_conn()` alone was wrong for a roam-ONLY client: a phone talking to a
     /// host agent over iroh has no main wire, so `providers_list` returned early, the app's
@@ -1019,6 +1023,14 @@ impl GrouseUnstable {
                 return Some(conn);
             }
         }
+        spine::current_conn().or_else(spine::any_peer)
+    }
+
+    /// Main wire if there is one, else any live peer. For the few calls whose target must NOT
+    /// follow the chat on screen — KEY/VALUE config is operator plumbing (the push endpoint
+    /// the notifier reads, the advisor pin), so one key must not have two homes depending on
+    /// which conversation happens to be open.
+    fn main_or_peer(&self) -> Option<Arc<dyn RpcConn>> {
         spine::current_conn().or_else(spine::any_peer)
     }
 
@@ -1096,7 +1108,7 @@ impl GrouseUnstable {
     }
 
     fn schedule_mutation(&self, op: &str, schedule_id: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         self.call(
             &*conn,
             &format!("_goose/unstable/schedules/{op}"),

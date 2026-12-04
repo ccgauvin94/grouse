@@ -2668,12 +2668,9 @@ impl Core {
         if was && !enabled {
             self.inner.thread_map.lock().clear();
             self.inner.last_notes.lock().clear();
-            self.note(
-                "features: OFF — no My Day, threads, Assistant, advisor, run labels or push"
-                    .to_string(),
-            );
+            self.note("features: OFF — no My Day, threads, Assistant, advisor, run labels or push");
         } else if !was && enabled {
-            self.note("features: ON".to_string());
+            self.note("features: ON");
         }
         // The live wire writes the tags on `session/new`, so it has to know too.
         if let Some(conn) = self.inner.conn.lock().clone() {
@@ -2709,7 +2706,7 @@ impl Core {
     /// turn: a client that keeps asking while the switch is off is a client bug worth seeing.
     fn features_wanted(&self) -> bool {
         if !self.features() {
-            self.note("features: call refused — the switch is off".to_string());
+            self.note("features: call refused — the switch is off");
             return false;
         }
         true
@@ -2722,7 +2719,7 @@ impl Core {
             return false;
         }
         if !self.assistant_stack() {
-            self.note("features: assistant call refused — its sub-switch is off".to_string());
+            self.note("features: assistant call refused — its sub-switch is off");
             return false;
         }
         true

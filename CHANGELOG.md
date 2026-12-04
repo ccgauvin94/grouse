@@ -6,6 +6,23 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — every connection-level screen now talks to the agent you are looking at
+
+- **Extensions, sources (projects/skills), recipes, schedules, providers and dictation all
+  resolved the MAIN wire** (`spine::current_conn()`). On a roam-only client — a phone talking
+  to a host agent over iroh, no WebSocket at all — every one of them was empty or wrote nowhere.
+  The provider list was the visible one (0.3.31); the rest was the same bug behind other
+  screens.
+- They now ask `control_conn()`: the chat on screen's owner first (a `roam:` display id routes
+  to its peer), then the main wire, then any live peer.
+- **Key/value config is the deliberate exception** (`main_or_peer()`): the push endpoint the
+  notifier reads and the advisor pin are operator plumbing, so one key must not have two homes
+  depending on which conversation is open.
+- **A parked server request is connection-agnostic.** Answering a recipe form or an elicitation
+  was behind a `current_conn().is_none()` guard, so a roam-only client could never answer one.
+  The guard is gone; the disconnected-and-no-waiter case stays silent, which is what the
+  `grouse-unstable` no-op contract asserts.
+
 ### Fixed — the provider picker on a roam-only client showed only the current provider
 
 - **`providers/list` and `supported-models/list` asked the MAIN wire, which a roam-only client
