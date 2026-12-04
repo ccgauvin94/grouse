@@ -6,6 +6,17 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — the provider picker on a roam-only client showed only the current provider
+
+- **`providers/list` and `supported-models/list` asked the MAIN wire, which a roam-only client
+  does not have.** The phone connected to a host agent over iroh got an empty inventory, and the
+  Model sheet fell back to just the current provider — which read as "gauvin.id is not
+  configured on that host". It is: the host's `providers.gauvin-id` block landed at 11:05 and the
+  agent restarted at 11:11 with `LOCALAI_API_KEY` in `roam.env`.
+- Both now resolve through `control_conn()`: the chat on screen's owner first (a `roam:` display
+  id routes to its peer), then the main wire, then any live peer. The registry follows the same
+  resolver pattern as the peer lookup, so the shim still holds no Core handle.
+
 ### Added — grouse-tools is one installable extension, and the core can meet it
 
 - **`ccgauvin94/grouse-tools`**: every server-side grouse feature behind ONE MCP extension —

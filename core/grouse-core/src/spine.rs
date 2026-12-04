@@ -152,6 +152,34 @@ pub(crate) fn register_active_session_resolver(f: Arc<dyn Fn() -> Option<String>
     *ACTIVE_SESSION_RESOLVER.lock() = Some(f);
 }
 
+/// Any live peer connection, for a CONNECTION-level question when there is no main wire
+/// (a roam-only client). Installed by the Core, same pattern as the peer resolver.
+static ANY_PEER_RESOLVER: Mutex<Option<Arc<dyn Fn() -> Option<Arc<dyn RpcConn>> + Send + Sync>>> =
+    Mutex::new(None);
+
+pub(crate) fn register_any_peer_resolver(
+    f: Arc<dyn Fn() -> Option<Arc<dyn RpcConn>> + Send + Sync>,
+) {
+    *ANY_PEER_RESOLVER.lock() = Some(f);
+}
+
+/// The DISPLAYED session id, with its `roam:` prefix when a peer owns it — what
+/// `route()` takes. Distinct from [`active_session`], which is the WIRE id (steer sends it).
+static DISPLAYED_RESOLVER: Mutex<Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>> =
+    Mutex::new(None);
+
+pub(crate) fn register_displayed_resolver(f: Arc<dyn Fn() -> Option<String> + Send + Sync>) {
+    *DISPLAYED_RESOLVER.lock() = Some(f);
+}
+
+pub(crate) fn displayed_session() -> Option<String> {
+    DISPLAYED_RESOLVER.lock().as_ref().and_then(|resolve| resolve())
+}
+
+pub(crate) fn any_peer() -> Option<Arc<dyn RpcConn>> {
+    ANY_PEER_RESOLVER.lock().as_ref().and_then(|resolve| resolve())
+}
+
 pub(crate) fn active_session() -> Option<String> {
     ACTIVE_SESSION_RESOLVER
         .lock()

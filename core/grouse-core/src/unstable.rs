@@ -500,7 +500,7 @@ impl GrouseUnstable {
 
     /// Live model list for a provider; surfaces as `on_supported_models(provider, models)`.
     pub fn supported_models(&self, provider: String) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) = self.call(
             &*conn,
             "_goose/unstable/providers/supported-models/list",
@@ -520,7 +520,7 @@ impl GrouseUnstable {
     /// idea of which were set up; both are the server's to know, and both drifted.
     /// An empty `providerIds` asks for everything.
     pub fn providers_list(&self) {
-        let Some(conn) = spine::current_conn() else { return };
+        let Some(conn) = self.control_conn() else { return };
         if let Some(result) = self.call(
             &*conn,
             "_goose/unstable/providers/list",
@@ -1003,6 +1003,23 @@ impl GrouseUnstable {
                 .unwrap_or(false),
             Err(_) => true,
         }
+    }
+
+    /// The connection that answers a CONNECTION-level question (provider inventory, model
+    /// list, config) for what the reader is looking at: the owner of the displayed chat
+    /// first, then the main wire, then any peer.
+    ///
+    /// `spine::current_conn()` alone was wrong for a roam-ONLY client: a phone talking to a
+    /// host agent over iroh has no main wire, so `providers_list` returned early, the app's
+    /// inventory was empty, and the provider picker fell back to just the current provider —
+    /// which read as "gauvin.id is not configured on the host" (2026-12-04; it was).
+    fn control_conn(&self) -> Option<Arc<dyn RpcConn>> {
+        if let Some(key) = spine::displayed_session() {
+            if let Some(conn) = self.route(&key) {
+                return Some(conn);
+            }
+        }
+        spine::current_conn().or_else(spine::any_peer)
     }
 
     /// Resolve the RPC target for a session-bound call: the owning roam peer

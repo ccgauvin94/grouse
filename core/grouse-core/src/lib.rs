@@ -1431,6 +1431,22 @@ impl Core {
         crate::spine::register_active_session_resolver(Arc::new(move || {
             weak.upgrade().and_then(|core| core.active_session_id())
         }));
+        // The displayed chat's DISPLAY id (prefixed for a peer), which is what `route()`
+        // matches — for connection-level questions about the chat on screen.
+        let weak = Arc::downgrade(&core);
+        crate::spine::register_displayed_resolver(Arc::new(move || {
+            weak.upgrade().and_then(|core| core.inner.hub.displayed_key())
+        }));
+        // …and any live peer, so a roam-only client (no main wire at all) can still ask
+        // connection-level questions — the provider inventory was the one that bit.
+        let weak = Arc::downgrade(&core);
+        crate::spine::register_any_peer_resolver(Arc::new(move || {
+            let core = weak.upgrade()?;
+            let peers = core.inner.peers.lock();
+            peers
+                .first()
+                .map(|peer| peer.clone() as Arc<dyn crate::spine::RpcConn>)
+        }));
         core
     }
 
