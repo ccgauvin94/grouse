@@ -172,6 +172,15 @@ Deliberately **not** gated by it, because stock goose provides them: ACP, the 45
 `_goose/unstable/*` methods (§1), recipes, schedules, sources, projects, provider config, MCP
 Apps, roam, and dictation. The boundary is "what goose cannot do", not "what is not ACP".
 
+**The server side has its own home now.** Everything in §6 that runs *on the server* — files,
+notify and the state proxy — ships as ONE installable goose extension in
+[`ccgauvin94/grouse-tools`](https://github.com/ccgauvin94/grouse-tools): one container, one
+`goose://extension` deeplink, one tool namespace (`grouse-tools__*`). The core carries a
+one-retry compatibility path (legacy `assistantstate__`/`notify__`/`attachments__` →
+`grouse-tools__` → remembered), so a single block works with already-shipped clients and the
+legacy blocks keep working beside it. The assistant's *recipes* are still files goose runs;
+`assistant-state` itself stays a separate store behind the proxy.
+
 ### 6.1 What it needs on the server
 
 | dependency | kind | configured at | breaks without it |

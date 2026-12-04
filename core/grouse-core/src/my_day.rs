@@ -10,11 +10,11 @@ impl Core {
     /// One deterministic tool call. Any failure drops the cached hidden session:
     /// a refusal is what an evicted or restarted session looks like, and
     /// recreating it is cheaper than diagnosing which.
+    /// One grouse tool call, with the merged-extension compatibility retry (see
+    /// [`Core::call_grouse_tool`]).
     pub(crate) async fn tasks_call<F: Fn(&str) -> Value>(&self, build: F) -> Result<String, String> {
         let (conn, wire) = self.tasks_wire().await?;
-        let reply =
-            crate::session::request(conn.as_ref(), "_goose/unstable/tools/call", build(&wire))
-                .await;
+        let reply = self.call_grouse_tool(conn.as_ref(), build(&wire)).await;
         match reply {
             Ok(reply) => {
                 let text = crate::tasks::content_text(&reply);
@@ -32,6 +32,60 @@ impl Core {
                 Err(e.to_string())
             }
         }
+    }
+
+    /// `_goose/unstable/tools/call` with ONE compatibility retry.
+    ///
+    /// A deployment may expose every grouse tool under a single extension block — the
+    /// single-click `grouse-tools` install (github.com/ccgauvin94/grouse-tools). goose
+    /// namespaces a tool by its BLOCK, so those tools arrive as `grouse-tools__<tool>` while
+    /// the constants here still say `assistantstate__` / `notify__` / `attachments__` (the
+    /// three legacy blocks, which every shipped client still asks for). Rather than a config
+    /// resolution pass and a coordinated client release, the call retries once under the
+    /// merged prefix when the server says the name is unknown, and remembers the winner so
+    /// only the first call of a session pays for it.
+    ///
+    /// The block must be named `grouse-tools` for this path; the installer's deeplink pins
+    /// that name. An unrecognised failure is returned untouched — this must never turn one
+    /// real error into a second call.
+    pub(crate) async fn call_grouse_tool(
+        &self,
+        conn: &dyn crate::session::ChatEndpoint,
+        mut params: Value,
+    ) -> Result<Value, crate::spine::AcpError> {
+        const MERGED: &str = "grouse-tools";
+        let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let Some((prefix, tool)) = name.split_once("__") else {
+            return crate::session::request(conn, "_goose/unstable/tools/call", params).await;
+        };
+        // What this endpoint has answered to before, per tool group. A merged install answers
+        // once with a not-found and then never pays again.
+        let remembered = self.inner.tool_prefix.lock().get(prefix).cloned();
+        if let Some(known) = remembered {
+            if known != prefix {
+                params["name"] = Value::String(format!("{known}__{tool}"));
+            }
+        }
+        let reply = crate::session::request(conn, "_goose/unstable/tools/call", params.clone()).await;
+        let unknown = match &reply {
+            Err(error) => error.to_string().to_lowercase().contains("not found"),
+            Ok(value) => {
+                crate::tasks::is_error(value)
+                    && crate::tasks::content_text(value).to_lowercase().contains("not found")
+            }
+        };
+        if !unknown || prefix == MERGED {
+            return reply;
+        }
+        params["name"] = Value::String(format!("{MERGED}__{tool}"));
+        let retried = crate::session::request(conn, "_goose/unstable/tools/call", params).await;
+        if retried.is_ok() {
+            self.inner
+                .tool_prefix
+                .lock()
+                .insert(prefix.to_string(), MERGED.to_string());
+        }
+        retried
     }
 
     /// All three lists in one `on_tasks`. Sent together because the tab paints them

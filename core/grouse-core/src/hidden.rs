@@ -192,7 +192,7 @@ impl Core {
             }
         };
         let reply =
-            crate::session::request(owner.as_ref(), "_goose/unstable/tools/call", build(&wire))
+            self.call_grouse_tool(owner.as_ref(), build(&wire))
                 .await;
         match reply {
             Ok(reply) => {
@@ -265,7 +265,7 @@ impl Core {
             // chunk must fail (and emit FileEvent::Failed) instead of parking
             // this task forever.
             let reply =
-                crate::session::request(owner.as_ref(), "_goose/unstable/tools/call", params)
+                self.call_grouse_tool(owner.as_ref(), params)
                     .await
                     .map_err(|e| e.to_string())?;
             if crate::tasks::is_error(&reply) {

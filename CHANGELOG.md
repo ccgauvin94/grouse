@@ -6,6 +6,21 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — grouse-tools is one installable extension, and the core can meet it
+
+- **`ccgauvin94/grouse-tools`**: every server-side grouse feature behind ONE MCP extension —
+  attachments and notify in-process, the assistant-state tools proxied — with a
+  `goose://extension` one-click deeplink (`install.html`), a Containerfile, a rootless quadlet
+  and a stdlib contract test. `assistant-state` stays its own store; unset
+  `ASSISTANT_STATE_URL` simply means no state tools, so it installs on a goose host with no
+  assistant.
+- **The core retries the merged prefix once.** goose namespaces a tool by its extension block,
+  so the one block makes everything `grouse-tools__<tool>` while the shipped clients still ask
+  for `assistantstate__…`, `notify__…` and `attachments__…`. `Core::call_grouse_tool` now
+  rewrites the name on a "tool not found" answer, retries once, and remembers which prefix
+  works per session — so one block works with released clients, and the three legacy blocks
+  keep working alongside it.
+
 ### Added — one boundary switch between a goose client and grouse
 
 - **`Grouse features`** (Settings, both clients) is the project boundary: everything this

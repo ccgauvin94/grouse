@@ -1195,6 +1195,11 @@ struct CoreInner {
     /// Refreshed with the My Day lists; the label set that needs one is derived from
     /// those same rows.
     thread_map: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Which extension block each grouse tool GROUP answers to on this endpoint, once the
+    /// server has said the legacy prefix is unknown: `assistantstate`/`notify`/`attachments`
+    /// → `grouse-tools` (the single-block install). Empty is every deployment until it
+    /// installs the merged extension, and means "use the legacy constants".
+    tool_prefix: Mutex<HashMap<String, String>>,
     /// Serialises My Day refreshes.
     ///
     /// A refresh is not just a read: it MINTS thread conversations, and two of them
@@ -1384,6 +1389,7 @@ impl Core {
                 self_ref: std::sync::OnceLock::new(),
                 tasks_session: Mutex::new(None),
                 file_sessions: Mutex::new(HashMap::new()),
+                tool_prefix: Mutex::new(HashMap::new()),
                 thread_map: Mutex::new(std::collections::BTreeMap::new()),
                 tasks_refresh_lock: tokio::sync::Mutex::new(()),
                 last_notes: Mutex::new(std::collections::BTreeMap::new()),
