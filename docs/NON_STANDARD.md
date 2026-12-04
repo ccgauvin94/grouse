@@ -174,8 +174,9 @@ Apps, roam, and dictation. The boundary is "what goose cannot do", not "what is 
 
 **The server side has its own home now.** Everything in §6 that runs *on the server* — files,
 notify and the state proxy — ships as ONE installable goose extension in
-[`ccgauvin94/grouse-tools`](https://github.com/ccgauvin94/grouse-tools): one container, one
-`goose://extension` deeplink, one tool namespace (`grouse-tools__*`). The core carries a
+[`ccgauvin94/grouse-tools`](https://github.com/ccgauvin94/grouse-tools): one
+`goose://extension` install (the stdio server via `uvx`, or one HTTP container where many
+sessions are live), one tool namespace (`grouse-tools__*`). The core carries a
 one-retry compatibility path (legacy `assistantstate__`/`notify__`/`attachments__` →
 `grouse-tools__` → remembered), so a single block works with already-shipped clients and the
 legacy blocks keep working beside it. The assistant's *recipes* are still files goose runs;
