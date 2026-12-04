@@ -3450,14 +3450,15 @@ class ConnectionManager private constructor(context: Context) {
             // Transcript MCP-App rows whose template fetch was skipped because the
             // paint landed before the wire rebinds: retry now the session is active.
             refetchAppTemplates()
-            // The global extension catalog (Tools sheet / + sheet rows). Without this the
-            // catalog only loaded when a sheet happened to open after Ready — a sheet opened
-            // during a reconnect window bailed on `!live` and stayed "loading" forever.
-            io { unstable.listGlobalExtensions() }
-            // The provider inventory: catalog + which are configured + their models.
-            io { unstable.providersList() }
             core.listSessions()   // so the Assistant thread can be resolved by title
         }
+        // The global extension catalog (Tools sheet / + sheet rows) and the provider
+        // inventory (Model sheet). Asked for EVERY ready session — the core routes both to
+        // the chat on screen's owner, so a peer chat gets the peer's catalog. They used to sit
+        // inside the main-only block above, which is why a roam chat's Model sheet offered
+        // exactly one provider (2026-12-04).
+        io { unstable.listGlobalExtensions() }
+        io { unstable.providersList() }
         // A prompt typed before the chat bound (currentSession was null) has no session key.
         // Bind it to the session that just became ready so the drain below sends it instead
         // of leaving it in the queue forever.

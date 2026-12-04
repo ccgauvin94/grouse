@@ -6,6 +6,17 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — the provider list was never ASKED for on a peer chat
+
+- `onReady` fetched the provider inventory and the global extension catalog **inside the
+  main-only branch** (`currentRoamPeer == null`). A chat owned by a roam peer skipped both, so
+  `providers` stayed empty and the Model sheet fell back to the current provider — the real
+  reason a Phaethon chat offered only "OpenCode Go". The provider call was fixed to route to
+  the chat's owner in 0.3.32; nothing was asking.
+- Both are now fetched for every ready session (core routes by the chat on screen), and the
+  Model sheet refreshes the inventory itself as it opens, so a chat opened before the wire was
+  up still fills in.
+
 ### Fixed — every connection-level screen now talks to the agent you are looking at
 
 - **Extensions, sources (projects/skills), recipes, schedules, providers and dictation all

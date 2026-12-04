@@ -507,7 +507,12 @@ internal fun ModelSheet(
     knownModels: Set<String>,
     onPick: (String, String) -> Unit,
     onDismiss: () -> Unit,
+    /** Ask the server for the provider inventory as the sheet opens. It is routed to the chat
+     *  on screen's owner, so a peer chat gets the peer's list instead of the old main-only
+     *  refresh (which made a roam chat offer exactly one provider — 2026-12-04). */
+    onRefresh: () -> Unit = {},
 ) {
+    LaunchedEffect(Unit) { onRefresh() }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(stringResource(R.string.model_title), style = MaterialTheme.typography.titleLarge)
