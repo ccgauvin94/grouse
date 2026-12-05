@@ -794,12 +794,13 @@ private fun splitToolTitle(title: String): Pair<String, String> {
 }
 
 /** Collapsed: one chip per STEP — a burst of thinking and the calls it ran — labelled with what
- *  the step set out to do (the model writes that line at the end of the turn; until then the
- *  core's provisional label stands), or "N× <tool>" / "N tool calls" when there is nothing to
- *  draw on. Tap to expand into the step: each call preceded by the thinking the core absorbed
- *  for it, oldest first. */
+ *  the step set out to do (the core names that phase while the turn runs, and writes the final
+ *  line at the end; until it lands the provisional label stands), or "N× <tool>" / "N tool calls"
+ *  when there is nothing to draw on. Once this chip carries a label it is the progress indicator:
+ *  the typing line underneath it is suppressed (decided in ChatTranscript). Tap to expand into the
+ *  step: each call preceded by the thinking the core absorbed for it, oldest first. */
 @Composable
-internal fun ToolChipGroup(items: List<ChatMessage>, live: Boolean = false) {
+internal fun ToolChipGroup(items: List<ChatMessage>, live: Boolean = false, active: Boolean = false) {
     var expanded by remember { mutableStateOf(false) }
     val names = items.map { splitToolTitle(it.text).first }.distinct()
     // The label rides on the first row: the core anchors a run on its first call.
@@ -809,7 +810,10 @@ internal fun ToolChipGroup(items: List<ChatMessage>, live: Boolean = false) {
     }
     // The step is still working while any of its calls is: same pulse the single
     // call shows, so a multi-call step does not look finished between calls.
-    val running = live && items.any { it.status == "in_progress" }
+    // `active` marks the newest group while its turn is live: the phase is still
+    // open between calls (the next one has not landed yet), so it keeps pulsing
+    // even when no individual call reports in_progress.
+    val running = live && (active || items.any { it.status == "in_progress" })
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Surface(
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
@@ -975,6 +979,8 @@ internal fun TypingIndicator(diag: String = "") {
     // Text-only: the spinner read as a stuck progress bar and the user wanted
     // the thinking message alone while a turn runs. The loading indicator is
     // reserved for opening a session and waiting for its replay.
+    // Shown only until the newest tool chip has a label — from then on the chip's
+    // own pulse is the progress indicator (see ChatTranscript's liveSummary).
     // `diag` is the stuck-turn readout: empty while the turn is ticking along.
     Text(stringResource(R.string.grouse_is_thinking) + liveDots(true) + diag,
         style = MaterialTheme.typography.labelMedium,

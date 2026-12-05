@@ -871,7 +871,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                         "sessionId": "sess-sum",
                         "update": {
                             "sessionUpdate": "agent_message_chunk",
-                            "content": { "type": "text", "text": "1. Look up the charging issue" },
+                            "content": { "type": "text", "text": "1. Checking the charging issue" },
                             "messageId": "sum-1"
                         }
                     }

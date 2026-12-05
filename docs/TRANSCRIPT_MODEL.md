@@ -166,16 +166,20 @@ drop such rows too, so a stale cache cannot re-create an empty bubble.
 A run of consecutive tool calls collapses into a chip, and a chip labelled with a
 bare count — "11 tool calls" — says nothing about what the agent was doing. So a
 run is a **PHASE**: the calls between two visible messages. A turn therefore reads
-as its intentions in order — "Looking up the game time", "Checking your calendar",
-then the answer.
+as its intentions in order — "Checking your calendar for tomorrow", "Reconciling
+the 3pm conflict", "Updating the CLI wrapper", then the answer.
 
 - **`ToolCall.thought`** — the thinking that immediately preceded that call,
   absorbed from the `Thought` item it used to render as (which is dropped with a
   `Remove`). Thinking does **not** open a new step.
 - **`Item.thought`** — the phase's thinking, joined (what the label was drawn from).
-- **`Item.summary`** — the phase's one-line label, from the thinking that opened it
-  (first sentence, capped). Empty when the phase has nothing to draw on, and the
-  client then falls back to the call titles.
+- **`Item.summary`** — the phase's one-line label. The provisional one comes from
+  the thinking that opened it (first sentence, lead-ins like "Let me…"/"I'll…"
+  stripped, capped). A full stop only ends the sentence when whitespace follows it,
+  so an address or version ("TCP to 1.1.1.1:443", "rustls 0.23.43") is not cut in
+  half. With no thinking, the narration that opened the phase is used; with
+  neither, the call names itself ("Running git push origin main"), so a chip is
+  never a bare `shell`.
 
 A **visible message** ends a phase: the model's own narration, or your next prompt,
 is where one loop stops and the next begins. Thinking that leads nowhere (no call
@@ -190,27 +194,52 @@ model-written label exists for. The narration is the model's own semantic bounda
 so it is the one used. A phase that grows past `MAX_PHASE_CALLS` (15) is split, so a
 long silent loop still reads as a few chunks instead of one opaque chip.
 
-(Issue #13 collapsed the whole loop into one run when a count was all a chip
-showed. That is the right shape now that the label is model-written: one chip can
-carry a loop and still say what it set out to do.)
-
-**The rewrite.** The label above is *provisional*. At the end of a turn the core
+**The rewrite, while the turn runs.** The label above is *provisional*. The core
 asks the model — on a **hidden session** (`_meta.hidden`, so goose's unlistable
 `hidden` session type keeps it out of `session/list` and it can never appear as a
-chat) — for one short line per phase, in the register of an INTENTION ("Looking up
-the game time", not "The user is asking what time…"), and the answer replaces the
-label with an `Upsert`. A phase's thinking is sampled one line per burst, so the
-label sees the arc of the phase rather than only the sentence it opened with. A
-turn's phases are capped (`MAX_SUMMARIZED_STEPS`, 40) so an unusually long loop
-cannot turn this into a large request; phases past the cap keep their provisional
-label. It is one small inference per turn, sent after the turn is over (so it never
-delays a reply), skipped when the client turns it off (`set_run_summaries`), and
-skipped for a phase with no thinking to condense. A phase that closes while a pass
-is in flight is queued, not dropped: the finishing pass labels it, so the turn's
-last phase is never left on its provisional label. Wherever the model does not
-answer, the provisional label stands. The hidden session is emptied after every
-request (`_goose/unstable/session/conversation/truncate`) so its context cannot
-grow turn on turn.
+chat) — for one short line per phase, in the register of an INTENTION ("Checking
+your calendar for tomorrow", not "The user is asking what time…"), and the answer
+replaces the label with an `Upsert`.
+
+- **The open phase is labelled too.** A silent loop keeps one phase open until the
+  turn ends, so labelling only CLOSED phases meant the common case learned its name
+  after `run_ended` — which read as the previous turn's summary arriving just as the
+  next one started. Every call schedules a debounced pass (`LABEL_OPEN_DEBOUNCE_MS`,
+  700 ms) for the phase it landed in; a phase is re-labelled at most
+  `MAX_LIVE_LABELS` (3) times and never more often than `LABEL_MIN_GAP_MS` (1.5 s),
+  so a 15-call loop costs a few requests, not fifteen. A pass that wakes after the
+  turn ended does nothing: the end-of-turn pass owns the last phase then.
+- **Closed phases** are labelled when the next one opens (debounced 800 ms), and
+  the turn's end is the final sweep. A phase already labelled while the turn ran is
+  rewritten only if it has GROWN since (the pass records the call count), so the
+  last phase is not paid for twice.
+- **The prompt carries the turn's request**, the phase's thinking (sampled one line
+  per burst, so it sees the arc rather than the opening sentence), its tool titles,
+  and the narration that opened it. The request is what lets a label say "checking
+  your calendar for tomorrow" instead of naming a tool.
+- **Labels are matched by position**, so a reply that skips, merges or renumbers an
+  item would put the wrong line on the wrong chip. The reply is applied only when
+  it covers every phase exactly once; otherwise the provisional labels stand.
+- A phase that closes while a pass is in flight is queued, not dropped, and the
+  queue keeps the NEWER framing for the same phase. Wherever the model does not
+  answer, the provisional label stands. The hidden session is emptied after every
+  request (`_goose/unstable/session/conversation/truncate`) so its context cannot
+  grow turn on turn.
+- **An operator can pin a faster model** for labels: `GROUSE_LABEL_MODEL` /
+  `GROUSE_LABEL_PROVIDER` on the goose host (read through
+  `_goose/unstable/config/read`), same shape as the advisor's keys. Unset means the
+  chat's own model. A few words from a small local model answer in tens of
+  milliseconds where a cloud model costs a second or two — the difference between a
+  chip that names itself while you watch and one that arrives after the turn.
+- The work is skipped when the client turns it off (`set_run_summaries`), and the
+  turn's phases are capped (`MAX_SUMMARIZED_STEPS`, 40) so an unusually long loop
+  cannot turn this into a large request; phases past the cap keep their provisional
+  label.
+
+**The client draws one progress line.** While a turn runs, Android hides
+"Grouse is thinking…" once the newest chip carries a label (the chip pulses even
+between calls); desktop does the same with its "Grouse is working…" footer via
+`MessageListModel.lastSummary`.
 
 **Replay.** goose re-sends the reasoning trail on every `session/load`, but a
 standalone replayed thought would double the trail and carries no stable id to

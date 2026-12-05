@@ -679,49 +679,62 @@ rules, cwd={cwd}",
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
         run_ids: Vec<String>,
+        ask: String,
     ) {
         // Tool-run labels are a grouse invention too (a hidden model call per turn), so the
         // master switch turns them off with everything else.
         if !self.features() {
             return;
         }
-        let (enabled, run_ids, already) = {
+        let (enabled, run_ids, already, counts) = {
             let mut state = self.inner.state.lock();
             let ids = run_ids;
             // Steps the live passes already labelled while the turn ran are done;
             // the rest of the turn (including the step that was still open) is
             // this pass's work. The bookkeeping is per turn.
             let already = std::mem::take(&mut state.labeled_runs);
-            (state.run_summaries, ids, already)
+            let counts = state.label_counts.clone();
+            (state.run_summaries, ids, already, counts)
         };
         if !enabled {
             return;
         }
         let store = self.store_for(&key);
         let last_run = run_ids.last().cloned();
-        let runs: Vec<(String, String, Vec<String>)> = run_ids
+        let runs: Vec<LabelRun> = run_ids
             .into_iter()
-            // A step labelled mid-turn was labelled from the calls it had THEN;
-            // the last one may have gained calls since, so it is rewritten once
-            // more now that the turn is closed. The rest are done.
-            .filter(|id| Some(id) == last_run.as_ref() || !already.contains(id))
-            // One step per thinking burst means a long loop is many labels; a
-            // turn with an unusually long loop is capped so the request stays a
-            // short one. Steps past the cap keep their provisional label (the
-            // thinking's own first line) rather than waiting for a rewrite.
-            .take(MAX_SUMMARIZED_STEPS)
             .filter_map(|id| {
                 store
                     .run_framing(&id)
-                    .map(|(thought, tools)| (id, thought, tools))
+                    .map(|(thought, tools, narration, calls)| LabelRun {
+                        id,
+                        thought,
+                        tools,
+                        narration,
+                        calls,
+                    })
             })
+            // A phase labelled mid-turn was labelled from the calls it had THEN.
+            // The open one is rewritten only if it GREW since (so a phase the
+            // live pass just named is not paid for twice); the rest are done.
+            .filter(|run| {
+                if Some(&run.id) == last_run.as_ref() {
+                    counts.get(&run.id).copied().unwrap_or(0) < run.calls
+                } else {
+                    !already.contains(&run.id)
+                }
+            })
+            // A long turn is many phases; one with an unusually long loop is
+            // capped so the request stays a short one. Steps past the cap keep
+            // their provisional label rather than waiting for a rewrite.
+            .take(MAX_SUMMARIZED_STEPS)
             .collect();
         if runs.is_empty() {
             return;
         }
         let core = self.clone();
         crate::roam::runtime().spawn(async move {
-            core.rewrite_run_labels(owner, key, runs).await;
+            core.rewrite_run_labels(owner, key, runs, Some(ask)).await;
         });
     }
 
@@ -749,7 +762,7 @@ rules, cwd={cwd}",
     }
 
     pub(crate) async fn label_closed_steps(&self, gen: u64, key: String) {
-        let (enabled, ids, labeled) = {
+        let (enabled, ids, labeled, ask) = {
             let state = self.inner.state.lock();
             if state.label_gen != gen {
                 return; // a newer step superseded this pass
@@ -758,6 +771,7 @@ rules, cwd={cwd}",
                 state.run_summaries,
                 state.turn_runs.get(&key).cloned().unwrap_or_default(),
                 state.labeled_runs.clone(),
+                state.turn_ask.get(&key).cloned().unwrap_or_default(),
             )
         };
         if !enabled {
@@ -767,23 +781,106 @@ rules, cwd={cwd}",
             return;
         };
         let store = self.store_for(&key);
-        let runs: Vec<(String, String, Vec<String>)> = unlabeled_steps(&ids, &labeled)
+        let runs: Vec<LabelRun> = unlabeled_steps(&ids, &labeled)
             .into_iter()
             // The last run is the one that just OPENED — `step_closed` fires when a
-            // call starts a new phase, so what closed is the phase before it.
-            // Labelling the new one here would pin a label to a phase that has run
-            // a single call; the end-of-turn pass rewrites it from the whole phase.
+            // call starts a new phase, so what closed is the phase before it. The
+            // open one is labelled by its own live pass (`schedule_open_label`) and
+            // once more at the end of the turn, from the whole phase.
             .filter(|id| Some(id) != ids.last())
             .filter_map(|id| {
                 store
                     .run_framing(&id)
-                    .map(|(thought, tools)| (id, thought, tools))
+                    .map(|(thought, tools, narration, calls)| LabelRun {
+                        id,
+                        thought,
+                        tools,
+                        narration,
+                        calls,
+                    })
             })
             .collect();
         if runs.is_empty() {
             return;
         }
-        self.rewrite_run_labels(owner, key, runs).await;
+        self.rewrite_run_labels(owner, key, runs, Some(ask)).await;
+    }
+
+    /// Label the phase that is STILL OPEN, while the turn runs.
+    ///
+    /// This is the difference between a chip that says something as soon as there
+    /// is something to say and one that only learns its name after the turn ends.
+    /// A silent loop keeps one phase open until the turn does, so without this the
+    /// only model-written label for the common case landed after `run_ended` —
+    /// which read as "the previous turn's summary appears just as the next one
+    /// starts".
+    ///
+    /// Budgeted per run: a growing phase improves a few times (`MAX_LIVE_LABELS`),
+    /// never once per call, and never more often than `LABEL_MIN_GAP_MS`.
+    pub(crate) fn schedule_open_label(&self, key: &str, run_id: &str) {
+        if !self.features() || !self.inner.state.lock().run_summaries {
+            return;
+        }
+        let core = self.clone();
+        let key = key.to_string();
+        let run = run_id.to_string();
+        crate::roam::runtime().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(LABEL_OPEN_DEBOUNCE_MS)).await;
+            core.label_open_step(key, run).await;
+        });
+    }
+
+    async fn label_open_step(&self, key: String, run_id: String) {
+        let (enabled, ask) = {
+            let state = self.inner.state.lock();
+            (
+                state.run_summaries,
+                state.turn_ask.get(&key).cloned().unwrap_or_default(),
+            )
+        };
+        if !enabled {
+            return;
+        }
+        // The end-of-turn pass owns the last phase once the turn is over; a live
+        // pass that wakes late would be a second request for the same framing.
+        if !self.inner.state.lock().in_flight.contains(&key) {
+            return;
+        }
+        let Some(owner) = self.owner_for(&key) else {
+            return;
+        };
+        let store = self.store_for(&key);
+        let Some((thought, tools, narration, calls)) = store.run_framing(&run_id) else {
+            return;
+        };
+        {
+            let mut state = self.inner.state.lock();
+            let now = std::time::Instant::now();
+            let attempts = state.label_attempts.get(&run_id).copied().unwrap_or(0);
+            if attempts >= MAX_LIVE_LABELS {
+                return;
+            }
+            if let Some(last) = state.label_last.get(&run_id).copied() {
+                if now.duration_since(last) < std::time::Duration::from_millis(LABEL_MIN_GAP_MS) {
+                    return;
+                }
+            }
+            state.label_attempts.insert(run_id.clone(), attempts + 1);
+            state.label_last.insert(run_id.clone(), now);
+        }
+        self.rewrite_run_labels(
+            owner,
+            key,
+            vec![LabelRun {
+                id: run_id,
+                thought,
+                tools,
+                narration,
+                calls,
+            }],
+            Some(ask),
+        )
+        .await;
     }
 
     /// Pin the operator's advisor model on a freshly minted hidden session, if the
@@ -798,8 +895,32 @@ rules, cwd={cwd}",
         owner: &Arc<dyn crate::session::ChatEndpoint>,
         wire: &str,
     ) {
-        let provider = self.read_config(owner, ADVISOR_PROVIDER_KEY).await;
-        let model = self.read_config(owner, ADVISOR_MODEL_KEY).await;
+        self.pin_model(owner, wire, ADVISOR_PROVIDER_KEY, ADVISOR_MODEL_KEY, "advisor")
+            .await;
+    }
+
+    /// Pin the operator's label model on the summarizer's hidden session, if one
+    /// is configured (see [`LABEL_MODEL_KEY`]). Unset is the normal case and
+    /// means "whatever model the chat uses".
+    pub(crate) async fn pin_label_model(
+        &self,
+        owner: &Arc<dyn crate::session::ChatEndpoint>,
+        wire: &str,
+    ) {
+        self.pin_model(owner, wire, LABEL_PROVIDER_KEY, LABEL_MODEL_KEY, "labels")
+            .await;
+    }
+
+    async fn pin_model(
+        &self,
+        owner: &Arc<dyn crate::session::ChatEndpoint>,
+        wire: &str,
+        provider_key: &str,
+        model_key: &str,
+        what: &str,
+    ) {
+        let provider = self.read_config(owner, provider_key).await;
+        let model = self.read_config(owner, model_key).await;
         for params in crate::advisor::model_pin_params(wire, provider.as_deref(), model.as_deref())
         {
             if let Err(error) =
@@ -807,7 +928,7 @@ rules, cwd={cwd}",
                     .await
             {
                 eprintln!(
-                    "grouse-core: advisor model pin refused ({}) — {}",
+                    "grouse-core: {what} model pin refused ({}) — {}",
                     params.get("configId").and_then(Value::as_str).unwrap_or("?"),
                     error
                 );
@@ -826,7 +947,7 @@ rules, cwd={cwd}",
         let reply = crate::session::request(
             owner.as_ref(),
             "_goose/unstable/config/read",
-            json!({ "key": key }),
+            json!({ "key": key, "isSecret": false }),
         )
         .await
         .ok()?;
@@ -923,10 +1044,13 @@ rules, cwd={cwd}",
             .summarizer_sessions
             .insert(slot.to_string(), (hidden.clone(), wire.clone()));
         self.hidden_created(purpose);
-        // Only the advisor honours the operator's model: the summarizer's labels are a
-        // few words and should not change because someone picked a reviewer.
+        // The advisor and the label summarizer each honour their OWN operator
+        // keys, and neither follows the chat's model picker: a review and a chip
+        // label are not the conversation.
         if purpose.starts_with("advisor") {
             self.pin_advisor_model(owner, &wire).await;
+        } else if purpose.starts_with("labels") {
+            self.pin_label_model(owner, &wire).await;
         }
         Some((hidden, wire))
     }
@@ -942,23 +1066,40 @@ rules, cwd={cwd}",
         &self,
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
-        mut runs: Vec<(String, String, Vec<String>)>,
+        mut runs: Vec<LabelRun>,
+        ask: Option<String>,
     ) {
         // `labels:<endpoint>`: separate from the advisor's slot for the reason above,
         // and the same string it already used as its PURPOSE, so its cool-off and the
         // `hidden-session labels:… created` line are unchanged.
         let slot = format!("labels:{}", owner.label().unwrap_or_default());
+        let ask = ask
+            .filter(|a| !a.trim().is_empty())
+            .or_else(|| {
+                self.inner
+                    .state
+                    .lock()
+                    .turn_ask
+                    .get(&key)
+                    .cloned()
+                    .filter(|a| !a.trim().is_empty())
+            })
+            .unwrap_or_default();
         loop {
             if !self.inner.state.lock().summarizer_busy.insert(slot.clone()) {
                 // A pass is in flight, and its request was built before these steps
                 // closed. Queue them instead of dropping them: the finishing pass
                 // drains the queue, so the turn's last step still gets its rewrite
                 // (dropping it left that step on its provisional label for good).
+                //
+                // The same run can arrive twice (a live pass, then the phase closed):
+                // keep the NEWER framing, which has more calls in it.
                 let mut state = self.inner.state.lock();
                 let queued = state.label_pending.entry(slot.clone()).or_default();
                 for run in runs {
-                    if !queued.iter().any(|(id, _, _)| *id == run.0) {
-                        queued.push(run);
+                    match queued.iter_mut().find(|q| q.id == run.id) {
+                        Some(existing) => *existing = run,
+                        None => queued.push(run),
                     }
                 }
                 return;
@@ -968,14 +1109,21 @@ rules, cwd={cwd}",
                 let mut state = self.inner.state.lock();
                 if let Some(mut queued) = state.label_pending.remove(&slot) {
                     for run in queued.drain(..) {
-                        if !runs.iter().any(|(id, _, _)| *id == run.0) {
-                            runs.push(run);
+                        match runs.iter_mut().find(|r| r.id == run.id) {
+                            Some(existing) => *existing = run,
+                            None => runs.push(run),
                         }
                     }
                 }
             }
-            self.rewrite_run_labels_serial(owner.clone(), key.clone(), runs.clone(), slot.clone())
-                .await;
+            self.rewrite_run_labels_serial(
+                owner.clone(),
+                key.clone(),
+                runs.clone(),
+                slot.clone(),
+                ask.clone(),
+            )
+            .await;
             self.inner.state.lock().summarizer_busy.remove(&slot);
             // A step that closed while this pass ran was queued: label it now
             // rather than waiting for the next turn.
@@ -997,8 +1145,9 @@ rules, cwd={cwd}",
         &self,
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
-        runs: Vec<(String, String, Vec<String>)>,
+        runs: Vec<LabelRun>,
         slot: String,
+        ask: String,
     ) {
         let purpose = slot.clone();
         let Some((hidden, wire)) = self.hidden_session(&owner, &key, &slot, &purpose).await
@@ -1014,8 +1163,9 @@ rules, cwd={cwd}",
         let body = crate::summarize::prompt(
             &runs
                 .iter()
-                .map(|(_, t, tools)| (t.clone(), tools.clone()))
+                .map(|run| (run.thought.clone(), run.tools.clone(), run.narration.clone()))
                 .collect::<Vec<_>>(),
+            &ask,
         );
         let params = crate::session::prompt_params(
             &Prompt {
@@ -1056,19 +1206,34 @@ rules, cwd={cwd}",
             return;
         }
         let store = self.store_for(&key);
+        let parsed = crate::summarize::parse_labels(&text);
+        // Labels are matched to runs by POSITION, so a reply that skips, merges
+        // or renumbers an item would put the wrong line on the wrong chip. Apply
+        // only when the reply covers every run exactly once; otherwise keep the
+        // provisional labels, which are at least each run's own words.
+        if !crate::summarize::covers(runs.len(), &parsed) {
+            self.note(format!(
+                "labels {key}: reply did not cover {} run(s) ({:?}) — keeping provisional labels",
+                runs.len(),
+                parsed
+            ));
+            return;
+        }
         let mut applied = Vec::new();
-        for (n, label) in crate::summarize::parse_labels(&text) {
-            if let Some((id, _, _)) = runs.get(n - 1) {
-                store.set_run_summary(id, &label);
-                applied.push(id.clone());
+        for (n, label) in parsed {
+            if let Some(run) = runs.get(n - 1) {
+                store.set_run_summary(&run.id, &label);
+                applied.push((run.id.clone(), run.calls));
             }
         }
         // Remember what carries a model label so a later pass of the same turn
-        // does not ask for it again.
+        // does not ask for it again, and how many calls it had: the end-of-turn
+        // pass rewrites a phase only if it has grown since.
         {
             let mut state = self.inner.state.lock();
-            for id in applied {
-                state.labeled_runs.insert(id);
+            for (id, calls) in applied {
+                state.labeled_runs.insert(id.clone());
+                state.label_counts.insert(id, calls);
             }
         }
     }

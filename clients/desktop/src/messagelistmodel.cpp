@@ -94,6 +94,7 @@ void MessageListModel::clear()
 {
     if (m_rows.isEmpty())
         return;
+    const QString before = lastSummary();
     beginResetModel();
     m_rows.clear();
     m_uids.clear();
@@ -103,10 +104,12 @@ void MessageListModel::clear()
     m_deferTimer->stop();
     endResetModel();
     emit countChanged();
+    notifySummaryChanged(before);
 }
 
 void MessageListModel::replaceAll(const QList<QVariantMap> &rows)
 {
+    const QString before = lastSummary();
     beginResetModel();
     m_rows = rows;
     m_uids.clear();
@@ -120,10 +123,12 @@ void MessageListModel::replaceAll(const QList<QVariantMap> &rows)
     reindex();
     endResetModel();
     emit countChanged();
+    notifySummaryChanged(before);
 }
 
 void MessageListModel::append(const QVariantMap &message)
 {
+    const QString before = lastSummary();
     const int at = m_rows.size();
     beginInsertRows(QModelIndex(), at, at);
     m_rows << message;
@@ -133,12 +138,14 @@ void MessageListModel::append(const QVariantMap &message)
         m_rowById.insert(id, at);
     endInsertRows();
     emit countChanged();
+    notifySummaryChanged(before);
 }
 
 void MessageListModel::prepend(const QList<QVariantMap> &messages)
 {
     if (messages.isEmpty())
         return;
+    const QString before = lastSummary();
     // Present the rows oldest-first at the front: prepending the tail first
     // leaves `messages` in order.
     beginInsertRows(QModelIndex(), 0, messages.size() - 1);
@@ -149,6 +156,13 @@ void MessageListModel::prepend(const QList<QVariantMap> &messages)
     endInsertRows();
     reindex();   // every existing row shifted right
     emit countChanged();
+    notifySummaryChanged(before);
+}
+
+void MessageListModel::notifySummaryChanged(const QString &before)
+{
+    if (lastSummary() != before)
+        emit lastSummaryChanged();
 }
 
 void MessageListModel::reindex()
@@ -168,9 +182,14 @@ int MessageListModel::indexForId(const QString &id) const
 
 void MessageListModel::upsert(const QString &id, const QVariantMap &row)
 {
+    // The newest row's label decides whether the chat shows its own "working…"
+    // footer, and an Upsert is the one op that can both insert (at the tail, by
+    // seq) and replace the row a label lives on — so every return point answers.
+    const QString before = lastSummary();
     const int existing = indexForId(id);
     if (existing >= 0 && existing < m_rows.size()) {
         updateDeferred(existing, row);
+        notifySummaryChanged(before);
         return;
     }
     // Position comes from the core's `seq`, never from arrival: a prompt echo can
@@ -189,6 +208,7 @@ void MessageListModel::upsert(const QString &id, const QVariantMap &row)
     }
     if (at >= m_rows.size()) {
         append(row);
+        // append() already answered for this change.
         return;
     }
     beginInsertRows(QModelIndex(), at, at);
@@ -197,10 +217,12 @@ void MessageListModel::upsert(const QString &id, const QVariantMap &row)
     endInsertRows();
     reindex();   // every row after the insertion point shifted right
     emit countChanged();
+    notifySummaryChanged(before);
 }
 
 void MessageListModel::removeById(const QString &id)
 {
+    const QString before = lastSummary();
     const int i = indexForId(id);
     if (i < 0 || i >= m_rows.size())
         return;
@@ -210,6 +232,7 @@ void MessageListModel::removeById(const QString &id)
     endRemoveRows();
     reindex();
     emit countChanged();
+    notifySummaryChanged(before);
 }
 
 void MessageListModel::appendText(const QString &id, const QString &chunk)
@@ -285,13 +308,22 @@ QString MessageListModel::lastId() const
     return message.value(QStringLiteral("id")).toString();
 }
 
+QString MessageListModel::lastSummary() const
+{
+    if (m_rows.isEmpty())
+        return QString();
+    return m_rows.last().value(QStringLiteral("summary")).toString();
+}
+
 void MessageListModel::update(int index, const QVariantMap &message)
 {
     if (index < 0 || index >= m_rows.size())
         return;
+    const QString before = lastSummary();
     m_rows[index] = message;
     const QModelIndex mi = createIndex(index, 0);
     emit dataChanged(mi, mi);
+    notifySummaryChanged(before);
 }
 
 void MessageListModel::updateDeferred(int index, const QVariantMap &message)

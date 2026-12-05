@@ -1228,8 +1228,15 @@ Kirigami.Page {
                     // contentHeight, so positionViewAtEnd reveals the last message and the
                     // bubble together and neither is ever covered. (The advisor's notes are
                     // ordinary ROWS in the stream, not a card down here — docs/ADVISOR.md.)
+                    //
+                    // While a turn runs, the newest row IS the progress line whenever it is
+                    // a labelled tool chip: `summary` is the model's own one-line framing of
+                    // the run, so the chip already says what is happening and a second
+                    // "Grouse is working…" bubble below it only repeats the chip a beat
+                    // later. The footer is therefore for the gaps — the wait before the
+                    // first chip has a name, and turns that answer in text only.
                     footer: Rectangle {
-                                visible: Mgr.prompting
+                                visible: Mgr.prompting && Mgr.messageModel.lastSummary.length === 0
                                 width: ListView.view ? ListView.view.width : 0
                                 height: visible ? waitRow.implicitHeight + Kirigami.Units.smallSpacing : 0
                                 color: "transparent"

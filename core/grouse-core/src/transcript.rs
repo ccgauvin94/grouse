@@ -97,29 +97,127 @@ fn run_thought(calls: &[ToolRow]) -> String {
         .join("\n")
 }
 
+/// Where the first sentence ends, or `None` when the line is one long clause.
+///
+/// A full stop only ends a sentence when it is followed by whitespace or by
+/// nothing at all. Splitting on the first `.` regardless is what turned
+/// "TCP to 1.1.1.1:443 fails" into the chip label "TCP to 1": every dot inside
+/// an address, a version or a filename read as a sentence boundary.
+fn sentence_end(s: &str) -> Option<usize> {
+    for (i, ch) in s.char_indices() {
+        if matches!(ch, '.' | '!' | '?') {
+            let rest = &s[i + ch.len_utf8()..];
+            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                return Some(i + ch.len_utf8());
+            }
+        }
+    }
+    None
+}
+
+/// The model's opening is a plan with a lead-in ("Let me …", "I'll …"); the chip
+/// wants the plan itself, so peel the lead-in off instead of printing it.
+fn strip_lead_in(s: &str) -> &str {
+    const LEAD_INS: [&str; 16] = [
+        "let me ",
+        "let's ",
+        "i'll ",
+        "i will ",
+        "i need to ",
+        "i should ",
+        "i'm going to ",
+        "i am going to ",
+        "first, ",
+        "first ",
+        "next, ",
+        "now, ",
+        "okay, ",
+        "ok, ",
+        "so, ",
+        "alright, ",
+    ];
+    let mut cur = s.trim();
+    loop {
+        let lower = cur.to_ascii_lowercase();
+        match LEAD_INS.iter().find(|p| lower.starts_with(**p)) {
+            Some(p) => cur = cur[p.len()..].trim_start(),
+            None => return cur,
+        }
+    }
+}
+
+/// Clip to `max` characters, with an ellipsis and no trailing space.
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() > max {
+        format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+    } else {
+        s.to_string()
+    }
+}
+
 /// A one-line label for a run, from the model's own words for it. The thinking
 /// is prose ("Let me check the existing todo…"), so take its first sentence and
 /// cap it — this is a chip label, not a paragraph. Provisional: the model
-/// rewrite replaces it at the end of the turn.
+/// rewrite replaces it while the turn runs.
 fn summarize(thought: &str) -> String {
     let line = thought
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("")
-        .trim_start_matches(['#', '-', '*', '>', ' '])
+        .trim_start_matches(['#', '-', '*', '>', ' ', '`'])
         .trim();
-    let end = line
-        .find(['.', '!', '?'])
-        .map(|i| i + 1)
-        .unwrap_or(line.len());
-    let s = line[..end]
-        .trim_end_matches(['…', '.', '!', '?', ' '])
-        .trim();
-    if s.chars().count() > 80 {
-        format!("{}…", s.chars().take(79).collect::<String>().trim_end())
+    let end = sentence_end(line).unwrap_or(line.len());
+    let s = strip_lead_in(&line[..end]);
+    let s = s.trim_matches(['"', '\'', '`', '*']).trim();
+    let s = s.trim_end_matches(['…', '.', '!', '?', ' ']).trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    let mut chars = s.chars();
+    let first = chars.next().unwrap_or(' ');
+    let out: String = first.to_uppercase().chain(chars).collect();
+    clip(&out, 80)
+}
+
+/// A label when the model said nothing above the call — the tool's own name and
+/// detail, in the register of an action ("Running git push origin main"). A
+/// phase that follows narration can have no thinking at all, and a bare `shell`
+/// chip says less than this does.
+fn tool_label(title: &str, detail: &str) -> String {
+    // ACP titles usually embed the detail ("shell · git push"); the core also
+    // derives one, so prefer what the title says and fall back to the field.
+    let (name, embedded) = match title.split_once(" · ") {
+        Some((name, embedded)) => (name, embedded),
+        None => (title, ""),
+    };
+    let detail = if !embedded.trim().is_empty() {
+        embedded.trim()
     } else {
-        s.to_string()
+        detail.trim()
+    };
+    let verb = match name.to_ascii_lowercase().as_str() {
+        "shell" | "bash" | "sh" | "run" => "Running",
+        "read" | "view" => "Reading",
+        "write" => "Writing",
+        "edit" | "str_replace" => "Editing",
+        "grep" | "search" | "kagi_search" | "web_search" | "web_fetch" => "Searching",
+        "delegate" => "Delegating",
+        "todo" | "todo_write" => "Updating the todo",
+        _ => "",
+    };
+    let body = if detail.is_empty() {
+        String::new()
+    } else {
+        clip(detail, 60)
+    };
+    match (verb.is_empty(), body.is_empty()) {
+        // A known tool with no detail needs nothing else: "Searching" already
+        // says what it is doing.
+        (false, true) => verb.to_string(),
+        (false, false) => format!("{verb} {body}"),
+        (true, false) => format!("Using {body}"),
+        (true, true) => name.replace('_', " ").trim().to_string(),
     }
 }
 
@@ -1623,9 +1721,33 @@ impl TranscriptStore {
             // boundary between phases (see `a_visible_message_ends_the_run`),
             // and a phase that grows past MAX_PHASE_CALLS is split so one very
             // long silent loop still reads as chunks. The label is model-written
-            // at the end of the turn, so one chip can carry a whole phase and
-            // still say what it set out to do.
-            let label = summarize(&row.thought);
+            // while the turn runs, so one chip can carry a whole phase and still
+            // say what it set out to do.
+            //
+            // Provisional sources, best first: the thinking that opened the
+            // phase; the narration that framed it (a phase can start after a
+            // message with no thinking at all); and finally the call itself
+            // ("Running git push origin main"), because a bare `shell` chip
+            // says less than the command does.
+            let narration = match st.bubbles.last() {
+                Some(Bubble::Text {
+                    role,
+                    text,
+                    thought: false,
+                    ..
+                }) if role == "agent" => summarize(text),
+                _ => String::new(),
+            };
+            let label = {
+                let own = summarize(&row.thought);
+                if !own.is_empty() {
+                    own
+                } else if !narration.is_empty() {
+                    narration
+                } else {
+                    tool_label(&row.title, &row.detail)
+                }
+            };
             let run_len = match last {
                 Some(LastRow::Tool) => 1,
                 Some(LastRow::Group) => match st.bubbles.last() {
@@ -2226,17 +2348,21 @@ impl TranscriptStore {
         }
     }
 
-    /// A step's framing for the summarizer: the thinking it absorbed and its call
-    /// titles. `None` only when the id is not a run of calls at all.
+    /// A step's framing for the summarizer: the thinking it absorbed, its call
+    /// titles, and the narration that opened it (the assistant message right
+    /// before it, if the phase started after one). `None` only when the id is
+    /// not a run of calls at all.
     ///
     /// A step can carry NO absorbed thinking and still be worth labelling: goose
     /// often narrates between steps ("I'll do these sequentially…"), and a
     /// visible message is a step boundary, so the call that follows it opens a
-    /// step with nothing thought directly above it — the titles alone are enough
-    /// for "Checking the date" instead of leaving the chip as a bare `shell · …`.
-    pub fn run_framing(&self, id: &str) -> Option<(String, Vec<String>)> {
+    /// step with nothing thought directly above it — the narration, or failing
+    /// that the titles, is enough for "Checking the date" instead of leaving the
+    /// chip as a bare `shell · …`.
+    pub fn run_framing(&self, id: &str) -> Option<(String, Vec<String>, String, usize)> {
         let st = self.state.lock();
-        let b = st.bubbles.get(*st.tool_by_id.get(id)?)?;
+        let idx = *st.tool_by_id.get(id)?;
+        let b = st.bubbles.get(idx)?;
         let calls: &[ToolRow] = match b {
             Bubble::Tool(r, _) => std::slice::from_ref(r),
             Bubble::ToolGroup(calls, _) => calls,
@@ -2245,9 +2371,20 @@ impl TranscriptStore {
         if calls.is_empty() {
             return None;
         }
+        let narration = match idx.checked_sub(1).and_then(|i| st.bubbles.get(i)) {
+            Some(Bubble::Text {
+                role,
+                text,
+                thought: false,
+                ..
+            }) if role == "agent" => summarize(text),
+            _ => String::new(),
+        };
         Some((
             run_thought(calls),
             calls.iter().map(|c| c.title.clone()).collect(),
+            narration,
+            calls.len(),
         ))
     }
 
@@ -2831,7 +2968,7 @@ mod tests {
         ProjectSummary, SessionSummary, ToolCall, ToolCallKind,
     };
 
-    use super::{summarize, Bubble, TranscriptStore, MAX_PHASE_CALLS};
+    use super::{summarize, tool_label, Bubble, TranscriptStore, MAX_PHASE_CALLS};
 
     /// Records the item ops the store fans out, as plain strings so assertions
     /// stay readable.
@@ -4542,9 +4679,14 @@ mod tests {
 
     #[test]
     fn summarize_takes_the_first_sentence_and_caps_it() {
+        // The lead-in is the model's plan wrapper, not the plan.
         assert_eq!(
             summarize("Let me check the calendar. Then reply."),
-            "Let me check the calendar"
+            "Check the calendar"
+        );
+        assert_eq!(
+            summarize("I'll check the existing todo first, then the clock."),
+            "Check the existing todo first, then the clock"
         );
         assert_eq!(summarize("\n\n  ## Look it up  \nmore"), "Look it up");
         assert_eq!(summarize("   "), "");
@@ -4552,6 +4694,39 @@ mod tests {
         let capped = summarize(&"x".repeat(200));
         assert_eq!(capped.chars().count(), 80);
         assert!(capped.ends_with('…'));
+    }
+
+    #[test]
+    fn a_dot_inside_a_token_is_not_a_sentence_end() {
+        // "TCP to 1.1.1.1:443 fails" used to become the chip label "TCP to 1".
+        assert_eq!(
+            summarize("TCP to 1.1.1.1:443 fails. The uplink is down."),
+            "TCP to 1.1.1.1:443 fails"
+        );
+        assert_eq!(
+            summarize("Bump rustls 0.23.43 to 0.23.46 now"),
+            "Bump rustls 0.23.43 to 0.23.46 now"
+        );
+        // A real sentence still ends where it says it does.
+        assert_eq!(
+            summarize("Check the log. Then restart the unit."),
+            "Check the log"
+        );
+    }
+
+    #[test]
+    fn a_bare_call_labels_itself_when_the_model_said_nothing() {
+        assert_eq!(tool_label("shell · git push origin main", ""), "Running git push origin main");
+        assert_eq!(tool_label("read · /etc/hosts", ""), "Reading /etc/hosts");
+        // A bare tool title falls back to the call's own detail field.
+        assert_eq!(tool_label("Bash", "ls"), "Running ls");
+        assert_eq!(tool_label("kagi_search", ""), "Searching");
+        assert_eq!(tool_label("mystery_tool · thing", ""), "Using thing");
+        assert_eq!(tool_label("mystery_tool", ""), "mystery tool");
+        // Long details are clipped, never a paragraph.
+        let long = tool_label(&format!("shell · {}", "x".repeat(200)), "");
+        assert!(long.chars().count() <= 68, "{long}");
+        assert!(long.ends_with('…'));
     }
 
     #[test]
@@ -4578,7 +4753,8 @@ mod tests {
         assert_eq!(msgs(&store).len(), 1, "only the tool row survives");
         match &store.rows_for_test()[0] {
             Bubble::Tool(r, label) => {
-                assert_eq!(label, "Let me check the calendar");
+                // The lead-in is stripped; the absorbed thinking keeps it.
+                assert_eq!(label, "Check the calendar");
                 assert!(r.thought.starts_with("Let me check the calendar"));
             }
             other => panic!("expected a tool bubble, got {other:?}"),
@@ -4635,7 +4811,7 @@ mod tests {
                 assert_eq!(calls[0].thought, "First, look it up.");
                 assert_eq!(calls[1].tool_call_id, "t2");
                 assert_eq!(calls[1].thought, "Now read the page.");
-                assert_eq!(label, "First, look it up");
+                assert_eq!(label, "Look it up");
             }
             other => panic!("expected one phase, got {other:?}"),
         }
@@ -4706,7 +4882,9 @@ mod tests {
         match &rows[2] {
             Bubble::Tool(r, label) => {
                 assert_eq!(r.thought, "", "the narration is a boundary");
-                assert_eq!(label, "");
+                // The narration frames the phase it opened: with no thinking
+                // above it, that message is the best label available.
+                assert_eq!(label, "Check the results");
             }
             other => panic!("expected a second run, got {other:?}"),
         }
@@ -4721,7 +4899,9 @@ mod tests {
         match &store.rows_for_test()[0] {
             Bubble::ToolGroup(calls, label) => {
                 assert_eq!(calls.len(), 2);
-                assert_eq!(label, "", "no framing to draw on");
+                // No thinking, no narration: the call itself names the phase
+                // instead of leaving a bare `shell` chip.
+                assert_eq!(label, "Running ls");
             }
             other => panic!("expected a toolgroup, got {other:?}"),
         }
@@ -4795,9 +4975,12 @@ mod tests {
         // A run is anchored on its first call, so either call answers with it.
         assert_eq!(store.run_id_for("t1").as_deref(), Some("t1"));
         assert_eq!(store.run_id_for("t2").as_deref(), Some("t1"));
-        let (thought, tools) = store.run_framing("t2").expect("framing");
+        let (thought, tools, narration, calls) = store.run_framing("t2").expect("framing");
         assert_eq!(thought, "Look it up. Then read the page.");
         assert_eq!(tools, vec!["Search".to_string(), "Read".to_string()]);
+        // Nothing visible framed this phase: it followed the user's prompt.
+        assert_eq!(narration, "");
+        assert_eq!(calls, 2);
     }
 
     #[test]
@@ -4811,7 +4994,7 @@ mod tests {
         store.tool_call("Bash", "ls", "t1", ToolCallKind::Plain);
         assert_eq!(
             store.run_framing("t1"),
-            Some((String::new(), vec!["Bash".to_string()]))
+            Some((String::new(), vec!["Bash".to_string()], String::new(), 1))
         );
         // An id that is not a run of calls has no framing at all.
         assert!(store.run_framing("nope").is_none());
@@ -4832,12 +5015,23 @@ mod tests {
 
         assert_eq!(
             store.run_framing("t1"),
-            Some(("Look up the game time.".to_string(), vec!["Search".to_string()])),
+            Some((
+                "Look up the game time.".to_string(),
+                vec!["Search".to_string()],
+                String::new(),
+                1
+            )),
             "the first phase keeps its own thinking and call"
         );
         assert_eq!(
             store.run_framing("t2"),
-            Some(("Now check the calendar.".to_string(), vec!["Read".to_string()])),
+            Some((
+                "Now check the calendar.".to_string(),
+                vec!["Read".to_string()],
+                // The narration that opened phase 2, condensed to its first sentence.
+                "Found it".to_string(),
+                1
+            )),
             "the second phase is its own step, not the run's tail"
         );
         // Rewriting one phase's label leaves the other alone.
@@ -4855,10 +5049,10 @@ mod tests {
         store.tool_call("Bash", "date", "t1", ToolCallKind::Plain);
         i_evts.lock().clear();
 
-        store.set_run_summary("t1", "Check the calendar");
+        store.set_run_summary("t1", "Checking the date");
         match &store.rows_for_test()[0] {
             Bubble::Tool(r, label) => {
-                assert_eq!(label, "Check the calendar");
+                assert_eq!(label, "Checking the date");
                 // The absorbed thinking is untouched: the run still shows it.
                 assert_eq!(r.thought, "Let me check the calendar.");
             }
@@ -4870,7 +5064,7 @@ mod tests {
 
         // Idempotent: the same label does not re-announce.
         i_evts.lock().clear();
-        store.set_run_summary("t1", "Check the calendar");
+        store.set_run_summary("t1", "Checking the date");
         assert!(i_evts.lock().is_empty());
     }
 
@@ -4888,7 +5082,7 @@ mod tests {
         match rows.last() {
             Some(Bubble::Tool(r, label)) => {
                 assert_eq!(
-                    label, "",
+                    label, "Running ls",
                     "a finished turn's thinking must not label a later run"
                 );
                 assert_eq!(r.thought, "");

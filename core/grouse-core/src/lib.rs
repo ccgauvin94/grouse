@@ -876,6 +876,33 @@ const HIDDEN_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(3
 
 const MAX_SUMMARIZED_STEPS: usize = 40;
 
+/// How long after a call lands the OPEN phase gets its first label attempt.
+/// Long enough that a fast burst of calls is framed once, not once per call.
+const LABEL_OPEN_DEBOUNCE_MS: u64 = 700;
+
+/// How many times one phase may be re-labelled while it grows. A silent loop
+/// keeps a phase open for the whole turn; without a cap every call would be a
+/// model request.
+const MAX_LIVE_LABELS: u8 = 3;
+
+/// Minimum gap between live label attempts for the same phase.
+const LABEL_MIN_GAP_MS: u64 = 1500;
+
+/// One phase handed to the label summarizer.
+///
+/// `calls` is how many tool calls the phase held when this framing was taken:
+/// the end-of-turn pass rewrites a phase only if it has GROWN since its last
+/// label, so a phase that was already labelled while the turn ran is not paid
+/// for twice.
+#[derive(Clone, Debug)]
+pub(crate) struct LabelRun {
+    pub id: String,
+    pub thought: String,
+    pub tools: Vec<String>,
+    pub narration: String,
+    pub calls: usize,
+}
+
 /// The config keys the dev advisor's model comes from — the OPERATOR's choice, not a
 /// client preference.
 ///
@@ -897,6 +924,17 @@ pub const ADVISOR_PROVIDER_KEY: &str = "GROUSE_ADVISOR_PROVIDER";
 /// goose and put ABOVE the turn in the review prompt (docs/ADVISOR.md). A project keeps its own
 /// in `.grouse/ADVISOR.md`, which the advisor reads itself.
 pub const ADVISOR_RULES_KEY: &str = "GROUSE_ADVISOR_RULES";
+
+/// The config keys the run-label summarizer's model comes from, if the operator
+/// wants labels written by something cheaper and faster than the chat model.
+///
+/// Optional: unset means the hidden session keeps whatever model the chat uses.
+/// Labels are a few words, so a small local model answers in tens of milliseconds
+/// where a cloud model costs a second or two — the difference between a chip that
+/// names itself while you watch and one that arrives after the turn.
+pub const LABEL_MODEL_KEY: &str = "GROUSE_LABEL_MODEL";
+/// Same, for the provider (see [`ADVISOR_PROVIDER_KEY`] for why both are useful).
+pub const LABEL_PROVIDER_KEY: &str = "GROUSE_LABEL_PROVIDER";
 
 /// How many trailing messages ONE backfill page asks the wire for. Pages are
 /// bounded so a scroll-back never waits on a whole transcript, and so a slow
@@ -1095,11 +1133,19 @@ struct CoreState {
     /// endpoint slot. Dropping them (the old behaviour) left a turn's last step
     /// on its provisional label whenever a debounced pass happened to be
     /// running; the pass that finishes drains this, so every step is rewritten.
-    label_pending: HashMap<String, Vec<(String, String, Vec<String>)>>,
+    label_pending: HashMap<String, Vec<LabelRun>>,
+    /// Call count of each phase when it last received a model label, so the
+    /// end-of-turn pass does not rewrite a phase that has not grown since.
+    label_counts: HashMap<String, usize>,
     /// Generation of the live labelling pass (see `schedule_step_labels`):
     /// a newer closed step supersedes the pending pass, so a burst of steps
     /// coalesces into one request instead of one per step.
     label_gen: u64,
+    /// Live label attempts per run in the turn in flight (see
+    /// `label_open_step`): a growing phase improves a few times, not per call.
+    label_attempts: HashMap<String, u8>,
+    /// When each run's last live label was attempted, for the minimum gap.
+    label_last: HashMap<String, std::time::Instant>,
     /// Endpoints whose hidden summarizer session is mid-request. Two passes
     /// asking at once would interleave their prompts on ONE hidden session and
     /// apply each other's labels.
@@ -3366,8 +3412,16 @@ impl Core {
                 images,
             );
         }
-        // A new turn's runs are a fresh worklist for the summarizer.
-        self.inner.state.lock().turn_runs.remove(&session_id);
+        // A new turn's runs are a fresh worklist for the summarizer, and its
+        // live-label budget starts empty (a run id is unique per turn, so this
+        // is housekeeping rather than correctness).
+        {
+            let mut state = self.inner.state.lock();
+            state.turn_runs.remove(&session_id);
+            state.label_attempts.clear();
+            state.label_last.clear();
+            state.label_counts.clear();
+        }
         // The ask THIS turn answers, captured at send: the transcript's "last user message" is
         // wrong the moment someone types mid-turn, and the review measured "unfinished work"
         // against it (2026-12-01).
@@ -3415,9 +3469,12 @@ impl Core {
             core.spawn_advisor_review(summary_owner.clone(), summary_key.clone(), snapshot.clone());
             // Then rewrite its tool runs' labels (issue #13), after the reply and
             // on a hidden session on the SAME connection, so it costs the user no
-            // latency.
-            let runs = snapshot.map(|turn| turn.runs).unwrap_or_default();
-            core.spawn_run_summaries(summary_owner, summary_key, runs);
+            // latency. The ask rides along: a label names what the step did FOR
+            // the request, and the thinking alone does not always say it.
+            let (runs, ask) = snapshot
+                .map(|turn| (turn.runs, turn.ask))
+                .unwrap_or_default();
+            core.spawn_run_summaries(summary_owner, summary_key, runs, ask);
         });
     }
 
@@ -5042,11 +5099,17 @@ impl crate::session::DispatchHost for Core {
         }
     }
     fn tool_run(&self, key: &str, run_id: &str) {
-        let mut state = self.inner.state.lock();
-        let runs = state.turn_runs.entry(key.to_string()).or_default();
-        if !runs.iter().any(|id| id == run_id) {
-            runs.push(run_id.to_string());
+        {
+            let mut state = self.inner.state.lock();
+            let runs = state.turn_runs.entry(key.to_string()).or_default();
+            if !runs.iter().any(|id| id == run_id) {
+                runs.push(run_id.to_string());
+            }
         }
+        // A call landed in this phase: give it a name while it is still open.
+        // The pass is debounced and budgeted, so a 15-call loop is a few model
+        // requests, not fifteen.
+        self.schedule_open_label(key, run_id);
     }
     fn step_closed(&self, key: &str) {
         self.schedule_step_labels(key);

@@ -378,8 +378,24 @@ internal fun ColumnScope.ChatTranscript(
                         // reverseLayout: index 0 renders at the BOTTOM. Typing indicator first (very
                         // bottom), then messages newest→oldest upward. Bottom is always index 0, so
                         // "open at bottom", "jump to bottom", and streaming-stays-pinned are trivial.
+                        // Consecutive tool calls collapse into one dropdown (goose often fires a run of
+                        // 5-10 shell/read calls back to back — a wall of individual chips otherwise).
+                        // Grouped on the forward list so adjacency is chronological, then reversed for
+                        // display like the flat list was. NOT remembered on messages.size: the streaming
+                        // assistant message updates via .copy() (new object, same id, size unchanged), so
+                        // a size-keyed cache would go stale mid-stream. Grouping is O(#messages) — cheap.
+                        val grouped = chatRows.asReversed()
+                        // The newest row, when it is a tool chip that already carries a label, IS
+                        // the progress line: the core names the open phase while the turn runs, so
+                        // showing "Grouse is thinking" underneath it says the same thing twice.
+                        val liveSummary = grouped.firstOrNull()?.let { item ->
+                            when (item) {
+                                is ChatItem.Tools -> item.items.firstOrNull()?.summary.orEmpty()
+                                is ChatItem.Msg -> if (item.m.role == "tool") item.m.summary else ""
+                            }
+                        }.orEmpty()
                         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize()) {
-                            if (cm.busy.value) item {
+                            if (cm.busy.value && liveSummary.isBlank()) item {
                                 // The readout only fills in when the turn has gone
                                 // quiet (see ConnectionManager.turnDiag). Gated with the
                                 // rest of the debug surface: with the switch off nothing
@@ -387,13 +403,6 @@ internal fun ColumnScope.ChatTranscript(
                                 val diag = if (debugTools) turnStateReadout(cm) else ""
                                 TypingIndicator(diag)
                             }
-                            // Consecutive tool calls collapse into one dropdown (goose often fires a run of
-                            // 5-10 shell/read calls back to back — a wall of individual chips otherwise).
-                            // Grouped on the forward list so adjacency is chronological, then reversed for
-                            // display like the flat list was. NOT remembered on messages.size: the streaming
-                            // assistant message updates via .copy() (new object, same id, size unchanged), so
-                            // a size-keyed cache would go stale mid-stream. Grouping is O(#messages) — cheap.
-                            val grouped = chatRows.asReversed()
                             // key on the stable id of the group's first message so a growing tool-call run
                             // (or the streaming assistant bubble) reuses its composition instead of rebuilding;
                             // i==0 is the newest item → mark an assistant Msg streaming so it renders as plain
@@ -402,7 +411,11 @@ internal fun ColumnScope.ChatTranscript(
                                 when (item) {
                                     // `live` is what lets a running step's chip pulse: it is this
                                     // CHAT's turn, and a chip in a finished chat must not animate.
-                                    is ChatItem.Tools -> ToolChipGroup(item.items, live = cm.busy.value)
+                                    is ChatItem.Tools -> ToolChipGroup(
+                                        item.items,
+                                        live = cm.busy.value,
+                                        active = cm.busy.value && i == 0,
+                                    )
                                     // A file the SERVER shared draws as a card: name,
                                     // type and size came with the tool call, the bytes
                                     // did not (a blob in a tool result would be stored in

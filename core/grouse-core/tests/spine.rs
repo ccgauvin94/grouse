@@ -1567,11 +1567,14 @@ fn a_tool_run_gets_a_model_written_label() {
             label = run.summary.clone();
             thought = run.thought.clone();
         }
-        if label == "Look up the charging issue" {
+        if label == "Checking the charging issue" {
             break;
         }
     }
-    assert_eq!(label, "Look up the charging issue", "the model's rewrite must land");
+    // The provisional label is "Look up the charging issue" (the thinking minus
+    // its lead-in), so the model's distinct rewrite is what proves the rewrite
+    // landed at all.
+    assert_eq!(label, "Checking the charging issue", "the model's rewrite must land");
     // The absorbed thinking is what the expanded chip still shows.
     assert_eq!(thought, "Let me look up the charging issue.");
 

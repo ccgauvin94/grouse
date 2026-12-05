@@ -19,6 +19,7 @@ class MessageListModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY lastSummaryChanged)
 public:
     enum Role {
         IdRole = Qt::UserRole + 1,
@@ -106,6 +107,12 @@ public:
     /// back at that turn instead of describing it.
     Q_INVOKABLE QString lastId() const;
 
+    /** The newest row's tool-run label, or "" when it is not a labelled tool
+     *  chip (an assistant reply, an unlabelled call, an empty list). The chat
+     *  view hides its "working…" footer while this is non-empty: the chip
+     *  already says what is happening. */
+    QString lastSummary() const;
+
     /** The row's item id, or "" for an out-of-range index (see idAt). */
     QString rowIdAt(int row) const;
 
@@ -126,11 +133,15 @@ public:
 
 signals:
     void countChanged();
+    void lastSummaryChanged();
 
 private:
     void commitDeferred();
 
     void reindex();
+
+    /** Notify QML when the newest row's tool-run label changed (see lastSummary). */
+    void notifySummaryChanged(const QString &before);
 
     /** Stable identity of a row, or 0 when the index is out of range. */
     quint64 uidAt(int row) const

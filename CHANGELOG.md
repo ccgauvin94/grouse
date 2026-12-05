@@ -6,6 +6,36 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — summaries are written WHILE the turn runs, and read correctly
+
+- **The open phase is labelled mid-turn.** Labelling only phases that had already closed meant a
+  silent loop — the common case — learned its name after `run_ended`, so the previous turn's
+  summary appeared just as the next one started. Every tool call now schedules a debounced pass
+  for the phase it landed in (700 ms), capped at three attempts per phase and 1.5 s apart, so a
+  15-call loop costs a few model requests instead of one per call. A phase already labelled while
+  the turn ran is rewritten at the end only if it has GROWN since, so it is not paid for twice.
+- **Provisional labels are readable immediately.** The chip's first label came from the first
+  sentence of the thinking, split at the first full stop — so "TCP to 1.1.1.1:443 fails" became
+  the chip label "TCP to 1". A full stop now ends a sentence only when whitespace follows it, so
+  addresses, versions and filenames survive. Lead-ins ("Let me…", "I'll…", "First,…") are
+  stripped, a phase opened by narration uses that narration when there is no thinking, and a
+  phase with neither names itself from the call ("Running git push origin main") instead of a
+  bare `shell`.
+- **The label prompt carries the turn's request** (`turn_ask`), the phase's narration, and its
+  sampled thinking, and asks for a ≤6-word intention ("Checking your calendar for tomorrow",
+  "Reconciling the 3pm conflict"). That is what makes a label say what the step was FOR rather
+  than which tool it used.
+- **Labels are applied only when the reply covers every phase exactly once.** They are matched to
+  phases by position, so a skipped, merged or renumbered item used to put a line on the wrong
+  chip; a mismatched reply now leaves the provisional labels in place.
+- **An operator can pin a cheap model for labels** with `GROUSE_LABEL_MODEL` /
+  `GROUSE_LABEL_PROVIDER` on the goose host (the advisor's key shape). Unset keeps the chat's
+  model; a small local model answers in tens of milliseconds instead of a second or two.
+- **One progress line, not two.** Android hides "Grouse is thinking…" once the newest chip has a
+  label (the chip pulses even between calls); desktop hides its "Grouse is working…" footer via
+  `MessageListModel.lastSummary`.
+
+
 ### Changed — a tool run is a PHASE, not one chip per thought
 
 - The transcript opened a new run on every **thinking burst**. goose thinks before nearly every
