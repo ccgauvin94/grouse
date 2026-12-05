@@ -130,6 +130,14 @@ Measured against the live server first: a hidden session ALREADY inherits the se
 may VERIFY — read, search, list, at most three calls, never anything that writes, deletes,
 builds, tests or changes state — and to say a claim is unverified when it could not look.
 
+**The tool set is now MINIMAL, not inherited** (2026-12-05). Inheriting everything meant the
+first review of a session cost **99,674 input tokens and 55.7 s** — every extension's schemas
+rode on a request that needs to look at one turn. The advisor's hidden session is minted with
+`enabledExtensions: [{type: platform, name: developer}]`, i.e. exactly the read/grep/list surface
+the prompt asks it to use (and enough to open `.grouse/ADVISOR.md`): **3,402 tokens, under 3 s**.
+A server that refuses that shape falls back once to the default set rather than losing the
+review. The run-label summarizer goes further and takes `enabledExtensions: []` (~2,300 tokens).
+
 The safety half is in the core, not the prompt: a permission request raised on a side-channel
 session is **refused immediately** (`Core::permission` → `respond_permission(Cancelled)`) and
 logged. Without that, a tool needing approval parks forever — the request is only forwarded for

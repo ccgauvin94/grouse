@@ -8,6 +8,11 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ### Changed — summaries are written WHILE the turn runs, and read correctly
 
+- **The advisor's hidden session now gets only the `developer` extension.** It needs to look —
+  read, grep, list, and open `.grouse/ADVISOR.md` — and nothing else; inheriting every enabled
+  extension made the first review of a session cost **99,674 input tokens and 55.7 s** (measured
+  2026-12-05). The minimal set is **3,402 tokens and under 3 s**, with a one-shot fallback to the
+  default set on a server that refuses the extension shape.
 - **The label summarizer's hidden session now asks for NO extensions.** goose attaches every
   enabled extension (and its tool schemas) to a new session by default, so the first label of a
   session cost **99,674 input tokens and 55.7 s** (measured 2026-12-05) — that is the real "they

@@ -1009,16 +1009,24 @@ rules, cwd={cwd}",
             self.hidden_failed(purpose);
             return None;
         }
-        // A label summarizer needs NO extensions. goose attaches every enabled
-        // extension (and its tool schemas) to a new session by default, which made
-        // the FIRST label of a session cost 99,674 input tokens and 55.7 s
-        // (measured 2026-12-05); with `enabledExtensions: []` the same request is
-        // ~2,300 tokens and under 3 s. It also removes any chance of the hidden
-        // session calling a tool and waiting for an approval no client can answer.
-        // The advisor keeps the default set: its review may want the same surface
-        // the turn had.
+        // Both side channels are minimal on purpose. goose attaches EVERY enabled
+        // extension (and its tool schemas) to a new session by default, so the first
+        // label of a session cost 99,674 input tokens and 55.7 s, and the first
+        // advisor review the same (measured 2026-12-05).
+        //
+        // * The labeller needs no extensions at all: ~2,300 tokens, under 3 s.
+        // * The advisor needs to LOOK — read, grep, list — and to read the project's
+        //   `.grouse/ADVISOR.md`, which is exactly the `developer` extension: 3,402
+        //   tokens, under 3 s. It does not need the chat's nextcloud/kagi/hass/…
+        //   surface, and carrying it also meant the review paid for a 99k prefill
+        //   every time its hidden session was minted.
         let meta = if purpose.starts_with("labels") {
             json!({ "hidden": true, "enabledExtensions": [] })
+        } else if purpose.starts_with("advisor") {
+            json!({
+                "hidden": true,
+                "enabledExtensions": [{ "type": "platform", "name": "developer" }],
+            })
         } else {
             json!({ "hidden": true })
         };
@@ -1029,6 +1037,30 @@ rules, cwd={cwd}",
         });
         let reply = match crate::session::request(owner.as_ref(), "session/new", params).await {
             Ok(reply) => reply,
+            // A server that does not accept the extension SHAPE must not lose the
+            // advisor. Retry once with the default set: expensive, but a review that
+            // runs beats a review that never does.
+            Err(error) if purpose.starts_with("advisor") => {
+                let fallback = json!({
+                    "cwd": cwd,
+                    "mcpServers": [],
+                    "_meta": { "hidden": true },
+                });
+                match crate::session::request(owner.as_ref(), "session/new", fallback).await {
+                    Ok(reply) => {
+                        self.note(format!(
+                            "hidden-session {purpose}: minimal tool set refused ({error}) — \
+                             retrying with the default extensions"
+                        ));
+                        reply
+                    }
+                    Err(error) => {
+                        self.note(format!("hidden-session {purpose}: session/new failed — {error}"));
+                        self.hidden_failed(purpose);
+                        return None;
+                    }
+                }
+            }
             Err(error) => {
                 // The server's own reason, not just "it did not work": a rejected mint
                 // (a cwd it will not take, a hidden session it refuses) is otherwise
