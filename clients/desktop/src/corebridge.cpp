@@ -238,7 +238,7 @@ bool CoreBridge::resolve()
     // left an otherwise accepted .so one NULL call away from a crash (the first
     // user of an unchecked Q_INVOKABLE). The size assertion makes a future
     // member without a REQUIRE line a build error instead of a runtime gap.
-    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 112,
+    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 116,
                   "AimsApi gained a symbol: add it to the resolve + REQUIRE lists");
     QStringList missing;
 #define REQUIRE(name) do { if (!a.name) missing << QStringLiteral(#name); } while (0)
@@ -250,7 +250,7 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_cancel); REQUIRE(grouse_set_config_option); REQUIRE(grouse_rename_session); REQUIRE(grouse_open_thread);
     REQUIRE(grouse_current_thread_label); REQUIRE(grouse_archive_session); REQUIRE(grouse_unarchive_session); REQUIRE(grouse_delete_session);
     REQUIRE(grouse_respond_permission); REQUIRE(grouse_status); REQUIRE(grouse_ready); REQUIRE(grouse_connected);
-    REQUIRE(grouse_set_features); REQUIRE(grouse_set_assistant_stack); REQUIRE(grouse_set_run_summaries); REQUIRE(grouse_set_image_rescale); REQUIRE(grouse_image_rescale); REQUIRE(grouse_tasks_refresh);
+    REQUIRE(grouse_set_features); REQUIRE(grouse_features); REQUIRE(grouse_set_assistant_stack); REQUIRE(grouse_assistant_stack); REQUIRE(grouse_set_run_summaries); REQUIRE(grouse_set_image_rescale); REQUIRE(grouse_image_rescale); REQUIRE(grouse_tasks_refresh);
     REQUIRE(grouse_activity); REQUIRE(grouse_tasks_paint); REQUIRE(grouse_task_close); REQUIRE(grouse_task_snooze);
     REQUIRE(grouse_task_react); REQUIRE(grouse_assistant_project); REQUIRE(grouse_run_summaries); REQUIRE(grouse_active_session_id);
     REQUIRE(grouse_sessions); REQUIRE(grouse_session_owner); REQUIRE(grouse_all_sessions); REQUIRE(grouse_transcript);
