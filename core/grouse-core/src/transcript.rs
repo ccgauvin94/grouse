@@ -458,6 +458,11 @@ const MAX_BUBBLES: usize = 20_000;
 /// in full pays for every delegate on every open; the window bounds that.
 pub(crate) const CLIENT_WINDOW: usize = 60;
 
+/// The most calls one step (phase) may hold before the next call opens a new
+/// one. A phase is delimited by visible narration, and a long silent loop has
+/// none — without a cap it would collapse into a single opaque chip.
+const MAX_PHASE_CALLS: usize = 15;
+
 /// Where a wholesale paint starts stamping [`Item::seq`].
 ///
 /// A position is an ordinal, but a PREFIX ingest (an older page spliced in front
@@ -1611,20 +1616,25 @@ impl TranscriptStore {
                 Bubble::ToolGroup(..) => LastRow::Group,
                 _ => LastRow::Other,
             });
-            // A thinking burst OPENS a step. A run is one think → act step, not
-            // the whole loop: the loop is what the chat needs to read as a
-            // sequence of intentions ("looking up the game time", "checking the
-            // calendar"), so each burst of thinking starts its own run and the
-            // calls that share a step — parallel calls, nothing thought between
-            // them — still collapse into it. Issue #13 collapsed the loop into
-            // ONE run because a bare count of calls said nothing; with a label
-            // per step the loop reads as its steps instead.
-            let opens_step = !row.thought.trim().is_empty();
-            // A thought does not open a run when it has already been absorbed by
-            // a call in this same step: `take_thoughts` emptied the pending one.
+            // A step is a PHASE, not a thought. goose emits a thinking burst
+            // before nearly every call, so splitting on thinking made one chip
+            // per call — a wall of chips that read like a log rather than a
+            // sequence of intentions. A visible message is the model's own
+            // boundary between phases (see `a_visible_message_ends_the_run`),
+            // and a phase that grows past MAX_PHASE_CALLS is split so one very
+            // long silent loop still reads as chunks. The label is model-written
+            // at the end of the turn, so one chip can carry a whole phase and
+            // still say what it set out to do.
             let label = summarize(&row.thought);
-            let continue_run = !opens_step
-                && matches!(last, Some(LastRow::Tool) | Some(LastRow::Group));
+            let run_len = match last {
+                Some(LastRow::Tool) => 1,
+                Some(LastRow::Group) => match st.bubbles.last() {
+                    Some(Bubble::ToolGroup(calls, _)) => calls.len(),
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            let continue_run = run_len > 0 && run_len < MAX_PHASE_CALLS;
 
             let idx = if !plain {
                 let bubble = match &kind {
@@ -2821,7 +2831,7 @@ mod tests {
         ProjectSummary, SessionSummary, ToolCall, ToolCallKind,
     };
 
-    use super::{summarize, Bubble, TranscriptStore};
+    use super::{summarize, Bubble, TranscriptStore, MAX_PHASE_CALLS};
 
     /// Records the item ops the store fans out, as plain strings so assertions
     /// stay readable.
@@ -4604,7 +4614,11 @@ mod tests {
     }
 
     #[test]
-    fn each_thinking_burst_is_its_own_step() {
+    fn a_thought_does_not_split_a_step() {
+        // A step is a PHASE, not a thought. goose thinks before nearly every
+        // call, so splitting on thinking made one chip per call — a wall of
+        // chips instead of the turn's intentions. Calls between two narrations
+        // are one phase, labelled from its opening.
         let (l, _i_evts) = listener();
         let store = TranscriptStore::new(l);
         store.append_chunk("thought", "First, look it up.", None, true);
@@ -4612,35 +4626,25 @@ mod tests {
         store.append_chunk("thought", "Now read the page.", None, true);
         store.tool_call("Read", "u1", "t2", ToolCallKind::Plain);
 
-        // A thought SPLITS the run: one think → act step is one chip, so a loop
-        // reads as the sequence of things the agent set out to do ("look up the
-        // game time", "check the calendar") instead of one chip carrying the
-        // whole loop inside it. Each step keeps its own label to be rewritten.
         let rows = store.rows_for_test();
-        assert_eq!(rows.len(), 2, "one chip per step, got {rows:?}");
+        assert_eq!(rows.len(), 1, "one phase, got {rows:?}");
         match &rows[0] {
-            Bubble::Tool(r, label) => {
-                assert_eq!(r.tool_call_id, "t1");
-                assert_eq!(r.thought, "First, look it up.");
+            Bubble::ToolGroup(calls, label) => {
+                assert_eq!(calls.len(), 2);
+                assert_eq!(calls[0].tool_call_id, "t1");
+                assert_eq!(calls[0].thought, "First, look it up.");
+                assert_eq!(calls[1].tool_call_id, "t2");
+                assert_eq!(calls[1].thought, "Now read the page.");
                 assert_eq!(label, "First, look it up");
             }
-            other => panic!("expected the first step, got {other:?}"),
-        }
-        match &rows[1] {
-            Bubble::Tool(r, label) => {
-                assert_eq!(r.tool_call_id, "t2");
-                assert_eq!(r.thought, "Now read the page.");
-                assert_eq!(label, "Now read the page");
-            }
-            other => panic!("expected the second step, got {other:?}"),
+            other => panic!("expected one phase, got {other:?}"),
         }
     }
 
     #[test]
-    fn a_step_holds_the_calls_that_share_its_thinking() {
-        // Parallel calls are ONE step: nothing was thought between them, so they
-        // are one intention and one chip (two separate chips would read as two
-        // things the agent decided to do).
+    fn a_phase_holds_every_call_between_narrations() {
+        // Parallel calls and sequential ones alike belong to the phase; only a
+        // visible message (or the call cap) opens a new one.
         let (l, _i_evts) = listener();
         let store = TranscriptStore::new(l);
         store.append_chunk("thought", "Check both calendars.", None, true);
@@ -4650,17 +4654,34 @@ mod tests {
         store.tool_call("Bash", "c", "t3", ToolCallKind::Plain);
 
         let rows = store.rows_for_test();
-        assert_eq!(rows.len(), 2, "two steps, got {rows:?}");
+        assert_eq!(rows.len(), 1, "one phase, got {rows:?}");
         match &rows[0] {
             Bubble::ToolGroup(calls, label) => {
-                assert_eq!(calls.len(), 2, "both calls belong to the first step");
+                assert_eq!(calls.len(), 3, "every call belongs to the phase");
                 assert_eq!(label, "Check both calendars");
             }
-            other => panic!("expected the first step to be a run, got {other:?}"),
+            other => panic!("expected one phase, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_long_silent_loop_is_split_so_one_chip_cannot_swallow_it() {
+        // A phase with no narration would otherwise grow without bound; the cap
+        // keeps a 40-call loop readable as a few chunks instead of one chip.
+        let (l, _i_evts) = listener();
+        let store = TranscriptStore::new(l);
+        for i in 0..(MAX_PHASE_CALLS + 2) {
+            store.tool_call("Bash", "x", &format!("t{i}"), ToolCallKind::Plain);
+        }
+        let rows = store.rows_for_test();
+        assert_eq!(rows.len(), 2, "two phases, got {rows:?}");
+        match &rows[0] {
+            Bubble::ToolGroup(calls, _) => assert_eq!(calls.len(), MAX_PHASE_CALLS),
+            other => panic!("expected a full phase, got {other:?}"),
         }
         match &rows[1] {
-            Bubble::Tool(r, _) => assert_eq!(r.tool_call_id, "t3"),
-            other => panic!("expected a second step, got {other:?}"),
+            Bubble::ToolGroup(calls, _) => assert_eq!(calls.len(), 2),
+            other => panic!("expected the remainder, got {other:?}"),
         }
     }
 
@@ -4799,29 +4820,31 @@ mod tests {
     #[test]
     fn each_step_answers_with_its_own_framing() {
         // What the end-of-turn summarizer addresses: the worklist holds one entry
-        // per STEP, so step 2 must not report step 1's thinking or its tools.
+        // per PHASE, so phase 2 must not report phase 1's thinking or its tools.
         let (l, _i_evts) = listener();
         let store = TranscriptStore::new(l);
         store.append_chunk("thought", "Look up the game time.", None, true);
         store.tool_call("Search", "q", "t1", ToolCallKind::Plain);
+        // Narration is the boundary between phases.
+        store.append_chunk("agent", "Found it. Now the calendar.", Some("m1"), false);
         store.append_chunk("thought", "Now check the calendar.", None, true);
         store.tool_call("Read", "u", "t2", ToolCallKind::Plain);
 
         assert_eq!(
             store.run_framing("t1"),
             Some(("Look up the game time.".to_string(), vec!["Search".to_string()])),
-            "the first step keeps its own thinking and call"
+            "the first phase keeps its own thinking and call"
         );
         assert_eq!(
             store.run_framing("t2"),
             Some(("Now check the calendar.".to_string(), vec!["Read".to_string()])),
-            "the second step is its own step, not the run's tail"
+            "the second phase is its own step, not the run's tail"
         );
-        // Rewriting one step's label leaves the other alone.
+        // Rewriting one phase's label leaves the other alone.
         store.set_run_summary("t2", "Checking your calendar");
         let items = store.rich_transcript();
         assert_eq!(items[0].summary, "Look up the game time");
-        assert_eq!(items[1].summary, "Checking your calendar");
+        assert_eq!(items[2].summary, "Checking your calendar");
     }
 
     #[test]

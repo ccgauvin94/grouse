@@ -14,9 +14,46 @@
 //! Everything here is pure so it can be tested without a server; the plumbing
 //! (hidden session, prompt, routing the reply) lives on `Core`/`Conn`.
 
-/// How much of a step's thinking to show the model. A step's thinking runs to a
-/// paragraph or two; the label is a handful of words, so the opening places it.
-const THOUGHT_CHARS: usize = 400;
+/// Budget for a step's thinking. A phase spans many calls now, so its joined
+/// thinking is long: sampling one line per burst shows the arc of the phase
+/// instead of only its opening sentence.
+const THOUGHT_CHARS: usize = 600;
+
+/// Per-line cap while sampling (roughly one thinking burst).
+const THOUGHT_LINE_CHARS: usize = 120;
+
+/// One line per thinking burst, joined, within the budget. The joined thinking
+/// of a phase is many paragraphs; the first 600 characters would be its opening
+/// alone, which is what a chip label is supposed to improve on.
+fn sample_thought(thought: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut total = 0usize;
+    for line in thought.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let clipped: String = if line.chars().count() > THOUGHT_LINE_CHARS {
+            format!(
+                "{}…",
+                line.chars().take(THOUGHT_LINE_CHARS - 1).collect::<String>()
+            )
+        } else {
+            line.to_string()
+        };
+        total += clipped.chars().count() + 3; // the " | " separator
+        parts.push(clipped);
+        if total >= THOUGHT_CHARS {
+            break;
+        }
+    }
+    let joined = parts.join(" | ");
+    if joined.chars().count() > THOUGHT_CHARS {
+        format!("{}…", joined.chars().take(THOUGHT_CHARS - 1).collect::<String>())
+    } else {
+        joined
+    }
+}
 
 /// The instruction sent to the hidden summarizer session: one numbered item per
 /// step, oldest first. `runs` is `(thinking, tool titles)`.
@@ -37,11 +74,7 @@ pub(crate) fn prompt(runs: &[(String, Vec<String>)]) -> String {
          start with \"The user\" or \"Thinking\".\n\n",
     );
     for (i, (thought, tools)) in runs.iter().enumerate() {
-        let mut t: String = thought.chars().take(THOUGHT_CHARS).collect();
-        if thought.chars().count() > THOUGHT_CHARS {
-            t.push('…');
-        }
-        let t = t.replace('\n', " ");
+        let t = sample_thought(thought);
         let tools = if tools.is_empty() { "(none)".to_string() } else { tools.join(", ") };
         s.push_str(&format!("{}. thinking: {} | tools: {}\n", i + 1, t.trim(), tools));
     }
@@ -107,11 +140,22 @@ mod tests {
     }
 
     #[test]
-    fn long_thinking_is_cut_to_the_opening() {
-        let p = prompt(&[("x".repeat(THOUGHT_CHARS + 50), vec!["Read".into()])]);
-        assert!(p.contains('…'));
-        // 400 chars of thinking plus the ellipsis.
-        assert!(p.contains(&format!("{}…", "x".repeat(THOUGHT_CHARS))));
+    fn a_long_burst_is_cut_per_line() {
+        let p = prompt(&[("x".repeat(THOUGHT_LINE_CHARS + 50), vec!["Read".into()])]);
+        assert!(p.contains('…'), "{p}");
+        assert!(
+            p.contains(&format!("{}…", "x".repeat(THOUGHT_LINE_CHARS - 1))),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn a_phase_shows_one_line_per_burst() {
+        // A phase's thinking is many paragraphs; the label has to see the arc of
+        // the phase, not just the sentence it opened with.
+        let thought = format!("{}\n{}\n{}", "a".repeat(50), "b".repeat(50), "c".repeat(50));
+        let p = prompt(&[(thought, vec!["Read".into()])]);
+        assert!(p.contains("aaa") && p.contains("bbb") && p.contains("ccc"), "{p}");
     }
 
     #[test]

@@ -747,8 +747,9 @@ internal sealed interface ChatItem {
  *  everything else (including a lone tool call) stays a ChatItem.Msg.
  *
  *  The run is the CORE's step (`stepId`), not merely consecutive tool rows: the core opens a new
- *  step wherever the model's thinking framed one, and grouping by role alone would merge those
- *  steps back into the one meaningless wall this all exists to replace. */
+ *  step wherever a visible message framed one (the model's narration, or the call cap), and
+ *  grouping by role alone would merge those phases back into the one meaningless wall this all
+ *  exists to replace. */
 internal fun groupChatItems(messages: List<ChatMessage>): List<ChatItem> {
     val out = mutableListOf<ChatItem>()
     var i = 0

@@ -1091,6 +1091,11 @@ struct CoreState {
     /// closed step is labelled while the turn runs, so without this every later
     /// pass would re-ask for the steps before it. Cleared when the turn ends.
     labeled_runs: HashSet<String>,
+    /// Steps handed to the label pass while one was already in flight, per
+    /// endpoint slot. Dropping them (the old behaviour) left a turn's last step
+    /// on its provisional label whenever a debounced pass happened to be
+    /// running; the pass that finishes drains this, so every step is rewritten.
+    label_pending: HashMap<String, Vec<(String, String, Vec<String>)>>,
     /// Generation of the live labelling pass (see `schedule_step_labels`):
     /// a newer closed step supersedes the pending pass, so a burst of steps
     /// coalesces into one request instead of one per step.

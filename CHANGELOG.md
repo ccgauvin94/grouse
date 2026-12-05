@@ -6,6 +6,25 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — a tool run is a PHASE, not one chip per thought
+
+- The transcript opened a new run on every **thinking burst**. goose thinks before nearly every
+  tool call, so a turn rendered as one chip per call — a wall of chips that read like a log
+  ("Read file", "Ran rg", …) instead of the turn's intentions. A step is now the calls **between
+  two visible messages**: the model's own narration is the semantic boundary. A turn reads as
+  "Looking up the game time" → narration → "Changing the grouping rule". A phase that grows past
+  15 calls is split, so a very long silent loop still reads as a few chunks rather than one
+  opaque chip.
+- **The model-written label now sees the whole phase.** A phase's thinking is sampled one line
+  per burst (600 characters) instead of the first 400 characters of the joined text, so the label
+  reflects the arc of the phase rather than the sentence it opened with.
+- **A phase that closes while a labelling pass is in flight is queued, not dropped.** The pass
+  used to return early, which left the turn's last step on its provisional label for good — that
+  is why a previous turn's summary sometimes seemed to arrive (or never arrive) as the next turn
+  started. The finishing pass drains the queue, so every phase is rewritten. The final phase's
+  label still lands just after the turn ends (the inference runs after `run_ended`), but it is now
+  one chip per turn instead of one per call.
+
 ### Fixed — the provider list was never ASKED for on a peer chat
 
 - `onReady` fetched the provider inventory and the global extension catalog **inside the

@@ -769,6 +769,11 @@ rules, cwd={cwd}",
         let store = self.store_for(&key);
         let runs: Vec<(String, String, Vec<String>)> = unlabeled_steps(&ids, &labeled)
             .into_iter()
+            // The last run is the one that just OPENED — `step_closed` fires when a
+            // call starts a new phase, so what closed is the phase before it.
+            // Labelling the new one here would pin a label to a phase that has run
+            // a single call; the end-of-turn pass rewrites it from the whole phase.
+            .filter(|id| Some(id) != ids.last())
             .filter_map(|id| {
                 store
                     .run_framing(&id)
@@ -937,18 +942,55 @@ rules, cwd={cwd}",
         &self,
         owner: Arc<dyn crate::session::ChatEndpoint>,
         key: String,
-        runs: Vec<(String, String, Vec<String>)>,
+        mut runs: Vec<(String, String, Vec<String>)>,
     ) {
         // `labels:<endpoint>`: separate from the advisor's slot for the reason above,
         // and the same string it already used as its PURPOSE, so its cool-off and the
         // `hidden-session labels:… created` line are unchanged.
         let slot = format!("labels:{}", owner.label().unwrap_or_default());
-        if !self.inner.state.lock().summarizer_busy.insert(slot.clone()) {
-            return; // the pass in flight will cover these at the turn's end
+        loop {
+            if !self.inner.state.lock().summarizer_busy.insert(slot.clone()) {
+                // A pass is in flight, and its request was built before these steps
+                // closed. Queue them instead of dropping them: the finishing pass
+                // drains the queue, so the turn's last step still gets its rewrite
+                // (dropping it left that step on its provisional label for good).
+                let mut state = self.inner.state.lock();
+                let queued = state.label_pending.entry(slot.clone()).or_default();
+                for run in runs {
+                    if !queued.iter().any(|(id, _, _)| *id == run.0) {
+                        queued.push(run);
+                    }
+                }
+                return;
+            }
+            // Anything queued while we waited for the slot joins this request.
+            {
+                let mut state = self.inner.state.lock();
+                if let Some(mut queued) = state.label_pending.remove(&slot) {
+                    for run in queued.drain(..) {
+                        if !runs.iter().any(|(id, _, _)| *id == run.0) {
+                            runs.push(run);
+                        }
+                    }
+                }
+            }
+            self.rewrite_run_labels_serial(owner.clone(), key.clone(), runs.clone(), slot.clone())
+                .await;
+            self.inner.state.lock().summarizer_busy.remove(&slot);
+            // A step that closed while this pass ran was queued: label it now
+            // rather than waiting for the next turn.
+            let next = self
+                .inner
+                .state
+                .lock()
+                .label_pending
+                .remove(&slot)
+                .unwrap_or_default();
+            if next.is_empty() {
+                return;
+            }
+            runs = next;
         }
-        self.rewrite_run_labels_serial(owner, key, runs, slot.clone())
-            .await;
-        self.inner.state.lock().summarizer_busy.remove(&slot);
     }
 
     pub(crate) async fn rewrite_run_labels_serial(

@@ -165,48 +165,52 @@ drop such rows too, so a stale cache cannot re-create an empty bubble.
 
 A run of consecutive tool calls collapses into a chip, and a chip labelled with a
 bare count — "11 tool calls" — says nothing about what the agent was doing. So a
-run is **one think → act STEP**: a burst of thinking and the calls it ran. A turn
-therefore reads as its intentions in order — "Looking up the game time",
-"Checking your calendar", then the answer — instead of one chip swallowing the
-whole loop.
+run is a **PHASE**: the calls between two visible messages. A turn therefore reads
+as its intentions in order — "Looking up the game time", "Checking your calendar",
+then the answer.
 
 - **`ToolCall.thought`** — the thinking that immediately preceded that call,
   absorbed from the `Thought` item it used to render as (which is dropped with a
-  `Remove`). A new step opens on it.
-- **`Item.thought`** — the step's thinking, joined (what the label was drawn from).
-- **`Item.summary`** — the step's one-line label, from the thinking that opened it
-  (first sentence, capped). Empty when the step has nothing to draw on, and the
+  `Remove`). Thinking does **not** open a new step.
+- **`Item.thought`** — the phase's thinking, joined (what the label was drawn from).
+- **`Item.summary`** — the phase's one-line label, from the thinking that opened it
+  (first sentence, capped). Empty when the phase has nothing to draw on, and the
   client then falls back to the call titles.
 
-A thought therefore **does** split a run. Calls that share a step — parallel
-calls with nothing thought between them — collapse into it (that is one decision,
-so one chip). A **visible message** also ends a step: the model's own narration,
-or your next prompt, is where one loop stops and the next begins. Thinking that
-leads nowhere (no call follows before the turn ends) stays a `Thought` item of its
-own, and the turn's end seals it so a later turn's call can never claim it.
+A **visible message** ends a phase: the model's own narration, or your next prompt,
+is where one loop stops and the next begins. Thinking that leads nowhere (no call
+follows before the turn ends) stays a `Thought` item of its own, and the turn's end
+seals it so a later turn's call can never claim it.
 
-This is exactly the shape goose emits: a burst of thinking, a whitespace-only
-agent message (`"\n\n"`, dropped — see above), then the call, repeated. Because
-those agent chunks are empty they do not break a step; a real narration does.
+**Why narration and not thinking.** goose emits a burst of thinking before nearly
+every call (a burst, a whitespace-only agent message `"\n\n"`, then the call,
+repeated). Splitting on thinking therefore made one chip per call — a wall of chips
+that read like a log rather than a sequence of intentions, which is what the
+model-written label exists for. The narration is the model's own semantic boundary,
+so it is the one used. A phase that grows past `MAX_PHASE_CALLS` (15) is split, so a
+long silent loop still reads as a few chunks instead of one opaque chip.
 
 (Issue #13 collapsed the whole loop into one run when a count was all a chip
-showed. With a label per step the loop reads better as its steps, so the rule is
-one chip per thinking burst.)
+showed. That is the right shape now that the label is model-written: one chip can
+carry a loop and still say what it set out to do.)
 
 **The rewrite.** The label above is *provisional*. At the end of a turn the core
 asks the model — on a **hidden session** (`_meta.hidden`, so goose's unlistable
 `hidden` session type keeps it out of `session/list` and it can never appear as a
-chat) — for one short line per step, in the register of an INTENTION ("Looking up
+chat) — for one short line per phase, in the register of an INTENTION ("Looking up
 the game time", not "The user is asking what time…"), and the answer replaces the
-label with an `Upsert`. A turn's steps are capped (`MAX_SUMMARIZED_STEPS`, 40) so
-an unusually long loop cannot turn this into a large request; steps past the cap
-keep their provisional label. It is one small inference per turn, sent after the turn is over (so it
-never delays a reply), skipped when the client turns it off
-(`set_run_summaries`), and skipped for a run with no thinking to condense.
-Wherever the model does not answer, the provisional label stands. The hidden
-session is emptied after every request
-(`_goose/unstable/session/conversation/truncate`) so its context cannot grow
-turn on turn.
+label with an `Upsert`. A phase's thinking is sampled one line per burst, so the
+label sees the arc of the phase rather than only the sentence it opened with. A
+turn's phases are capped (`MAX_SUMMARIZED_STEPS`, 40) so an unusually long loop
+cannot turn this into a large request; phases past the cap keep their provisional
+label. It is one small inference per turn, sent after the turn is over (so it never
+delays a reply), skipped when the client turns it off (`set_run_summaries`), and
+skipped for a phase with no thinking to condense. A phase that closes while a pass
+is in flight is queued, not dropped: the finishing pass labels it, so the turn's
+last phase is never left on its provisional label. Wherever the model does not
+answer, the provisional label stands. The hidden session is emptied after every
+request (`_goose/unstable/session/conversation/truncate`) so its context cannot
+grow turn on turn.
 
 **Replay.** goose re-sends the reasoning trail on every `session/load`, but a
 standalone replayed thought would double the trail and carries no stable id to
