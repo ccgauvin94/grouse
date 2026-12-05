@@ -30,7 +30,10 @@ All notable changes to Grouse are recorded here. The format is based on
   chip; a mismatched reply now leaves the provisional labels in place.
 - **An operator can pin a cheap model for labels** with `GROUSE_LABEL_MODEL` /
   `GROUSE_LABEL_PROVIDER` on the goose host (the advisor's key shape). Unset keeps the chat's
-  model; a small local model answers in tens of milliseconds instead of a second or two.
+  model; a small local model answers in tens of milliseconds instead of a second or two. A
+  reasoning label model gets `thinking_effort=off` on its hidden session when the session
+  offers it — a thinking model spends the whole label budget reasoning and answers with an
+  empty string otherwise.
 - **One progress line, not two.** Android hides "Grouse is thinking…" once the newest chip has a
   label (the chip pulses even between calls); desktop hides its "Grouse is working…" footer via
   `MessageListModel.lastSummary`.

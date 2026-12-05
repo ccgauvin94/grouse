@@ -1051,6 +1051,26 @@ rules, cwd={cwd}",
             self.pin_advisor_model(owner, &wire).await;
         } else if purpose.starts_with("labels") {
             self.pin_label_model(owner, &wire).await;
+            // A label is a few words: a reasoning model that spends its budget
+            // thinking answers with an empty string (measured on Qwen4-35B-A3B:
+            // thinking on + a small cap -> ""), and even when it does answer the
+            // thinking is pure latency. Turn effort off when the session offers
+            // it; a model that does not is simply left alone.
+            let offers_off = crate::session::parse_config_options(&reply)
+                .iter()
+                .any(|option| {
+                    option.id == "thinking_effort"
+                        && (option.choices.is_empty()
+                            || option.choices.iter().any(|choice| choice.value == "off"))
+                });
+            if offers_off {
+                let _ = crate::session::request(
+                    owner.as_ref(),
+                    "session/set_config_option",
+                    json!({ "sessionId": &wire, "configId": "thinking_effort", "value": "off" }),
+                )
+                .await;
+            }
         }
         Some((hidden, wire))
     }

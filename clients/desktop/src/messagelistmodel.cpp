@@ -330,7 +330,12 @@ void MessageListModel::updateDeferred(int index, const QVariantMap &message)
 {
     if (index < 0 || index >= m_rows.size())
         return;
+    const QString before = lastSummary();
     m_rows[index] = message;
+    // The row's DATA is deferred (a streamed delta must not re-polish on every
+    // chunk), but the label decides whether the "working…" footer is drawn, so
+    // it answers now rather than 120 ms later.
+    notifySummaryChanged(before);
     if (!m_dirtyRows.contains(index))
         m_dirtyRows << index;
     if (!m_deferTimer->isActive())
