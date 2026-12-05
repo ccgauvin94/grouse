@@ -2529,14 +2529,6 @@ void Manager::coreOnUsage(qint64 used, qint64 size, double cost, const QString &
 
 void Manager::coreOnRunEnded(const QString &sessionId, const QString &stopReason)
 {
-    // The advisor's review of THIS turn arrives 10–40 s from now and cannot read the
-    // transcript to learn which turn it was about, so the row the turn ended on is kept
-    // here, while the turn is still the newest thing in it.
-    if (m_messageModel) {
-        const QString last = m_messageModel->lastId();
-        if (!last.isEmpty())
-            m_advisorAnchors.insert(sessionId, last);
-    }
     m_chat.onRunEnded(sessionId, stopReason);
 }
 // ---------------------------------------------------------------------------
