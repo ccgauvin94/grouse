@@ -61,6 +61,11 @@ private:
     bool &m_itemHasOlder;
     QList<QVariantMap> &m_olderPending;
     bool &m_loadingOlder;
+    // The oldest position the client holds when the page was asked for. A row below
+    // it is what the page brought; anything else that arrives mid-page (the local
+    // prompt echo, a live tool result) is not older history. Local to the projection:
+    // no one else has an opinion about it.
+    int m_olderFloor = 0;
     QHash<QString, QList<QVariantList>> &m_pendingAttachments;
     QHash<QString, QVariantList> &m_attachmentsByRow;
     QElapsedTimer &m_openClock;

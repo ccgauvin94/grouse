@@ -608,8 +608,27 @@ void TranscriptProjection::applyItem(const QString &json)
             return;
         }
         if (m_loadingOlder) {
-            m_olderPending << row;
-            return;
+            // NOT every row that arrives during a page belongs to it. The local
+            // prompt echo (and any live item) comes through this same branch, and
+            // filing it as older history put the user's own message at the TOP of
+            // the transcript — or lost it outright when a Reset cleared the buffer
+            // ("my reply went through but never appeared", 2026-12-02). The core
+            // stamps a page below every position the client holds, so the test is
+            // the seq against the floor captured at request time.
+            const QString id = item.value(QStringLiteral("id")).toString();
+            const int seq = row.value(QStringLiteral("seq"), 0).toInt();
+            const bool fromThePage = seq < m_olderFloor
+                && m_messageModel->indexForId(id) < 0;
+            if (fromThePage) {
+                m_olderPending << row;
+                return;
+            }
+            // A live row: land it now, in its own place (seq order), never at the front.
+            // Logged because this is the interleaving that used to lose the row: if a
+            // sent prompt ever disappears again, this line says whether it took this
+            // branch (and with which seq against which floor).
+            timingLog(QStringLiteral("live row %1 landed during a page (seq %2, floor %3)")
+                          .arg(id).arg(seq).arg(m_olderFloor));
         }
         m_messageModel->upsert(item.value(QStringLiteral("id")).toString(), row);
         m_currentIndex = -1;
@@ -717,6 +736,12 @@ void TranscriptProjection::loadOlder(int count)
         return;
     if (!m_itemHasOlder || m_loadingOlder)
         return;
+    // Capture the floor BEFORE the request: every row the page brings is stamped
+    // below it, which is the only way to tell a page row from a live one arriving
+    // in the same window (see the Upsert branch).
+    m_olderFloor = m_messageModel->count() > 0
+        ? m_messageModel->row(0).value(QStringLiteral("seq")).toInt()
+        : 0;
     m_loadingOlder = true;
     m_bridge->api().grouse_load_older(m_bridge->handle(),
                                       count <= 0 ? 40u : static_cast<unsigned>(count));

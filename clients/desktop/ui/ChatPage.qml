@@ -480,7 +480,24 @@ Kirigami.Page {
     // Whether the user is pinned to the end of the transcript. Updated only on
     // real user scrolls (drag/flick), never on the programmatic ListView reset
     // that follows each messagesChanged — so a reset can't silently unpin us.
+    // "The reader is at the end" — read from the position on every move. It was a
+    // remembered flag, and both scroll reports came from that flag disagreeing with
+    // the list: the wheel does not set Flickable.moving, so the flag stayed true and
+    // the pin fought the reader; guessing intent from the direction then left it
+    // false and the reader could no longer reach the end (2026-12-04). The position
+    // cannot desync from itself.
     property bool pinnedToEnd: true
+
+    /// Record where the reader is; growth re-pins only while this says "at the end".
+    function setFollowEnd(on) {
+        if (pinnedToEnd === on)
+            return
+        pinnedToEnd = on
+        Mgr.timingMark("follow " + (on ? "on" : "off")
+                       + " y=" + Math.round(list.contentY) + "/"
+                       + Math.round(list.contentHeight - list.height)
+                       + " moving=" + list.moving + " dragging=" + list.dragging)
+    }
     // Shared-file downloads, keyed by the OWNING session's display id AND the
     // server-side path — both come from the core's `FileEvent` now. A path alone
     // crossed wires: two chats (or two peers) fetching `/srv/report.pdf` shared
@@ -545,9 +562,25 @@ Kirigami.Page {
             page.applySessionScroll()
         }
         function onOlderRowsPrepended(n) {
+            // A reader AT THE END stays at the end; a prepend above must not drag the
+            // viewport n rows back into history.
+            if (page.pinnedToEnd) {
+                page.pinToEnd()
+                return
+            }
+            // The anchor is read NOW, not when the page was requested. A page can land
+            // seconds later, after the reader moved — anchoring the request-time row
+            // put them back where they were then, which is the "it scrolls itself"
+            // report (2026-12-04). `indexAt` still describes the pre-insert layout at
+            // this point, so the row under the viewport's top edge is the reader's own;
+            // it moved down by exactly n rows when the page landed.
+            const topNow = list.indexAt(1, Math.max(0, list.contentY) + 2)
             Qt.callLater(function() {
-                if (page.olderAnchorIndex >= 0)
-                    list.positionViewAtIndex(page.olderAnchorIndex + n, ListView.Beginning)
+                if (topNow >= 0) {
+                    Mgr.timingMark("older page: " + n + " rows, holding row " + topNow
+                                   + " at y=" + Math.round(list.contentY))
+                    list.positionViewAtIndex(topNow + n, ListView.Beginning)
+                }
                 page.olderAnchorIndex = -1
                 page.loadingOlder = false
             })
@@ -1158,8 +1191,11 @@ Kirigami.Page {
                     // set `moving`); the programmatic reset on messagesChanged and the
                     // positionViewAtEnd jump don't, so they can't clear the pin.
                     onContentYChanged: {
-                        if (list.moving)
-                            pinnedToEnd = list.atYEnd
+                        // Every way the reader can move — drag, flick, wheel, trackpad,
+                        // scrollbar — lands here, because all of them change contentY.
+                        // This is the one place that answers "are we at the end?"; it
+                        // used to consult Flickable.moving, which only a drag sets.
+                        page.setFollowEnd(list.atYEnd)
                         page.maybeLoadOlder()
                     }
                     onCountChanged: page.applySessionScroll()
