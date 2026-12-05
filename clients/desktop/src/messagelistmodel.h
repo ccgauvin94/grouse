@@ -105,6 +105,14 @@ public:
     /// The id of the LAST row — what a turn ended on, so an advisor review can point
     /// back at that turn instead of describing it.
     Q_INVOKABLE QString lastId() const;
+
+    /** The row's item id, or "" for an out-of-range index (see idAt). */
+    QString rowIdAt(int row) const;
+
+    /** Anchoring the viewport across a prepend must name a ROW: an index depends on
+     *  when the view relaid out relative to the model insert, which is an internal
+     *  detail of the view and differs between the prepend and live-upsert paths. */
+    Q_INVOKABLE QString idAt(int row) const { return rowIdAt(row); }
     /**
      * Like update(), but the dataChanged notification is deferred and coalesced
      * onto a short timer. Streaming appendChunk accumulates the whole reply into

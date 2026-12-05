@@ -264,6 +264,13 @@ int MessageListModel::rowForId(const QString &id) const
     return -1;
 }
 
+QString MessageListModel::rowIdAt(int row) const
+{
+    if (row < 0 || row >= m_rows.size())
+        return {};
+    return m_rows.at(row).value(QStringLiteral("id")).toString();
+}
+
 QString MessageListModel::lastId() const
 {
     if (m_rows.isEmpty())

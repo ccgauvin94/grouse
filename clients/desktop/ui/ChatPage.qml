@@ -473,10 +473,9 @@ Kirigami.Page {
     property int scrollApplyAttempts: 0
     // The CORE owns the transcript window (docs/TRANSCRIPT_MODEL.md): it paints
     // the newest items and, on `Mgr.loadOlder()`, emits older ones to prepend.
-    // `olderAnchorIndex` is the top visible row captured before a prepend, so
-    // the viewport does not jump when they land.
+    // The viewport is held across that by a ROW ID (page.topRowId), not by an
+    // index: an index only means something against one particular layout.
     property bool loadingOlder: false
-    property int olderAnchorIndex: -1
     // Whether the user is pinned to the end of the transcript. Updated only on
     // real user scrolls (drag/flick), never on the programmatic ListView reset
     // that follows each messagesChanged — so a reset can't silently unpin us.
@@ -489,6 +488,13 @@ Kirigami.Page {
     property bool pinnedToEnd: true
 
     /// Record where the reader is; growth re-pins only while this says "at the end".
+    /// The item id of the row under the viewport's top edge. A page that lands later
+    /// re-anchors on THIS, never on an index: an index is only meaningful relative to
+    /// a particular layout, and whether the view has relaid out yet when the model
+    /// signals is a Qt-internal detail that differs between the prepend and the
+    /// live-upsert paths (2026-12-04).
+    property string topRowId: ""
+
     function setFollowEnd(on) {
         if (pinnedToEnd === on)
             return
@@ -568,20 +574,16 @@ Kirigami.Page {
                 page.pinToEnd()
                 return
             }
-            // The anchor is read NOW, not when the page was requested. A page can land
-            // seconds later, after the reader moved — anchoring the request-time row
-            // put them back where they were then, which is the "it scrolls itself"
-            // report (2026-12-04). `indexAt` still describes the pre-insert layout at
-            // this point, so the row under the viewport's top edge is the reader's own;
-            // it moved down by exactly n rows when the page landed.
-            const topNow = list.indexAt(1, Math.max(0, list.contentY) + 2)
+            const anchorId = page.topRowId
             Qt.callLater(function() {
-                if (topNow >= 0) {
-                    Mgr.timingMark("older page: " + n + " rows, holding row " + topNow
-                                   + " at y=" + Math.round(list.contentY))
-                    list.positionViewAtIndex(topNow + n, ListView.Beginning)
+                // Find the row by ID after the insert: this is correct whether or not
+                // the view has relaid out yet, which `indexAt` + n is not.
+                const at = Mgr.messageModel.rowForId(anchorId)
+                if (at >= 0) {
+                    Mgr.timingMark("older page: " + n + " rows, holding " + anchorId
+                                   + " at row " + at)
+                    list.positionViewAtIndex(at, ListView.Beginning)
                 }
-                page.olderAnchorIndex = -1
                 page.loadingOlder = false
             })
         }
@@ -729,10 +731,6 @@ Kirigami.Page {
             return
         if (list.contentY > 160 || list.contentHeight <= list.height)
             return
-        const top = list.indexAt(2, Math.max(0, list.contentY) + 4)
-        if (top < 0)
-            return
-        page.olderAnchorIndex = top
         page.loadingOlder = true
         Mgr.loadOlder(40)
     }
@@ -1196,6 +1194,8 @@ Kirigami.Page {
                         // This is the one place that answers "are we at the end?"; it
                         // used to consult Flickable.moving, which only a drag sets.
                         page.setFollowEnd(list.atYEnd)
+                        page.topRowId = Mgr.messageModel.idAt(
+                            list.indexAt(1, Math.max(0, list.contentY) + 2))
                         page.maybeLoadOlder()
                     }
                     onCountChanged: page.applySessionScroll()
