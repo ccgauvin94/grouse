@@ -8,6 +8,12 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ### Changed — summaries are written WHILE the turn runs, and read correctly
 
+- **The label summarizer's hidden session now asks for NO extensions.** goose attaches every
+  enabled extension (and its tool schemas) to a new session by default, so the first label of a
+  session cost **99,674 input tokens and 55.7 s** (measured 2026-12-05) — that is the real "they
+  take far too long". With `enabledExtensions: []` the same request is ~2,300 tokens and under
+  3 s. It also removes any chance of the hidden session calling a tool and waiting for an
+  approval no client can answer.
 - **The open phase is labelled mid-turn.** Labelling only phases that had already closed meant a
   silent loop — the common case — learned its name after `run_ended`, so the previous turn's
   summary appeared just as the next one started. Every tool call now schedules a debounced pass
@@ -21,6 +27,12 @@ All notable changes to Grouse are recorded here. The format is based on
   stripped, a phase opened by narration uses that narration when there is no thinking, and a
   phase with neither names itself from the call ("Running git push origin main") instead of a
   bare `shell`.
+- **The label session no longer drags every extension into its prompt.** goose attaches each
+  enabled extension and its tool schemas to a new session; the hidden labeller inherited all of
+  them, so the FIRST label of a session was **99,674 input tokens and 55.7 s** (measured). The
+  session is now created with `_meta.enabledExtensions: []`: the same request is ~2,300 tokens
+  and under 3 s, and the hidden session can no longer call a tool and wait for an approval no
+  client can answer. This is the bulk of "the summaries take far too long".
 - **The label prompt carries the turn's request** (`turn_ask`), the phase's narration, and its
   sampled thinking, and asks for a ≤6-word intention ("Checking your calendar for tomorrow",
   "Reconciling the 3pm conflict"). That is what makes a label say what the step was FOR rather

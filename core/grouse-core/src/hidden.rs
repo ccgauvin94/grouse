@@ -1009,10 +1009,23 @@ rules, cwd={cwd}",
             self.hidden_failed(purpose);
             return None;
         }
+        // A label summarizer needs NO extensions. goose attaches every enabled
+        // extension (and its tool schemas) to a new session by default, which made
+        // the FIRST label of a session cost 99,674 input tokens and 55.7 s
+        // (measured 2026-12-05); with `enabledExtensions: []` the same request is
+        // ~2,300 tokens and under 3 s. It also removes any chance of the hidden
+        // session calling a tool and waiting for an approval no client can answer.
+        // The advisor keeps the default set: its review may want the same surface
+        // the turn had.
+        let meta = if purpose.starts_with("labels") {
+            json!({ "hidden": true, "enabledExtensions": [] })
+        } else {
+            json!({ "hidden": true })
+        };
         let params = json!({
             "cwd": cwd,
             "mcpServers": [],
-            "_meta": { "hidden": true },
+            "_meta": meta,
         });
         let reply = match crate::session::request(owner.as_ref(), "session/new", params).await {
             Ok(reply) => reply,

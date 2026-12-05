@@ -213,6 +213,12 @@ replaces the label with an `Upsert`.
   the turn's end is the final sweep. A phase already labelled while the turn ran is
   rewritten only if it has GROWN since (the pass records the call count), so the
   last phase is not paid for twice.
+- **The hidden session carries no extensions.** goose attaches every enabled
+  extension (and its tool schemas) to a new session by default; on this box that
+  made the first label of a session **99,674 input tokens and 55.7 s**. A label
+  session is created with `_meta.enabledExtensions: []`, which brings the same
+  request to ~2,300 tokens and under 3 s, and removes any chance of the hidden
+  session calling a tool and waiting for an approval no client can answer.
 - **The prompt carries the turn's request**, the phase's thinking (sampled one line
   per burst, so it sees the arc rather than the opening sentence), its tool titles,
   and the narration that opened it. The request is what lets a label say "checking
