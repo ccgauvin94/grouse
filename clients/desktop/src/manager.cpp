@@ -2913,7 +2913,6 @@ void Manager::onSessions(const QVariantList &sessions)
 {
     m_sessions = sessions;
     m_sessionsModel->setSessions(sessions);
-    qInfo("DIAG sessions=%d modelRows=%d", int(sessions.size()), m_sessionsModel->rowCount());
     emit sessionsChanged();
 }
 
