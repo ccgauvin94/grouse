@@ -159,6 +159,14 @@ Manager::Manager(QObject *parent)
         emit messagesChanged();
     });
 
+    // The projection nudges the activity panel on every tool item, and each read is
+    // a core JSON getter + lane build (20-40ms on the GUI thread). Collapse a burst
+    // into one read; a hidden panel needs none at all.
+    m_activityTimer = new QTimer(this);
+    m_activityTimer->setSingleShot(true);
+    m_activityTimer->setInterval(120);
+    connect(m_activityTimer, &QTimer::timeout, this, &Manager::refreshActivityNow);
+
     // Longer than the repaint coalescer on purpose: this must not fire between two
     // chunks of the same reply, only once the stream has actually gone quiet.
     m_tailTimer = new QTimer(this);
@@ -543,6 +551,21 @@ QString Manager::sessionPeerLabel(const QString &sessionId) const
     return roamPeerForSession(sessionId);
 }
 
+QString Manager::sessionPeerLabelCached(const QString &sessionId) const
+{
+    const auto it = m_peerOwnerCache.constFind(sessionId);
+    if (it != m_peerOwnerCache.constEnd())
+        return it.value();
+    const QString peer = sessionPeerLabel(sessionId);
+    m_peerOwnerCache.insert(sessionId, peer);
+    return peer;
+}
+
+void Manager::invalidatePeerCache()
+{
+    m_peerOwnerCache.clear();
+}
+
 bool Manager::mainWireConnected() const
 {
     return m_chat.mainWireConnected();
@@ -598,6 +621,7 @@ void Manager::disconnect()
 }
 void Manager::connectRoam(const QString &card, const QString &label)
 {
+    invalidatePeerCache();
     m_chat.connectRoam(card, label);
 }
 void Manager::syncRoamIdentityToCore()
@@ -606,6 +630,7 @@ void Manager::syncRoamIdentityToCore()
 }
 void Manager::disconnectRoam(const QString &label)
 {
+    invalidatePeerCache();
     m_chat.disconnectRoam(label);
 }
 void Manager::persistRoamCard(const QString &label, const QString &card)
@@ -1088,7 +1113,7 @@ QString Manager::assistantSessionId() const
         const QString id = s.value(QStringLiteral("sessionId")).toString();
         // A peer can have an "Assistant" too; the always-on local thread must be
         // resolved through the core's owner answer, not the id's spelling.
-        if (id.isEmpty() || !sessionPeerLabel(id).isEmpty())
+        if (id.isEmpty() || !sessionPeerLabelCached(id).isEmpty())
             continue;
         const QString stamp = s.value(QStringLiteral("updatedAt")).toString();
         if (best.isEmpty() || stamp > bestStamp) {
@@ -1447,7 +1472,7 @@ void Manager::coreOnSessions(const QString &json)
         // CHAT happens to be on screen (that bug turned the whole local list into a
         // single `peer: <label>` group, 2026-11-20). SessionListModel still owns the
         // grouping/collapse policy; it only needs an honest `peer` field.
-        const QString peer = sessionPeerLabel(m["sessionId"].toString());
+        const QString peer = sessionPeerLabelCached(m["sessionId"].toString());
         if (!peer.isEmpty()) {
             m["peer"] = peer;
             // A peer's title used to arrive only in coreOnRoamSessions. The merged
@@ -1589,7 +1614,7 @@ void Manager::notifyTurnFinished()
     const QJsonObject envelope{{QStringLiteral("kind"), QStringLiteral("Turn")},
                                {QStringLiteral("session_id"), m_currentSessionId},
                                {QStringLiteral("text"), lastAssistantText()}};
-    const QString peer = sessionPeerLabel(m_currentSessionId);
+    const QString peer = sessionPeerLabelCached(m_currentSessionId);
     const QJsonObject ctx{{QStringLiteral("app_visible"), Notifier::appVisible()},
                           {QStringLiteral("armed_session"), m_currentSessionId},
                           {QStringLiteral("armed_owner"), peer.isEmpty() ? QJsonValue::Null : QJsonValue(peer)},
@@ -1673,6 +1698,8 @@ void Manager::coreOnRoamPeerStatus(const QString &label, const QString &status)
     // status envelope may not carry. This is the dialog's source of truth.
     maybeShowCardPinRefusal(status, label);
     const bool down = status == QStringLiteral("disconnected") || status.startsWith(QStringLiteral("error:"));
+    // A peer joining or leaving changes which wire owns its display ids.
+    invalidatePeerCache();
     m_roamModel->setPeerStatus(label, status, !down);
     emit wireUpChanged();
     // A settled dial failure is terminal: the turn it owned ended with it.
@@ -1921,6 +1948,31 @@ QVariantList buildActivityLanes(const QJsonArray &lanes)
 
 void Manager::refreshActivity()
 {
+    // Called on every tool item that lands (and on every paint). The core getter
+    // plus lane building costs 20-40ms; a burst must collapse to one read, and a
+    // hidden panel has nothing to repaint.
+    if (!m_activityVisible)
+        return;
+    if (!m_activityTimer) {
+        refreshActivityNow();
+        return;
+    }
+    if (!m_activityTimer->isActive())
+        m_activityTimer->start();
+}
+
+void Manager::setActivityVisible(bool visible)
+{
+    if (m_activityVisible == visible)
+        return;
+    m_activityVisible = visible;
+    // Showing must not wait for the next nudge: the panel would open empty.
+    if (visible)
+        refreshActivityNow();
+}
+
+void Manager::refreshActivityNow()
+{
     GROUSE_PHASE("phase activity");
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_activity) {
         if (!m_activity.isEmpty()) {
@@ -1935,9 +1987,8 @@ void Manager::refreshActivity()
     // The steps stay a QVariantList of maps (QJsonValue::toVariant already does that),
     // so a delegate row can still expand into its sub-agent calls. Comparison below is
     // against the FINAL ordered/enriched list: reordering must repaint, an unchanged
-    // snapshot must not (this runs on every tool item that lands).
+    // snapshot must not.
     const QVariantList lanes = buildActivityLanes(doc.array());
-    // A no-op refresh must not repaint: this is called on every tool item that lands.
     if (lanes == m_activity)
         return;
     m_activity = lanes;
@@ -2862,6 +2913,7 @@ void Manager::onSessions(const QVariantList &sessions)
 {
     m_sessions = sessions;
     m_sessionsModel->setSessions(sessions);
+    qInfo("DIAG sessions=%d modelRows=%d", int(sessions.size()), m_sessionsModel->rowCount());
     emit sessionsChanged();
 }
 

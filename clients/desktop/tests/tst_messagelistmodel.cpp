@@ -22,6 +22,7 @@ private slots:
     void expandedStartsCollapsedAndToggles();
     void expandedFollowsTheMessageAcrossPrepend();
     void expandedFollowsTheMessageAcrossInsertAndRemove();
+    void applyRowsNeverResets();
 };
 
 QVariantMap message(int id, const QString &role, const QString &text)
@@ -201,6 +202,57 @@ void TstMessageListModel::expandedFollowsTheMessageAcrossInsertAndRemove()
     QCOMPARE(model.row(1).value("id").toString(), QStringLiteral("b"));
     QCOMPARE(model.data(model.index(1), MessageListModel::ExpandedRole).toBool(), true);
     QCOMPARE(model.data(model.index(0), MessageListModel::ExpandedRole).toBool(), false);
+}
+
+/**
+ * A paint replaces the transcript window, and it must never be a model reset:
+ * a reset destroys and rebuilds every delegate (measured 440-670 ms for 60 rows,
+ * 2026-12-05). Same size rebinds in place; a smaller window removes the tail; a
+ * larger one inserts it. Structural signals are the only ones that may fire.
+ */
+void TstMessageListModel::applyRowsNeverResets()
+{
+    MessageListModel model;
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+
+    QList<QVariantMap> three{message(1, QStringLiteral("agent"), QStringLiteral("a")),
+                             message(2, QStringLiteral("agent"), QStringLiteral("b")),
+                             message(3, QStringLiteral("agent"), QStringLiteral("c"))};
+    QSignalSpy insertSpy(&model, &QAbstractItemModel::rowsInserted);
+    QSignalSpy changedSpy(&model, &QAbstractItemModel::dataChanged);
+    model.applyRows(three);
+    QCOMPARE(model.count(), 3);
+    QCOMPARE(insertSpy.count(), 1);
+    QCOMPARE(changedSpy.count(), 1);
+    QCOMPARE(resetSpy.count(), 0);
+
+    // Same size: one dataChanged range, no structural signal.
+    const int insertsAfterFirst = insertSpy.count();
+    const int changedAfterFirst = changedSpy.count();
+    model.applyRows(QList<QVariantMap>{message(1, QStringLiteral("agent"), QStringLiteral("A")),
+                                       message(2, QStringLiteral("agent"), QStringLiteral("B")),
+                                       message(3, QStringLiteral("agent"), QStringLiteral("C"))});
+    QCOMPARE(model.row(0).value("text").toString(), QStringLiteral("A"));
+    QCOMPARE(insertSpy.count(), insertsAfterFirst);
+    QCOMPARE(changedSpy.count(), changedAfterFirst + 1);
+    QCOMPARE(resetSpy.count(), 0);
+
+    // Fewer rows: the tail goes, the survivors stay.
+    QSignalSpy removeSpy(&model, &QAbstractItemModel::rowsRemoved);
+    model.applyRows(QList<QVariantMap>{message(1, QStringLiteral("agent"), QStringLiteral("only"))});
+    QCOMPARE(model.count(), 1);
+    QCOMPARE(model.row(0).value("text").toString(), QStringLiteral("only"));
+    QCOMPARE(removeSpy.count(), 1);
+    QCOMPARE(resetSpy.count(), 0);
+
+    // More rows: the tail arrives, the prefix rebinds.
+    model.applyRows(QList<QVariantMap>{message(1, QStringLiteral("agent"), QStringLiteral("one")),
+                                       message(2, QStringLiteral("agent"), QStringLiteral("two")),
+                                       message(3, QStringLiteral("agent"), QStringLiteral("three")),
+                                       message(4, QStringLiteral("agent"), QStringLiteral("four"))});
+    QCOMPARE(model.count(), 4);
+    QCOMPARE(model.row(3).value("text").toString(), QStringLiteral("four"));
+    QCOMPARE(resetSpy.count(), 0);
 }
 
 QTEST_MAIN(TstMessageListModel)

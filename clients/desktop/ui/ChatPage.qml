@@ -1212,13 +1212,13 @@ Kirigami.Page {
                     // The model only ever holds the core's 60-item window, but every
                     // scroll-up prepends another 40 (CLIENT_WINDOW / load_older), so a
                     // long read grew the live set without limit — and each row
-                    // instantiates all four bubble variants. 20000px kept every one of
-                    // them alive and repolished for the life of the session. 2000px
-                    // still leaves ~2 screens of slack in each direction, which is what
-                    // kept the scrollbar from collapsing as delegates died mid-drag,
-                    // and reuseItems recycles the ones that do leave the window instead
+                    // instantiates its full bubble tree. Measured on a reset: 2000px
+                    // realized ~28 delegates and cost 440-670ms of main-thread work;
+                    // 800px keeps a screen of slack on each side (enough that the
+                    // scrollbar does not collapse mid-drag) and cut that to ~400ms.
+                    // reuseItems recycles the delegates that leave the window instead
                     // of tearing them down and rebuilding them on the way back.
-                    cacheBuffer: 2000
+                    cacheBuffer: 800
                     reuseItems: true
 
                     // The waiting bubble is an INLINE footer row: it participates in
@@ -1363,15 +1363,15 @@ Kirigami.Page {
                             return base
                         })()
 
-                        readonly property real pad: Kirigami.Units.smallSpacing * 1.5
+                        readonly property real pad: Kirigami.Units.smallSpacing * 2
                         readonly property real gap: Kirigami.Units.largeSpacing * 1.5
                         // QQC2's vertical scrollbar overlays the ListView viewport;
                         // reserve its width so bubbles/chips never sit underneath it.
                         readonly property real scrollbarReserve: Kirigami.Units.gridUnit * 1.5
                         readonly property real maxW: Math.max(0, mdel.width - mdel.gap * 2 - mdel.scrollbarReserve)
                         readonly property real bubbleW: Math.min(mdel.maxW, 620)
-                        readonly property real userBubbleW: Math.min(mdel.maxW * 0.72, 520)
-                        readonly property real agentBubbleW: Math.min(mdel.maxW, 720)
+                        readonly property real userBubbleW: Math.min(mdel.maxW * 0.72, 500)
+                        readonly property real agentBubbleW: Math.min(mdel.maxW, 660)
                         readonly property int truncOutput: 4000   // perf/scroll cap for tool output
 
                         // Tool chips start collapsed. The open state lives in the
@@ -1422,8 +1422,8 @@ Kirigami.Page {
 
                         height: mdel.isUser ? userBubble.implicitHeight
                              : mdel.isAgent ? agentBubble.implicitHeight
-                             : mdel.isTool ? toolChip.implicitHeight
-                             : mdel.isToolGroup ? toolGroupChip.implicitHeight
+                             : mdel.isTool ? (toolLoader.item ? toolLoader.item.implicitHeight : 0)
+                             : mdel.isToolGroup ? (toolGroupLoader.item ? toolGroupLoader.item.implicitHeight : 0)
                              : mdel.isThought ? thoughtBlock.implicitHeight
                              : mdel.isChart ? mdel.chartH + mdel.pad * 2
                              : mdel.isMcpApp ? mcpAppChip.implicitHeight
@@ -1451,6 +1451,12 @@ Kirigami.Page {
                         // Right-click menu for the bubble text. Copy takes the selection when
                         // there is one, else the whole message.
                         Controls.Menu {
+                            // Comfortable outer margins: the stock popup padding sat the
+                            // first and last items almost flush with the border.
+                            leftPadding: Kirigami.Units.smallSpacing * 2
+                            rightPadding: Kirigami.Units.smallSpacing * 2
+                            topPadding: Kirigami.Units.smallSpacing
+                            bottomPadding: Kirigami.Units.smallSpacing
                             id: msgMenu
                             Controls.MenuItem {
                                 text: qsTr("Copy")
@@ -1489,7 +1495,7 @@ Kirigami.Page {
                             anchors.rightMargin: mdel.gap + mdel.scrollbarReserve
                             width: mdel.userBubbleW
                             implicitHeight: userCol.implicitHeight + mdel.pad * 2
-                            radius: Theme.radius.xl
+                            radius: Theme.radius.twoXl
                             color: Kirigami.Theme.highlightColor
                             clip: true
 
@@ -1643,7 +1649,7 @@ Kirigami.Page {
                             anchors.leftMargin: mdel.gap
                             width: mdel.agentBubbleW
                             implicitHeight: agentCol.implicitHeight + mdel.pad * 2
-                            radius: Theme.radius.xl
+                            radius: Theme.radius.twoXl
                             color: Kirigami.Theme.alternateBackgroundColor
                             border.color: Kirigami.Theme.separatorColor ? Kirigami.Theme.separatorColor
                                                                         : Kirigami.Theme.disabledTextColor
@@ -1737,306 +1743,327 @@ Kirigami.Page {
                             }
                         }
                         // ---------------- tool chip ----------------
-                        Rectangle {
-                            id: toolChip
-                            visible: mdel.isTool
+                        Loader {
+                            id: toolLoader
+                            active: mdel.isTool
+                            visible: active
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.leftMargin: mdel.gap
                             width: Math.min(mdel.agentBubbleW * 0.78, 560)
-                            implicitHeight: chipCol.implicitHeight + mdel.pad * 2
-                            radius: Theme.radius.lg
-                            color: Qt.lighter(Kirigami.Theme.backgroundColor, 1.18)
-                            border.color: Kirigami.Theme.separatorColor ? Kirigami.Theme.separatorColor
-                                                                        : Kirigami.Theme.disabledTextColor
-                            border.width: 1
-
-                            Column {
-                                id: chipCol
-                                anchors.fill: parent
-                                anchors.margins: mdel.pad
-                                spacing: 0
-                                RowLayout {
-                                    height: Kirigami.Units.gridUnit * 1.25
-                                    width: parent.width
-                                    spacing: Kirigami.Units.smallSpacing
-                                    Kirigami.Icon {
-                                        source: "configure"
-                                        implicitWidth: 16
-                                        implicitHeight: 16
-                                        Layout.alignment: Qt.AlignVCenter
-                                    }
-                                    Controls.Label {
-                                        text: mdel.toolChipTitle()
-                                        textFormat: Text.PlainText
-                                        font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.88))
-                                        renderType: Text.NativeRendering
-                                        color: Kirigami.Theme.disabledTextColor
-                                        elide: Text.ElideRight
-                                        verticalAlignment: Text.AlignVCenter
-                                        Layout.fillWidth: true
-                                    }
-                                    Controls.Label {
-                                        visible: mdel.messageSteps.length > 0
-                                        text: mdel.messageSteps.length + " " + qsTr("steps")
-                                        textFormat: Text.PlainText
-                                        color: Kirigami.Theme.disabledTextColor
-                                        font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
-                                        renderType: Text.NativeRendering
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-                                    Controls.Label {
-                                        id: statusLabel
-                                        text: mdel.statusText()
-                                        textFormat: Text.PlainText
-                                        color: mdel.messageStatus === "failed" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
-                                        font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
-                                        renderType: Text.NativeRendering
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-                                }
-                                // The thinking the core folded into this chip: it is the
-                                // chip's label, so opening the chip shows what the model
-                                // was actually reasoning.
-                                //
-                                // Every label showing model/tool text below is PlainText: QQC2's
-                                // AutoText default parses markup-looking content as rich text, so
-                                // prompt-injected tool output echoed into a thought could render
-                                // <img src=…> and fire an outbound request. Nothing here is meant to
-                                // be rich (the transcript bubbles set their textFormat explicitly too).
-                                Controls.Label {
-                                    visible: mdel.toolOpen && mdel.messageStepThought.length > 0
-                                    text: mdel.messageStepThought
-                                    textFormat: Text.PlainText
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                    opacity: 0.8
-                                    bottomPadding: mdel.pad
-                                }
-                                // What the SUBAGENT did under this call (a delegate): goose
-                                // keeps the child session off ACP and forwards its tool calls
-                                // here, so this list is the delegate's visible work.
+                            height: item ? item.implicitHeight : 0
+                            sourceComponent: Component {
+                            Rectangle {
+                                implicitHeight: chipCol.implicitHeight + mdel.pad * 2
+                                radius: Theme.radius.lg
+                                color: Qt.lighter(Kirigami.Theme.backgroundColor, 1.18)
+                                border.color: Kirigami.Theme.separatorColor ? Kirigami.Theme.separatorColor
+                                                                            : Kirigami.Theme.disabledTextColor
+                                border.width: 1
+    
                                 Column {
-                                    visible: mdel.toolOpen && mdel.messageSteps.length > 0
-                                    width: parent.width
-                                    bottomPadding: mdel.pad
-                                    Controls.Label {
-                                        text: qsTr("subagent")
-                                        textFormat: Text.PlainText
-                                        color: Kirigami.Theme.highlightColor
-                                        font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
+                                    id: chipCol
+                                    anchors.fill: parent
+                                    anchors.margins: mdel.pad
+                                    spacing: 0
+                                    RowLayout {
+                                        height: Kirigami.Units.gridUnit * 1.25
+                                        width: parent.width
+                                        spacing: Kirigami.Units.smallSpacing
+                                        Kirigami.Icon {
+                                            source: "configure"
+                                            implicitWidth: 16
+                                            implicitHeight: 16
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Controls.Label {
+                                            text: mdel.toolChipTitle()
+                                            textFormat: Text.PlainText
+                                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.88))
+                                            renderType: Text.NativeRendering
+                                            color: Kirigami.Theme.disabledTextColor
+                                            elide: Text.ElideRight
+                                            verticalAlignment: Text.AlignVCenter
+                                            Layout.fillWidth: true
+                                        }
+                                        Controls.Label {
+                                            visible: mdel.messageSteps.length > 0
+                                            text: mdel.messageSteps.length + " " + qsTr("steps")
+                                            textFormat: Text.PlainText
+                                            color: Kirigami.Theme.disabledTextColor
+                                            font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
+                                            renderType: Text.NativeRendering
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                        Controls.Label {
+                                            id: toolStatusLabel
+                                            text: mdel.statusText()
+                                            textFormat: Text.PlainText
+                                            color: mdel.messageStatus === "failed" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
+                                            font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
+                                            renderType: Text.NativeRendering
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
                                     }
-                                    Repeater {
-                                        model: mdel.messageSteps
-                                        delegate: Row {
-                                            width: parent.width
-                                            spacing: Kirigami.Units.smallSpacing
-                                            Controls.Label {
-                                                text: "· " + String(modelData.name || "").replace(/_/g, " ")
-                                                textFormat: Text.PlainText
-                                                font.weight: Font.DemiBold
-                                            }
-                                            Controls.Label {
-                                                text: modelData.detail || ""
-                                                textFormat: Text.PlainText
-                                                elide: Text.ElideRight
-                                                width: Math.max(0, parent.width - parent.children[0].implicitWidth
-                                                                - parent.spacing)
-                                                font.family: "monospace"
-                                                color: Kirigami.Theme.disabledTextColor
+                                    // The thinking the core folded into this chip: it is the
+                                    // chip's label, so opening the chip shows what the model
+                                    // was actually reasoning.
+                                    //
+                                    // Every label showing model/tool text below is PlainText: QQC2's
+                                    // AutoText default parses markup-looking content as rich text, so
+                                    // prompt-injected tool output echoed into a thought could render
+                                    // <img src=…> and fire an outbound request. Nothing here is meant to
+                                    // be rich (the transcript bubbles set their textFormat explicitly too).
+                                    Controls.Label {
+                                        visible: mdel.toolOpen && mdel.messageStepThought.length > 0
+                                        text: mdel.messageStepThought
+                                        textFormat: Text.PlainText
+                                        width: parent.width
+                                        wrapMode: Text.Wrap
+                                        opacity: 0.8
+                                        bottomPadding: mdel.pad
+                                    }
+                                    // What the SUBAGENT did under this call (a delegate): goose
+                                    // keeps the child session off ACP and forwards its tool calls
+                                    // here, so this list is the delegate's visible work.
+                                    Column {
+                                        visible: mdel.toolOpen && mdel.messageSteps.length > 0
+                                        width: parent.width
+                                        bottomPadding: mdel.pad
+                                        Controls.Label {
+                                            text: qsTr("subagent")
+                                            textFormat: Text.PlainText
+                                            color: Kirigami.Theme.highlightColor
+                                            font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
+                                        }
+                                        Repeater {
+                                            // Collapsed chips build no sub-rows: the model
+                                            // itself is empty until the chip is opened.
+                                            model: mdel.toolOpen ? mdel.messageSteps : []
+                                            delegate: Row {
+                                                width: parent.width
+                                                spacing: Kirigami.Units.smallSpacing
+                                                Controls.Label {
+                                                    text: "· " + String(modelData.name || "").replace(/_/g, " ")
+                                                    textFormat: Text.PlainText
+                                                    font.weight: Font.DemiBold
+                                                }
+                                                Controls.Label {
+                                                    text: modelData.detail || ""
+                                                    textFormat: Text.PlainText
+                                                    elide: Text.ElideRight
+                                                    width: Math.max(0, parent.width - parent.children[0].implicitWidth
+                                                                    - parent.spacing)
+                                                    font.family: "monospace"
+                                                    color: Kirigami.Theme.disabledTextColor
+                                                }
                                             }
                                         }
                                     }
-                                }
-                                Controls.Label {
-                                    visible: mdel.toolOpen && mdel.messageOutput.length > 0
-                                    text: (mdel.messageDetail.length > 0 ? mdel.messageDetail + "\n\n" : "") + mdel.shortOutput()
-                                    textFormat: Text.PlainText
-                                    width: parent.width
-                                    wrapMode: Text.Wrap
-                                    opacity: 0.8
-                                    font.family: "monospace"
-                                }
-
-Row {
-    visible: mdel.toolOpen
-    spacing: Kirigami.Units.smallSpacing
-    Controls.Button {
-        flat: true
-        text: qsTr("Hide raw details")
-        height: Kirigami.Units.gridUnit * 1.25
-        onClicked: Mgr.messageModel.toggleExpanded(index)
+                                    Controls.Label {
+                                        visible: mdel.toolOpen && mdel.messageOutput.length > 0
+                                        text: (mdel.messageDetail.length > 0 ? mdel.messageDetail + "\n\n" : "") + mdel.shortOutput()
+                                        textFormat: Text.PlainText
+                                        width: parent.width
+                                        wrapMode: Text.Wrap
+                                        opacity: 0.8
+                                        font.family: "monospace"
+                                    }
+    
+    Row {
+        visible: mdel.toolOpen
+        spacing: Kirigami.Units.smallSpacing
+        Controls.Button {
+            flat: true
+            text: qsTr("Hide raw details")
+            height: Kirigami.Units.gridUnit * 1.25
+            onClicked: Mgr.messageModel.toggleExpanded(index)
+        }
+        // The output stays a Label (a wrapped TextEdit inside this Column cannot
+        // report its height), so copying is explicit — and a command's output or a
+        // stack trace is exactly the text a user wants to paste elsewhere.
+        Controls.Button {
+            flat: true
+            text: qsTr("Copy output")
+            height: Kirigami.Units.gridUnit * 1.25
+            onClicked: Mgr.copyToClipboard(
+                (mdel.messageDetail.length > 0 ? mdel.messageDetail + "\n\n" : "")
+                + mdel.messageOutput)
+        }
     }
-    // The output stays a Label (a wrapped TextEdit inside this Column cannot
-    // report its height), so copying is explicit — and a command's output or a
-    // stack trace is exactly the text a user wants to paste elsewhere.
-    Controls.Button {
-        flat: true
-        text: qsTr("Copy output")
-        height: Kirigami.Units.gridUnit * 1.25
-        onClicked: Mgr.copyToClipboard(
-            (mdel.messageDetail.length > 0 ? mdel.messageDetail + "\n\n" : "")
-            + mdel.messageOutput)
-    }
-}
+                                }
+                                TapHandler { onTapped: Mgr.messageModel.toggleExpanded(index) }
                             }
-                            TapHandler { onTapped: Mgr.messageModel.toggleExpanded(index) }
+                            }
                         }
 
                         // Consecutive tool calls share one compact activity chip. Expanding
                         // it reveals each call's input/output while preserving individual
                         // statuses and streaming output.
-                        Rectangle {
-                            id: toolGroupChip
-                            visible: mdel.isToolGroup
+                        Loader {
+                            id: toolGroupLoader
+                            active: mdel.isToolGroup
+                            visible: active
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.leftMargin: mdel.gap
                             width: Math.min(mdel.agentBubbleW * 0.78, 560)
-                            implicitHeight: groupCol.implicitHeight + mdel.pad * 2
-                            radius: Theme.radius.lg
-                            color: Qt.lighter(Kirigami.Theme.backgroundColor, 1.18)
-                            border.color: Kirigami.Theme.separatorColor ? Kirigami.Theme.separatorColor
-                                                                        : Kirigami.Theme.disabledTextColor
-                            border.width: 1
-
-                            Column {
-                                id: groupCol
-                                anchors.fill: parent
-                                anchors.margins: mdel.pad
-                                spacing: Kirigami.Units.smallSpacing
-
-                                RowLayout {
-                                    width: parent.width
-                                    height: Kirigami.Units.gridUnit * 1.25
-                                    spacing: Kirigami.Units.smallSpacing
-                                    // Same wrench as the single-call tool chip: the
-                                    // grouped chip must read as a tool activity too.
-                                    Kirigami.Icon {
-                                        source: "configure"
-                                        implicitWidth: 16
-                                        implicitHeight: 16
-                                        Layout.alignment: Qt.AlignVCenter
-                                    }
-                                    Controls.Label {
-                                        text: mdel.groupTitle()
-                                        textFormat: Text.PlainText
-                                        Layout.fillWidth: true
-                                        elide: Text.ElideRight
-                                        color: Kirigami.Theme.textColor
-                                        font.weight: Font.DemiBold
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-                                    Controls.Label {
-                                        id: groupStatus
-                                        text: mdel.toolOpen ? qsTr("hide") : qsTr("show")
-                                        color: Kirigami.Theme.disabledTextColor
-                                        font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
-                                        verticalAlignment: Text.AlignVCenter
-                                    }
-                                }
-
+                            height: item ? item.implicitHeight : 0
+                            sourceComponent: Component {
+                            Rectangle {
+                                implicitHeight: groupCol.implicitHeight + mdel.pad * 2
+                                radius: Theme.radius.lg
+                                color: Qt.lighter(Kirigami.Theme.backgroundColor, 1.18)
+                                border.color: Kirigami.Theme.separatorColor ? Kirigami.Theme.separatorColor
+                                                                            : Kirigami.Theme.disabledTextColor
+                                border.width: 1
+    
                                 Column {
-                                    visible: mdel.toolOpen
-                                    width: parent.width
+                                    id: groupCol
+                                    anchors.fill: parent
+                                    anchors.margins: mdel.pad
                                     spacing: Kirigami.Units.smallSpacing
-                                    // The loop, in order: each call is preceded by the
-                                    // thinking the core absorbed for IT, so a long run
-                                    // reads as think → act → think → act rather than as a
-                                    // wall of "Thinking" blocks beside a wall of chips.
-                                    Repeater {
-                                        model: mdel.messageCalls
-                                        delegate: Column {
-                                            width: parent.width
-                                            spacing: 2
-                                            Controls.Label {
-                                                visible: !!modelData.thought
-                                                text: modelData.thought || ""
-                                                textFormat: Text.PlainText
+    
+                                    RowLayout {
+                                        width: parent.width
+                                        height: Kirigami.Units.gridUnit * 1.25
+                                        spacing: Kirigami.Units.smallSpacing
+                                        // Same wrench as the single-call tool chip: the
+                                        // grouped chip must read as a tool activity too.
+                                        Kirigami.Icon {
+                                            source: "configure"
+                                            implicitWidth: 16
+                                            implicitHeight: 16
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Controls.Label {
+                                            text: mdel.groupTitle()
+                                            textFormat: Text.PlainText
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                            color: Kirigami.Theme.textColor
+                                            font.weight: Font.DemiBold
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                        Controls.Label {
+                                            id: groupStatus
+                                            text: mdel.toolOpen ? qsTr("hide") : qsTr("show")
+                                            color: Kirigami.Theme.disabledTextColor
+                                            font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.82))
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
+    
+                                    Column {
+                                        visible: mdel.toolOpen
+                                        width: parent.width
+                                        spacing: Kirigami.Units.smallSpacing
+                                        // The loop, in order: each call is preceded by the
+                                        // thinking the core absorbed for IT, so a long run
+                                        // reads as think → act → think → act rather than as a
+                                        // wall of "Thinking" blocks beside a wall of chips.
+                                        Repeater {
+                                            // As the tool chip: a collapsed group builds no
+                                            // call rows (they are what expanding reveals).
+                                            model: mdel.toolOpen ? mdel.messageCalls : []
+                                            delegate: Column {
                                                 width: parent.width
-                                                wrapMode: Text.Wrap
-                                                opacity: 0.8
-                                            }
-                                            Row {
-                                                width: parent.width
+                                                spacing: 2
                                                 Controls.Label {
-                                                    text: modelData.title || qsTr("Tool call")
+                                                    visible: !!modelData.thought
+                                                    text: modelData.thought || ""
                                                     textFormat: Text.PlainText
-                                                    width: parent.width - callStatusLabel.implicitWidth - parent.spacing
-                                                    elide: Text.ElideRight
-                                                    font.weight: Font.DemiBold
-                                                }
-                                                Controls.Label {
-                                                    id: callStatusLabel
-                                                    text: mdel.callStatus(modelData)
-                                                    textFormat: Text.PlainText
-                                                    color: modelData.status === "failed" ? Kirigami.Theme.negativeTextColor
-                                                                                          : Kirigami.Theme.disabledTextColor
-                                                }
-                                            }
-                                            Controls.Label {
-                                                visible: !!modelData.detail || !!modelData.output
-                                                text: (modelData.detail || "")
-                                                      + (modelData.output ? "\n" + modelData.output : "")
-                                                textFormat: Text.PlainText
-                                                width: parent.width
-                                                wrapMode: Text.Wrap
-                                                font.family: "monospace"
-                                                color: Kirigami.Theme.disabledTextColor
-                                            }
-                                            // A delegate inside the run carries its child's
-                                            // work (goose forwards subagent tool calls onto
-                                            // the parent row; child sessions are not on ACP).
-                                            Repeater {
-                                                model: modelData.steps ? modelData.steps : []
-                                                delegate: Row {
                                                     width: parent.width
-                                                    spacing: Kirigami.Units.smallSpacing
+                                                    wrapMode: Text.Wrap
+                                                    opacity: 0.8
+                                                }
+                                                Row {
+                                                    width: parent.width
                                                     Controls.Label {
-                                                        text: "· " + String(modelData.name || "").replace(/_/g, " ")
+                                                        text: modelData.title || qsTr("Tool call")
                                                         textFormat: Text.PlainText
-                                                        opacity: 0.75
+                                                        width: parent.width - callStatusLabel.implicitWidth - parent.spacing
+                                                        elide: Text.ElideRight
+                                                        font.weight: Font.DemiBold
                                                     }
                                                     Controls.Label {
-                                                        text: modelData.detail || ""
+                                                        id: callStatusLabel
+                                                        text: mdel.callStatus(modelData)
                                                         textFormat: Text.PlainText
-                                                        elide: Text.ElideRight
-                                                        width: Math.max(0, parent.width
-                                                                        - parent.children[0].implicitWidth
-                                                                        - parent.spacing)
-                                                        font.family: "monospace"
-                                                        font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.85))
-                                                        color: Kirigami.Theme.disabledTextColor
+                                                        color: modelData.status === "failed" ? Kirigami.Theme.negativeTextColor
+                                                                                              : Kirigami.Theme.disabledTextColor
+                                                    }
+                                                }
+                                                Controls.Label {
+                                                    visible: !!modelData.detail || !!modelData.output
+                                                    text: (modelData.detail || "")
+                                                          + (modelData.output ? "\n" + modelData.output : "")
+                                                    textFormat: Text.PlainText
+                                                    width: parent.width
+                                                    wrapMode: Text.Wrap
+                                                    font.family: "monospace"
+                                                    color: Kirigami.Theme.disabledTextColor
+                                                }
+                                                // A delegate inside the run carries its child's
+                                                // work (goose forwards subagent tool calls onto
+                                                // the parent row; child sessions are not on ACP).
+                                                Repeater {
+                                                    model: mdel.toolOpen && modelData.steps ? modelData.steps : []
+                                                    delegate: Row {
+                                                        width: parent.width
+                                                        spacing: Kirigami.Units.smallSpacing
+                                                        Controls.Label {
+                                                            text: "· " + String(modelData.name || "").replace(/_/g, " ")
+                                                            textFormat: Text.PlainText
+                                                            opacity: 0.75
+                                                        }
+                                                        Controls.Label {
+                                                            text: modelData.detail || ""
+                                                            textFormat: Text.PlainText
+                                                            elide: Text.ElideRight
+                                                            width: Math.max(0, parent.width
+                                                                            - parent.children[0].implicitWidth
+                                                                            - parent.spacing)
+                                                            font.family: "monospace"
+                                                            font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.85))
+                                                            color: Kirigami.Theme.disabledTextColor
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                TapHandler { onTapped: Mgr.messageModel.toggleExpanded(index) }
                             }
-                            TapHandler { onTapped: Mgr.messageModel.toggleExpanded(index) }
+                            }
                         }
 
                         // ---------------- chart bubble ----------------
-                        Rectangle {
-                            id: chartBubble
-                            visible: mdel.isChart
+                        Loader {
+                            id: chartLoader
+                            active: mdel.isChart
+                            visible: active
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.leftMargin: mdel.gap
                             width: mdel.bubbleW
                             height: mdel.chartH + mdel.pad * 2
-                            radius: Theme.radius.xl
-                            color: Kirigami.Theme.alternateBackgroundColor
-                            border.color: Kirigami.Theme.disabledTextColor
-                            border.width: 1
-                            clip: true
-
-                            ChartBubble {
-                                anchors.fill: parent
-                                anchors.margins: mdel.pad
-                                chartSpec: mdel.messageChartData
-                                title: mdel.messageTitle
+                            sourceComponent: Component {
+                            Rectangle {
+                                radius: Theme.radius.xl
+                                color: Kirigami.Theme.alternateBackgroundColor
+                                border.color: Kirigami.Theme.disabledTextColor
+                                border.width: 1
+                                clip: true
+    
+                                ChartBubble {
+                                    anchors.fill: parent
+                                    anchors.margins: mdel.pad
+                                    chartSpec: mdel.messageChartData
+                                    title: mdel.messageTitle
+                                }
+                            }
                             }
                         }
 
@@ -2189,6 +2216,12 @@ Row {
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("Pin this app to the top or bottom")
                                 Menu {
+                                    // Comfortable outer margins: the stock popup padding sat the
+                                    // first and last items almost flush with the border.
+                                    leftPadding: Kirigami.Units.smallSpacing * 2
+                                    rightPadding: Kirigami.Units.smallSpacing * 2
+                                    topPadding: Kirigami.Units.smallSpacing
+                                    bottomPadding: Kirigami.Units.smallSpacing
                                     id: pinMenu
                                     MenuItem {
                                         text: qsTr("Pin to top")
@@ -2832,6 +2865,12 @@ Accessible.name: ToolTip.text
                         onClicked: modeMenu.popup()
 
                         Controls.Menu {
+                            // Comfortable outer margins: the stock popup padding sat the
+                            // first and last items almost flush with the border.
+                            leftPadding: Kirigami.Units.smallSpacing * 2
+                            rightPadding: Kirigami.Units.smallSpacing * 2
+                            topPadding: Kirigami.Units.smallSpacing
+                            bottomPadding: Kirigami.Units.smallSpacing
                             id: modeMenu
                             Instantiator {
                                 model: page.modeChoices()

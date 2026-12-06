@@ -208,7 +208,7 @@ Controls.ApplicationWindow {
                             : (String(section).startsWith("proj:") ? 2
                                : String(section).startsWith("peer:") ? 1 : 0)
                         height: isHeader ? headerRect.implicitHeight
-                                         : Math.max(50, col.implicitHeight + Kirigami.Units.smallSpacing * 2.5)
+                                         : Math.max(52, col.implicitHeight + Kirigami.Units.smallSpacing * 3)
 
                         // ---------- group header row ----------
                         Rectangle {
@@ -231,7 +231,7 @@ Controls.ApplicationWindow {
                                 // strip between the project band and the sidebar edge
                                 // (reported with a screenshot, 2026-11-30).
                                 anchors.rightMargin: Kirigami.Units.smallSpacing * 2
-                                radius: Kirigami.Units.smallSpacing
+                                radius: Theme.radius.sm
                                 color: del.isProject ? Qt.rgba(Kirigami.Theme.highlightColor.r,
                                                                Kirigami.Theme.highlightColor.g,
                                                                Kirigami.Theme.highlightColor.b, 0.12)
@@ -333,7 +333,7 @@ Controls.ApplicationWindow {
                             anchors.bottom: parent.bottom
                             anchors.leftMargin: Kirigami.Units.smallSpacing * 1.5
                             anchors.rightMargin: Kirigami.Units.smallSpacing * 2
-                            radius: Kirigami.Units.smallSpacing
+                            radius: Theme.radius.sm
                             color: Kirigami.Theme.alternateBackgroundColor
                             opacity: 0.34
                         }
@@ -356,7 +356,7 @@ Controls.ApplicationWindow {
                             anchors.fill: parent
                             anchors.rightMargin: del.scrollbarShown
                                 ? Kirigami.Units.smallSpacing * 2 : 0
-                            radius: Kirigami.Units.smallSpacing
+                            radius: Theme.radius.sm
                             color: del.sel ? Kirigami.Theme.highlightColor
                                            : mouse.containsMouse ? Kirigami.Theme.backgroundColor : "transparent"
                             opacity: del.sel ? 0.28 : mouse.containsMouse ? 0.55 : 0
@@ -680,6 +680,12 @@ Controls.ApplicationWindow {
                                             // the local sidebar's New Chat.
                                             onClicked: roamNewMenu.popup()
                                             Controls.Menu {
+                                                // Comfortable outer margins: the stock popup padding sat the
+                                                // first and last items almost flush with the border.
+                                                leftPadding: Kirigami.Units.smallSpacing * 2
+                                                rightPadding: Kirigami.Units.smallSpacing * 2
+                                                topPadding: Kirigami.Units.smallSpacing
+                                                bottomPadding: Kirigami.Units.smallSpacing
                                                 id: roamNewMenu
                                                 y: roamNewButton.height
                                                 Controls.MenuItem {
@@ -857,6 +863,12 @@ Controls.ApplicationWindow {
                         Layout.fillWidth: true
                         onClicked: newChatMenu.popup()
                         Controls.Menu {
+                            // Comfortable outer margins: the stock popup padding sat the
+                            // first and last items almost flush with the border.
+                            leftPadding: Kirigami.Units.smallSpacing * 2
+                            rightPadding: Kirigami.Units.smallSpacing * 2
+                            topPadding: Kirigami.Units.smallSpacing
+                            bottomPadding: Kirigami.Units.smallSpacing
                             id: newChatMenu
                             y: parent.height
                             Controls.MenuItem {
@@ -1173,6 +1185,12 @@ Controls.ApplicationWindow {
     // Right-click actions on a session in the sidebar (per-session rename /
     // archive / delete over ACP, mirroring grouse).
     Menu {
+        // Comfortable outer margins: the stock popup padding sat the
+        // first and last items almost flush with the border.
+        leftPadding: Kirigami.Units.smallSpacing * 2
+        rightPadding: Kirigami.Units.smallSpacing * 2
+        topPadding: Kirigami.Units.smallSpacing
+        bottomPadding: Kirigami.Units.smallSpacing
         id: sessionMenu
         property string targetSessionId
         property string targetTitle
@@ -1229,6 +1247,12 @@ Controls.ApplicationWindow {
 
     // Right-click actions on a project header.
     Menu {
+        // Comfortable outer margins: the stock popup padding sat the
+        // first and last items almost flush with the border.
+        leftPadding: Kirigami.Units.smallSpacing * 2
+        rightPadding: Kirigami.Units.smallSpacing * 2
+        topPadding: Kirigami.Units.smallSpacing
+        bottomPadding: Kirigami.Units.smallSpacing
         id: projectMenu
         property string targetId
         property string targetName
@@ -1361,6 +1385,12 @@ Controls.ApplicationWindow {
 
     // Right-click actions on a recipe.
     Menu {
+        // Comfortable outer margins: the stock popup padding sat the
+        // first and last items almost flush with the border.
+        leftPadding: Kirigami.Units.smallSpacing * 2
+        rightPadding: Kirigami.Units.smallSpacing * 2
+        topPadding: Kirigami.Units.smallSpacing
+        bottomPadding: Kirigami.Units.smallSpacing
         id: recipeMenu
         property string targetId
         property string targetTitle

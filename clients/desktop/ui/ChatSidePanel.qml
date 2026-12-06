@@ -76,9 +76,21 @@ Rectangle {
     }
 
     onVisibleChanged: {
-        if (visible)
+        if (visible) {
+            // The manager skips activity reads while the panel is hidden (they
+            // cost a core JSON getter + lane build per tool item). Showing asks
+            // once, immediately; refreshAll's own activity call is a no-op until
+            // the flag flips, so this is one read, not two.
             panel.refreshAll()
+            Mgr.setActivityVisible(visible && panel.activityExpanded)
+        } else {
+            Mgr.setActivityVisible(false)
+        }
     }
+
+    // The panel can start hidden or with the section collapsed; do not pay for
+    // activity reads until it is actually on screen.
+    Component.onCompleted: Mgr.setActivityVisible(visible && panel.activityExpanded)
 
     Connections {
         target: Mgr
@@ -90,7 +102,9 @@ Rectangle {
 
     // A collapsed section is cheap to re-read and must never show another chat's rows.
     onToolsExpandedChanged: if (panel.toolsExpanded && panel.visible) Mgr.refreshToolGroups()
-    onActivityExpandedChanged: if (panel.activityExpanded && panel.visible) Mgr.refreshActivity()
+    // Collapsing the section hides its lanes: stop paying for reads until it opens
+    // again (setActivityVisible(true) does the read on expand).
+    onActivityExpandedChanged: Mgr.setActivityVisible(panel.visible && panel.activityExpanded)
     onContextExpandedChanged: if (panel.contextExpanded && panel.visible) Mgr.requestContextReport()
 
     // A section's title row: chevron, name, and whatever number the caller wants beside it.

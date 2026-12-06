@@ -93,7 +93,10 @@ transport. No protocol logic lives here anymore; a protocol fix is made in
   prepends them. Usage and turn-end are the two non-item families (`on_usage` /
   `on_run_ended`); there is no legacy channel. Never republish a QVariantList to
   `MessageListModel` per event: use the model's `insertRows`/`dataChanged`
-  (coalesced via `requestMessagesUpdate`).
+  (coalesced via `requestMessagesUpdate`). A paint must go through `applyRows`,
+  never `replaceAll`: it trims/extends the tail with insert/remove rows and
+  rebinds the survivors with one `dataChanged`. A reset destroys and rebuilds
+  every delegate (measured 440-670 ms on a 60-row window, 2026-12-05).
 - Bubble text is a read-only `TextEdit` (not a `Label`) so it can be selected;
   left-clicking a reply opens a `Popup` with its generation stats, right-clicking
   opens a `Menu` (Copy / Select all / Show stats). `onMessageUsage` stamps the
@@ -375,8 +378,8 @@ distrobox enter kde-build -- bash -lc 'cd build && ctest --output-on-failure'
 |---|---|
 |`src/corebridge.h/.cpp`|The ONLY path to the wire: dlopens `libgrouse_core.so`, resolves every `grouse_*` symbol, installs the `GrouseCoreListener` table, marshals every core event from the worker thread onto the Qt main thread, and dispatches to `Manager`'s `coreOn*` handlers. The core owns the ACP connection, transcript, streaming, reconnect and the roam transport.|
 |`src/manager.h/.cpp`|Thin native facade (`Mgr` context property): ~30 Q_INVOKABLEs (`sendPrompt`, `openSession`, `renameSession`, `setConfigOption`, `refreshRecipes`, `runRecipe`, `scheduleRecipe`, `saveSkill`, `setGlobalExtensionEnabled`, `respondPermission`, `pickAttachmentFiles`, `exportSessionTo`, `compactConversation`, …), writable Q_PROPERTYs (host/port/secretKey/workingDir/useTls/autoConnectEnabled), status Q_PROPERTYs (status/online/landingPage/prompting/compacting/queuedCount/contextSize/…). Every intent routes through `CoreBridge::api()`; `coreOn*` fold core events into the models.|
-|`src/messagelistmodel.h/.cpp`|Transcript model, 16 roles (role/text/html/title/detail/output/status/images/usage/chartData/appHtml/calls/…); `updateDeferred` coalesces dataChanged on a 120 ms QTimer; `commitDeferred` guards the cleared-model race.|
-|`src/sessionlistmodel.h/.cpp`|Sidebar model, 11 roles; flat list of group-header + session rows; sections prefixed `proj:`/`peer:` (id = `section.substring(5)`); `cwdFor()` is the source of cwd for `session/load` — never invent one; `toggleSection()`; no-op guard so unchanged lists never reset the model. The collapsed set is the user's state: Manager restores it from QSettings (`sidebar_collapsed`) at startup and persists it on `collapsedChanged` (`collapsedSections()`/`setCollapsedSections()`), so the sidebar opens the way it was left.|
+|`src/messagelistmodel.h/.cpp`|Transcript model, 16 roles (role/text/html/title/detail/output/status/images/usage/chartData/appHtml/calls/…); `updateDeferred` coalesces dataChanged on a 120 ms QTimer; `commitDeferred` guards the cleared-model race; `applyRows` repaints any window size without a reset.|
+|`src/sessionlistmodel.h/.cpp`|Sidebar model, 11 roles; flat list of group-header + session rows; sections prefixed `proj:`/`peer:` (id = `section.substring(5)`); `cwdFor()` is the source of cwd for `session/load` — never invent one; `toggleSection()`; an incremental diff (insert/move/remove + dataChanged) so a list change or a toggle never resets the model and never jumps the scroll position. The collapsed set is the user's state: Manager restores it from QSettings (`sidebar_collapsed`) at startup and persists it on `collapsedChanged` (`collapsedSections()`/`setCollapsedSections()`), so the sidebar opens the way it was left.|
 |`src/markdown.h/.cpp`|`markdownToHtml()` — Qt CommonMark → HTML, escapes input.|
 |`src/myday.h/.cpp`|My Day's pure half: the `on_tasks` decode (snake_case rows → the camelCase maps the page binds) and `dueLabel`/`wakeLabel`/`nextMorning`/`threadName`/`artifactsLabel`/`metaLine`. Clock and day are ARGUMENTS, so every branch is unit-tested.|
 |`src/appbridge.h/.cpp`|Loopback HTTP host for MCP Apps (the flatpak runtime has no QtWebEngine): serves the app template with a host shim injected on 127.0.0.1, answers `ui/initialize`, and delivers `ui/message` back into the originating chat. Routes are scoped by per-app opaque tokens; template + shim are server-supplied and untrusted.|

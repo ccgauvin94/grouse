@@ -484,7 +484,9 @@ void ChatController::newRoamSession(const QString &label)
     m_manager.m_peekQueue.clear();
     m_manager.m_peekFailed.clear();
     publishToolGroups();
-    m_messageModel->clear();
+    // NOT clear(): a reset here destroys every delegate before the core's paint
+    // arrives (that was the blank flash and half the switch freeze). The paint
+    // updates the rows in place, so the old chat stays visible until it lands.
     m_manager.m_currentIndex = -1;
     emit m_manager.currentSessionChanged();
     emit m_manager.pinnedAppsChanged();
@@ -656,7 +658,8 @@ void ChatController::openSession(const QString &sessionId)
     m_manager.m_peekFailed.clear();
     loadToolCache(sessionId);
     publishToolGroups();
-    m_messageModel->clear();
+    // No clear(): the paint lands as an in-place row update (updateAll), so the
+    // delegates survive the switch instead of being destroyed and rebuilt.
     m_manager.m_currentIndex = -1;
     emit m_manager.currentSessionChanged();
     emit m_manager.pinnedAppsChanged();
@@ -664,8 +667,13 @@ void ChatController::openSession(const QString &sessionId)
     emit m_manager.messagesChanged();
     setStatus(QStringLiteral("loading…"));
     m_lastCwd = workingDir();
-    if (!m_bridge || !m_bridge->isAvailable())
+    if (!m_bridge || !m_bridge->isAvailable()) {
+        // No core to paint the new chat: do not leave the previous transcript
+        // under the new title.
+        m_messageModel->clear();
+        m_manager.m_currentIndex = -1;
         return;
+    }
     m_openClock.start();
     m_openFor = sessionId;
     timingLog(QStringLiteral("open start %1 (was %2)").arg(sessionId, previous));
@@ -1451,10 +1459,14 @@ void ChatController::onSessionOpened(const QString &sessionId)
 
 void ChatController::onSessionOpenFailed(const QString &sessionId, const QString &message)
 {
-    // The core bound NOTHING for a failed open (grouse#19): the chat keeps
-    // whatever the cache painted and the wire has no session. Surface the
-    // failure where "reloading…" was, so an open that never loaded is visible
-    // instead of looking like an empty conversation.
+    // The core bound NOTHING for a failed open (grouse#19). Since an open no longer
+    // clears the model up front (so the paint can update rows in place), the chat
+    // on screen may still hold the PREVIOUS transcript: drop it, or a rejected
+    // open reads as "the tapped thread is that other chat".
+    if (sessionId.isEmpty() || sessionId == m_currentSessionId) {
+        m_messageModel->clear();
+        m_manager.m_currentIndex = -1;
+    }
     setStatus(QStringLiteral("couldn't open that chat — %1").arg(message));
     // A failed open cannot finish a replay either; drop the bar with the status.
     resetReloadProgress();

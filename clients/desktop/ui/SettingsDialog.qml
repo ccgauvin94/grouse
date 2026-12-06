@@ -57,6 +57,7 @@ Controls.Dialog {
         dialog.testMessage = ""
     }
     onOpened: reload()
+
     // Persist everything up front so closing is always safe.
     function commit() {
         Mgr.host = hostField.text
@@ -124,6 +125,9 @@ Controls.Dialog {
         Controls.ScrollView {
             id: scroll
             Layout.fillWidth: true
+            // No rightPadding: the form below reserves the scrollbar's gutter itself
+            // from the ScrollView's real width (availableWidth did not track it, so
+            // wrapped descriptions ran under the bar and were clipped mid-sentence).
             // The form's own height until it exceeds the cap; then the cap, and the
             // ScrollView takes over.
             Layout.preferredHeight: Math.min(form.implicitHeight, dialog.maxFormHeight)
@@ -139,8 +143,9 @@ Controls.Dialog {
                 // shrink for it: a full-width form put every field's right edge under the
                 // bar. One gridUnit is the gutter (RecipesDialog's reserve, minus the
                 // quarter it does not need).
-                width: scroll.availableWidth - Kirigami.Units.gridUnit
-                Layout.fillWidth: true
+                // A real width, not Layout.fillWidth (the ScrollView is not a Layout):
+                // two gridUnits keep the wrapped text clear of the overlay scrollbar.
+                width: Math.max(0, scroll.width - Kirigami.Units.gridUnit * 2)
                 Layout.topMargin: Kirigami.Units.smallSpacing
 
                 // THE BOUNDARY (docs/NON_STANDARD.md): every feature this client adds that
@@ -160,6 +165,8 @@ Controls.Dialog {
                 Controls.Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
+
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
                     text: qsTr("Off leaves a plain goose client: chat, recipes, tools, projects and the config editor all keep working, and none of the extra server calls (My Day, threads, the advisor, tool-run labels, notifications) are made.")
@@ -173,6 +180,8 @@ Controls.Dialog {
                 Controls.Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
+
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
                     text: qsTr("Needs the assistant-state MCP server on the goose host. Off, My Day and thread chats disappear but everything else in the boundary stays on.")
@@ -219,6 +228,8 @@ Controls.Dialog {
                     color: insecureTlsBox.checked ? Kirigami.Theme.negativeTextColor
                                                   : Kirigami.Theme.disabledTextColor
                     wrapMode: Text.Wrap
+
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     Kirigami.FormData.label: ""
                 }
                 Controls.TextField {
@@ -248,6 +259,8 @@ Controls.Dialog {
                                           : (dialog.testOk ? Kirigami.Theme.positiveTextColor
                                                            : Kirigami.Theme.negativeTextColor)
                     wrapMode: Text.Wrap
+
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     Kirigami.FormData.label: ""
                 }
 
@@ -302,6 +315,8 @@ Controls.Dialog {
                 Controls.Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
+
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     visible: Push.status.length > 0
                     text: qsTr("UnifiedPush: %1 — Grouse ships no sender; your goose-side scripts are the sender.").arg(Push.status)
                     color: Kirigami.Theme.disabledTextColor
@@ -378,6 +393,8 @@ Controls.Dialog {
                 Controls.Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
+
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
                     text: qsTr("After every turn in a dev chat, a second model call reviews what the turn changed and posts a short note above the composer. It costs one extra inference per turn, and it never joins the conversation — the review is about the turn, not part of it.")

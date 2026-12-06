@@ -92,65 +92,94 @@ QVariant RoamListModel::data(const QModelIndex &index, int role) const
     return QVariant();
 }
 
+int RoamListModel::peerFirstRow(int peerIndex) const
+{
+    int row = 0;
+    for (int i = 0; i < peerIndex && i < m_peers.size(); ++i)
+        row += peerRowCount(i);
+    return row;
+}
+
+int RoamListModel::peerRowCount(int peerIndex) const
+{
+    if (peerIndex < 0 || peerIndex >= m_peers.size())
+        return 0;
+    const Peer &p = m_peers.at(peerIndex);
+    return 1 + (p.expanded ? p.sessions.size() : 0);
+}
+
 void RoamListModel::addPeer(const QString &label)
 {
-    beginResetModel();
-    for (const Peer &p : m_peers) {
-        if (p.label == label) {
-            endResetModel();
-            return;   // already present
-        }
-    }
+    for (const Peer &p : m_peers)
+        if (p.label == label)
+            return;
     Peer p;
     p.label = label;
     p.status = QStringLiteral("connecting…");
+    const int at = rowCount();
+    beginInsertRows(QModelIndex(), at, at);
     m_peers.append(p);
-    endResetModel();
+    endInsertRows();
 }
 
 void RoamListModel::setPeerStatus(const QString &label, const QString &status, bool connected)
 {
-    for (Peer &p : m_peers) {
-        if (p.label == label) {
-            p.status = status;
-            p.connected = connected;
-            beginResetModel();
-            endResetModel();
-            return;
-        }
+    for (int i = 0; i < m_peers.size(); ++i) {
+        Peer &p = m_peers[i];
+        if (p.label != label)
+            continue;
+        p.status = status;
+        p.connected = connected;
+        const int first = peerFirstRow(i);
+        // Both the header and every session row read the peer's status.
+        emit dataChanged(index(first), index(first + peerRowCount(i) - 1),
+                         {StatusRole, ConnectedRole});
+        return;
     }
 }
 
 bool RoamListModel::peerConnected(const QString &label) const
 {
-    for (const Peer &p : m_peers) {
+    for (const Peer &p : m_peers)
         if (p.label == label)
             return p.connected;
-    }
     return false;
 }
 
 void RoamListModel::setPeerSessions(const QString &label, const QVariantList &sessions)
 {
-    for (Peer &p : m_peers) {
-        if (p.label == label) {
-            p.sessions = sessions;
-            beginResetModel();
-            endResetModel();
-            return;
+    for (int i = 0; i < m_peers.size(); ++i) {
+        Peer &p = m_peers[i];
+        if (p.label != label)
+            continue;
+        const int header = peerFirstRow(i);
+        const int oldChildren = p.expanded ? p.sessions.size() : 0;
+        if (oldChildren > 0) {
+            beginRemoveRows(QModelIndex(), header + 1, header + oldChildren);
+            p.sessions.clear();
+            endRemoveRows();
         }
+        p.sessions = sessions;
+        if (p.expanded && !sessions.isEmpty()) {
+            beginInsertRows(QModelIndex(), header + 1, header + sessions.size());
+            endInsertRows();
+        }
+        emit dataChanged(index(header), index(header), {MessageCountRole});
+        return;
     }
 }
 
 void RoamListModel::removePeer(const QString &label)
 {
     for (int i = 0; i < m_peers.size(); ++i) {
-        if (m_peers.at(i).label == label) {
-            beginResetModel();
-            m_peers.removeAt(i);
-            endResetModel();
-            return;
-        }
+        if (m_peers.at(i).label != label)
+            continue;
+        const int first = peerFirstRow(i);
+        const int count = peerRowCount(i);
+        beginRemoveRows(QModelIndex(), first, first + count - 1);
+        m_peers.removeAt(i);
+        endRemoveRows();
+        return;
     }
 }
 
@@ -165,23 +194,37 @@ void RoamListModel::clear()
 
 int RoamListModel::headerRow(const QString &label) const
 {
-    int row = 0;
-    for (const Peer &p : m_peers) {
-        if (p.label == label)
-            return row;
-        row += 1 + (p.expanded ? p.sessions.size() : 0);
-    }
+    for (int i = 0; i < m_peers.size(); ++i)
+        if (m_peers.at(i).label == label)
+            return peerFirstRow(i);
     return -1;
 }
 
 void RoamListModel::togglePeer(const QString &label)
 {
-    for (Peer &p : m_peers) {
-        if (p.label == label) {
-            p.expanded = !p.expanded;
-            beginResetModel();
-            endResetModel();
-            return;
+    for (int i = 0; i < m_peers.size(); ++i) {
+        Peer &p = m_peers[i];
+        if (p.label != label)
+            continue;
+        const int header = peerFirstRow(i);
+        const int n = p.sessions.size();
+        if (p.expanded) {
+            if (n > 0) {
+                beginRemoveRows(QModelIndex(), header + 1, header + n);
+                p.expanded = false;
+                endRemoveRows();
+            } else {
+                p.expanded = false;
+            }
+        } else if (n > 0) {
+            beginInsertRows(QModelIndex(), header + 1, header + n);
+            p.expanded = true;
+            endInsertRows();
+        } else {
+            p.expanded = true;
         }
+        // The chevron flips on the header row only.
+        emit dataChanged(index(header), index(header), {ExpandedRole});
+        return;
     }
 }

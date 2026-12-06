@@ -80,7 +80,16 @@ signals:
     void countChanged();
 
 private:
-    void rebuild();
+    /** Compute the flat display rows (group headers + sessions) WITHOUT touching
+     *  the model, so callers can diff against what is published. */
+    QList<QVariantMap> computeRows() const;
+    /** Land `rows` incrementally (inserts/moves/removes + dataChanged). The only
+     *  route from new data to the view: a reset here is what made the sidebar
+     *  jump to the top on every session-list refresh. */
+    void applyRows(const QList<QVariantMap> &rows);
+    /** A stable identity for a flat row: header rows are their section key,
+     *  session rows their sessionId (unique in the merged list). */
+    static QString rowKey(const QVariantMap &row);
 
     QVariantList m_sessions;
     // projectId -> display name; order of projects by name for stable grouping.

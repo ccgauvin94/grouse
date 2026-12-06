@@ -670,6 +670,11 @@ public:
     Q_PROPERTY(QVariantMap contextReportTotal READ contextReportTotal NOTIFY contextReportChanged)
     QVariantMap contextReportTotal() const { return m_contextReportTotal; }
     Q_INVOKABLE void refreshActivity();
+    /** The activity panel calls this when it shows/hides: while hidden the panel
+     *  paints nothing, so the per-tool-item refreshes are skipped entirely; the
+     *  next refreshActivity() (on show/expand, or the next lane change) still
+     *  lands. */
+    Q_INVOKABLE void setActivityVisible(bool visible);
     // Ask for the donut's breakdown. The answer arrives on on_context_report; a server that
     // lacks the method answers nothing at all (the call is quiet in the core by design), so
     // the UI keeps whatever it already shows.
@@ -881,6 +886,15 @@ private:
      *  Empty for the main wire. Falls back to the id namespace only when the core
      *  cannot answer — routing itself is never inferred from a prefix. */
     QString sessionPeerLabel(const QString &sessionId) const;
+    /** The CORE's owner answer for one session id, cached: the sidebar lists
+     *  every session and used to ask the core once PER ROW per refresh (a JSON
+     *  getter each, 82ms per list). Roam connect/disconnect/peer-status events
+     *  invalidate the whole cache — ownership changes with the wire set. */
+    QString sessionPeerLabelCached(const QString &sessionId) const;
+    void invalidatePeerCache();
+    /// The one activity read: debounced by refreshActivity() so a burst of tool
+    /// items costs one core getter, not one per item.
+    void refreshActivityNow();
     void setStatus(const QString &s);
     void setOnline(bool o);
     /** The one refresh implementation: `full == 0` is the quick refresh, nonzero
@@ -1211,6 +1225,14 @@ private:
     /// Decoded `grouse_activity` lanes: running first, then finished, each newest
     /// first, with `section` / `finished` fields for the panel (buildActivityLanes).
     QVariantList m_activity;
+    /// session id -> owning peer label ("" = main wire), from grouse_session_owner.
+    /// Only NEW ids cost a core call; see invalidatePeerCache().
+    mutable QHash<QString, QString> m_peerOwnerCache;
+    /// Coalesces the per-tool-item refreshActivity() burst into ONE core getter
+    /// (a burst used to cost 20-40ms per item on the GUI thread).
+    QTimer *m_activityTimer = nullptr;
+    /// False while the activity panel is hidden: refreshActivity() is a no-op.
+    bool m_activityVisible = true;
     QVariantList m_contextReport;
     QVariantMap m_contextReportTotal;
     QVariantList m_myDayOpen;

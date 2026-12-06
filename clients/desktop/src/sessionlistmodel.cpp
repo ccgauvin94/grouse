@@ -91,28 +91,33 @@ void SessionListModel::setProjects(const QVariantList &projects)
         return;
     m_projectNames = names;
     m_projectOrder = order;
-    rebuild();
+    applyRows(computeRows());
 }
 
-void SessionListModel::rebuild()
+QString SessionListModel::rowKey(const QVariantMap &row)
 {
-    beginResetModel();
-    m_rows.clear();
+    return row.value(QStringLiteral("header")).toBool()
+               ? row.value(QStringLiteral("section")).toString()
+               : row.value(QStringLiteral("sessionId")).toString();
+}
 
-    // Stamp each session with its group key: "proj:<id>", "chats" (unfiled),
-    // or "peer:<name>".
-    for (auto &v : m_sessions) {
-        QVariantMap m = v.toMap();
+QList<QVariantMap> SessionListModel::computeRows() const
+{
+    QList<QVariantMap> rows;
+
+    // Group sessions by section, preserving their order (already recency-sorted
+    // by the server, but sort again to be safe). The section key is derived here
+    // rather than stamped into m_sessions so a recompute stays side-effect free.
+    auto sectionOf = [](const QVariant &v) {
+        const QVariantMap m = v.toMap();
         const QString peer = m.value("peer").toString();
         const QString proj = m.value("projectId").toString();
         if (!peer.isEmpty())
-            m["section"] = QStringLiteral("peer:") + peer;
-        else if (!proj.isEmpty())
-            m["section"] = QStringLiteral("proj:") + proj;
-        else
-            m["section"] = QStringLiteral("chats");
-        v = m;
-    }
+            return QStringLiteral("peer:") + peer;
+        if (!proj.isEmpty())
+            return QStringLiteral("proj:") + proj;
+        return QStringLiteral("chats");
+    };
 
     auto projectRank = [&](const QString &id) -> int {
         for (int i = 0; i < m_projectOrder.size(); ++i)
@@ -121,11 +126,9 @@ void SessionListModel::rebuild()
         return m_projectOrder.size();   // unknown project sorts after every known one
     };
 
-    // Group sessions by section, preserving their order (already recency-sorted
-    // by the server, but sort again to be safe).
     QHash<QString, QList<QVariant>> groups;
     for (const auto &v : std::as_const(m_sessions)) {
-        const QString key = v.toMap().value("section").toString();
+        const QString key = sectionOf(v);
         if (key.isEmpty())
             continue;
         groups[key].append(v);
@@ -162,7 +165,7 @@ void SessionListModel::rebuild()
         for (const QString &k : std::as_const(projectSections))
             projectTotal += groups.value(k).size();
         const bool projectsCollapsed = m_collapsed.contains(QStringLiteral("projects"));
-        m_rows << QVariantMap{{"header", true}, {"section", QStringLiteral("projects")},
+        rows << QVariantMap{{"header", true}, {"section", QStringLiteral("projects")},
                               {"title", QStringLiteral("Projects")}, {"count", projectTotal},
                               {"collapsed", projectsCollapsed}};
         // Collapsing "Projects" hides every project group and its sessions.
@@ -171,26 +174,26 @@ void SessionListModel::rebuild()
                 const QList<QVariant> &sess = groups.value(key);
                 const bool collapsed = m_collapsed.contains(key);
                 const QString id = key.mid(5);
-                m_rows << QVariantMap{{"header", true}, {"section", key},
+                rows << QVariantMap{{"header", true}, {"section", key},
                                       {"title", m_projectNames.value(id, id)},
                                       {"count", sess.size()}, {"collapsed", collapsed}};
                 if (collapsed)
                     continue;
                 for (const auto &s : sess)
-                    m_rows << s.toMap();
+                    rows << s.toMap();
             }
         }
     }
 
-    auto emitSection = [this](const QString &key, const QString &title,
-                              const QList<QVariant> &sessions) {
+    auto emitSection = [&rows, this](const QString &key, const QString &title,
+                                     const QList<QVariant> &sessions) {
         const bool collapsed = m_collapsed.contains(key);
-        m_rows << QVariantMap{{"header", true}, {"section", key}, {"title", title},
+        rows << QVariantMap{{"header", true}, {"section", key}, {"title", title},
                               {"count", sessions.size()}, {"collapsed", collapsed}};
         if (collapsed)
             return;
         for (const auto &s : sessions)
-            m_rows << s.toMap();
+            rows << s.toMap();
     };
 
     // Unfiled "Chats", then remote peers alphabetically.
@@ -208,16 +211,109 @@ void SessionListModel::rebuild()
     for (const QString &key : peerSections)
         emitSection(key, key.mid(5), groups.value(key));
 
-    endResetModel();
+    return rows;
+}
+
+void SessionListModel::applyRows(const QList<QVariantMap> &rows)
+{
+    // Diff the OLD flat rows against the new ones by stable key and apply
+    // inserts/moves/removes in place. The old rebuild() began with beginResetModel
+    // for ANY change — including one expanded group's children — and every
+    // reset re-created the whole ListView and jumped the sidebar back to the
+    // top. Keys are unique on both sides (a session id appears once in the
+    // merged list; a section key appears once as a header).
+    const int oldCount = m_rows.size();
+    QHash<QString, int> oldIndex;
+    oldIndex.reserve(oldCount * 2);
+    for (int i = 0; i < oldCount; ++i)
+        oldIndex.insert(rowKey(m_rows.at(i)), i);
+    QHash<QString, int> newIndex;
+    newIndex.reserve(rows.size() * 2);
+    for (int i = 0; i < rows.size(); ++i)
+        newIndex.insert(rowKey(rows.at(i)), i);
+
+    // Keys gone from the new list, in OLD order. Removals apply back-to-front so
+    // the earlier indexes stay valid.
+    QList<int> removals;
+    for (int i = 0; i < oldCount; ++i)
+        if (!newIndex.contains(rowKey(m_rows.at(i))))
+            removals << i;
+    for (int i = removals.size() - 1; i >= 0; --i) {
+        const int r = removals.at(i);
+        beginRemoveRows(QModelIndex(), r, r);
+        m_rows.removeAt(r);
+        endRemoveRows();
+    }
+
+    // Rows the new list gained, inserted at their new positions. Inserting in
+    // new order means an insert's "from" index is always the END of the list,
+    // which beginInsertRows accepts as an out-of-range source (an append).
+    for (int i = 0; i < rows.size(); ++i) {
+        if (oldIndex.contains(rowKey(rows.at(i))))
+            continue;
+        const int at = qMin(i, m_rows.size());
+        beginInsertRows(QModelIndex(), at, at);
+        m_rows.insert(at, rows.at(i));
+        endInsertRows();
+    }
+
+    // Moves: walk the new order; whenever a kept row does not sit where it
+    // should, relocate it with beginMoveRows. A move's source is always a row
+    // that exists (it is already in the list) and its destination is in-range
+    // or one-past-the-end.
+    for (int i = 0; i < rows.size(); ++i) {
+        const QString key = rowKey(rows.at(i));
+        if (!oldIndex.contains(key))
+            continue;
+        // Find the current position of this key.
+        int cur = -1;
+        for (int j = 0; j < m_rows.size(); ++j) {
+            if (rowKey(m_rows.at(j)) == key) {
+                cur = j;
+                break;
+            }
+        }
+        if (cur < 0)
+            continue;   // should not happen: every kept key was placed above
+        const int dest = qMin(i, m_rows.size());
+        if (cur == dest)
+            continue;
+        if (!beginMoveRows(QModelIndex(), cur, cur, QModelIndex(), dest)) {
+            // Fall back to remove+insert rather than desync the model. The row must
+            // be taken INSIDE begin/endRemoveRows: Qt reads the model's row count
+            // between them.
+            beginRemoveRows(QModelIndex(), cur, cur);
+            const QVariantMap row = m_rows.takeAt(cur);
+            endRemoveRows();
+            const int at = qMin(i, m_rows.size());
+            beginInsertRows(QModelIndex(), at, at);
+            m_rows.insert(at, row);
+            endInsertRows();
+            continue;
+        }
+        m_rows.move(cur, dest);
+        endMoveRows();
+    }
+
+    // Republish in place: a row whose fields changed (snippet, message count,
+    // collapse flag, count) is a dataChanged, never a reset — the diff above
+    // already placed every row, so nothing here may move the model's structure.
+    QList<int> changed;
+    for (int i = 0; i < rows.size() && i < m_rows.size(); ++i)
+        if (m_rows.at(i) != rows.at(i))
+            changed << i;
+    m_rows = rows;
+    for (const int i : std::as_const(changed))
+        Q_EMIT dataChanged(index(i, 0), index(i, 0));
     Q_EMIT countChanged();
 }
 
 void SessionListModel::setSessions(const QVariantList &list)
 {
-    // An unchanged list must not reset the model: a QAbstractListModel reset
-    // invalidates every row and the sidebar ListView jumps back to the top.
-    // Clicking a session re-lists sessions via onReady -> refreshSessions, so a
-    // no-op here is what keeps the scroll position stable across that click.
+    // An unchanged list must not touch the model: the sidebar's ListView keeps
+    // its scroll position and selection. Clicking a session re-lists sessions
+    // via onReady -> refreshSessions, so a no-op here is what keeps the scroll
+    // position stable across that click.
     bool same = list.size() == m_sessions.size();
     if (same) {
         for (int i = 0; i < list.size(); ++i) {
@@ -239,7 +335,7 @@ void SessionListModel::setSessions(const QVariantList &list)
     if (same)
         return;
     m_sessions = list;
-    rebuild();
+    applyRows(computeRows());
 }
 
 void SessionListModel::toggleSection(const QString &key)
@@ -250,7 +346,7 @@ void SessionListModel::toggleSection(const QString &key)
         m_collapsed.remove(key);
     else
         m_collapsed.insert(key);
-    rebuild();
+    applyRows(computeRows());
     emit collapsedChanged();
 }
 
@@ -269,7 +365,7 @@ void SessionListModel::setCollapsedSections(const QStringList &keys)
     if (next == m_collapsed)
         return;
     m_collapsed = next;
-    rebuild();
+    applyRows(computeRows());
 }
 
 QString SessionListModel::cwdFor(const QString &sessionId) const

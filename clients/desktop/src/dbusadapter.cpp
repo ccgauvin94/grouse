@@ -68,13 +68,15 @@ bool DbusAdapter::callerAuthorized() const
     if (!iface)
         return false;
     // Credentials come from the bus driver, not from the caller's message. Qt 6
-    // reports them as a QVariantMap (`pid`/`uid`) rather than QDBusCredentials.
+    // reports them as a QVariantMap keyed `ProcessID` / `UnixUserID` (the Qt 5
+    // `pid`/`uid` spellings do not exist here — reading them denied every peer,
+    // which silently broke the KRunner plugin's OpenSession/NewChat).
     const QDBusReply<QVariantMap> reply = iface->serviceCredentials(sender);
     if (!reply.isValid())
         return false;
     const QVariantMap creds = reply.value();
-    const qint64 pid = creds.value(QStringLiteral("pid")).toLongLong();
-    const qint64 uid = creds.value(QStringLiteral("uid")).toLongLong();
+    const qint64 pid = creds.value(QStringLiteral("ProcessID")).toLongLong();
+    const qint64 uid = creds.value(QStringLiteral("UnixUserID")).toLongLong();
     if (pid <= 0 || uid != static_cast<qint64>(::getuid()))
         return false;
 

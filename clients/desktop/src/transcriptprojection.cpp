@@ -312,7 +312,10 @@ void TranscriptProjection::flushPaint()
     }
     {
         GROUSE_PHASE("phase replaceAll");
-        m_messageModel->replaceAll(m_paintRows);
+        // NO reset for any paint size: the delegates that survive stay alive and
+        // rebind, and only the rows that appeared or went away are inserted or
+        // removed (a reset cost 440-670ms destroying/rebuilding a 60-row window).
+        m_messageModel->applyRows(m_paintRows);
     }
     m_paintRows.clear();
     m_currentIndex = -1;

@@ -236,20 +236,35 @@ void TstSessionListModel::peerSessionsGroupLast()
 void TstSessionListModel::unchangedListDoesNotResetModel()
 {
     SessionListModel model;
-    const QVariantList sessions{QVariantList{
-        session(QStringLiteral("s1"), QStringLiteral("One"), QStringLiteral("2026-08-01")),
-    }};
+    // One session, not a QVariantList nested inside a QVariantList: the nested
+    // shape toMap()'d to nothing, so this test never had a row to inspect.
+    const QVariantList sessions{session(QStringLiteral("s1"), QStringLiteral("One"),
+                                        QStringLiteral("2026-08-01"))};
     model.setSessions(sessions);
     QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
     model.setSessions(sessions);   // identical list: must be a no-op
     QCOMPARE(resetSpy.count(), 0);
-    // Any field change (even just the snippet) invalidates the cache.
+    // Any field change (even just the snippet) invalidates the cache. It lands as
+    // dataChanged on the affected row: a reset would rebuild every sidebar delegate
+    // and jump the scroll position (the reason this model diffs at all).
     QVariantList changed = sessions;
     QVariantMap tweaked = sessions.at(0).toMap();
     tweaked.insert(QStringLiteral("snippet"), QStringLiteral("x"));
     changed[0] = tweaked;
+    QSignalSpy changedSpy(&model, &QAbstractItemModel::dataChanged);
     model.setSessions(changed);
-    QCOMPARE(resetSpy.count(), 1);
+    QCOMPARE(resetSpy.count(), 0);
+    QVERIFY(changedSpy.count() >= 1);
+    int sessionRow = -1;
+    for (int i = 0; i < model.rowCount(); ++i)
+        if (model.data(model.index(i, 0), SessionListModel::SessionIdRole).toString()
+            == QStringLiteral("s1")) {
+            sessionRow = i;
+            break;
+        }
+    QVERIFY(sessionRow >= 0);
+    QCOMPARE(model.data(model.index(sessionRow, 0), SessionListModel::SnippetRole).toString(),
+             QStringLiteral("x"));
 }
 
 void TstSessionListModel::collapsedSectionsRoundTrip()
@@ -284,12 +299,16 @@ void TstSessionListModel::collapsedSectionsRoundTrip()
     QSignalSpy resetSpy(&restored, &QAbstractItemModel::modelReset);
     restored.setCollapsedSections(model.collapsedSections());
     QCOMPARE(restoreSpy.count(), 0);
-    QCOMPARE(resetSpy.count(), 1);
+    // Incremental: restoring the set updates the affected rows, it does not reset
+    // the model (a reset rebuilt every sidebar delegate for a chevron click).
+    QCOMPARE(resetSpy.count(), 0);
     QCOMPARE(restored.rowCount(), model.rowCount());
     QCOMPARE(rowAt(restored, 0).value("collapsed").toBool(), true);
-    // Re-applying the identical set is a no-op (no needless reset).
+    // Re-applying the identical set is a no-op: no reset AND no dataChanged.
+    QSignalSpy dataSpy(&restored, &QAbstractItemModel::dataChanged);
     restored.setCollapsedSections(model.collapsedSections());
-    QCOMPARE(resetSpy.count(), 1);
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(dataSpy.count(), 0);
 }
 
 void TstSessionListModel::devRoleFollowsTheSessionMode()

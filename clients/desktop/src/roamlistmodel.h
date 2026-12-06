@@ -7,8 +7,12 @@
 /** Sidebar model for the Roam tab: one header row per active roam endpoint
  *  with its sessions beneath it (drop-down style, mirroring the main
  *  SessionListModel's header/session rows). Sessions carry their peer's label
- *  so opening one can route to the right connection. Lists are small, so
- *  changes reset the model — no incremental diff needed.
+ *  so opening one can route to the right connection.
+ *
+ *  Updates are INCREMENTAL: a status flip or a toggle emits dataChanged over the
+ *  affected peer's row slice, insert/remove rows carry structural changes, and
+ *  only clear() resets. A reset rebuilt every sidebar delegate — measured as a
+ *  visible stall for a single chevron click.
  */
 class RoamListModel : public QAbstractListModel
 {
@@ -57,6 +61,11 @@ public:
     void togglePeer(const QString &label);
 
 private:
+    /// First flat row index of the peer at `peerIndex`.
+    int peerFirstRow(int peerIndex) const;
+    /// Rows the peer occupies: its header plus its sessions when expanded.
+    int peerRowCount(int peerIndex) const;
+
     QList<Peer> m_peers;
 };
 

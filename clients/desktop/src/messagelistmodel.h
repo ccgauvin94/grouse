@@ -76,6 +76,12 @@ public:
     /// the user — the "it loads something, then jumps" on every merge. The Manager
     /// buffers a paint between those two events and lands it here in one go.
     void replaceAll(const QList<QVariantMap> &rows);
+    /** Land a paint of ANY size without a model reset: trim/extend the tail with
+     *  insert/remove rows, then rebind the shared rows with one dataChanged.
+     *  A reset destroys and rebuilds every delegate (measured 440-670ms on a
+     *  60-row window); this keeps the ones that survive and only pays for the
+     *  rows that actually appeared or went away. */
+    void applyRows(const QList<QVariantMap> &rows);
     void append(const QVariantMap &message);
     /** Insert `messages` (oldest first) at the front, in one begin/endInsertRows. */
     void prepend(const QList<QVariantMap> &messages);

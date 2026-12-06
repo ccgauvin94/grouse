@@ -126,6 +126,36 @@ void MessageListModel::replaceAll(const QList<QVariantMap> &rows)
     notifySummaryChanged(before);
 }
 
+void MessageListModel::applyRows(const QList<QVariantMap> &rows)
+{
+    const int oldCount = m_rows.size();
+    const int newCount = rows.size();
+    if (oldCount > newCount) {
+        beginRemoveRows(QModelIndex(), newCount, oldCount - 1);
+        m_rows.erase(m_rows.begin() + newCount, m_rows.end());
+        m_uids.erase(m_uids.begin() + newCount, m_uids.end());
+        endRemoveRows();
+    } else if (newCount > oldCount) {
+        beginInsertRows(QModelIndex(), oldCount, newCount - 1);
+        for (int i = oldCount; i < newCount; ++i) {
+            m_rows.append(rows.at(i));
+            m_uids.append(m_nextUid++);
+        }
+        endInsertRows();
+    }
+    // The shared prefix is new content for the same delegate slots: one range
+    // dataChanged (no role list, so every role rebinds). Expanded state is
+    // content, not chrome, so a new chat's rows start collapsed.
+    m_rows = rows;
+    m_dirtyRows.clear();
+    m_deferTimer->stop();
+    m_expanded.clear();
+    reindex();
+    if (!m_rows.isEmpty())
+        emit dataChanged(index(0, 0), index(m_rows.size() - 1, 0));
+    emit countChanged();
+}
+
 void MessageListModel::append(const QVariantMap &message)
 {
     const QString before = lastSummary();

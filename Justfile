@@ -18,6 +18,11 @@ test:
 desktop:
     cd clients/desktop && ./build-flatpak.sh
 
+# Fast iteration: native build + run against the in-repo core, no flatpak.
+# A QML/C++ edit reaches the screen in ~2s; use `just desktop` for the bundle.
+desktop-dev:
+    cd clients/desktop && ./dev-run.sh
+
 # Build the Android build image (Rust android targets + cargo-ndk + uniffi + JDK 17
 # + Android SDK/NDK). Everything else android-* runs inside it.
 android-image:
