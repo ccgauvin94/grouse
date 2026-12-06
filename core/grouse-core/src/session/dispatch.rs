@@ -343,6 +343,20 @@ pub(crate) fn declared_run_state(
         .map(|value| value.as_str().unwrap_or_default().to_string())
 }
 
+/// The run a raw `session/info` reply's `session` object declares, in the same three
+/// states as [`declared_run_state`]: `Some(id)` live, `Some("")` explicitly idle, and
+/// `None` when the reply says nothing about runs.
+///
+/// Same key path goose uses on the notification (`_meta.goose.activeRunId`); the two
+/// differ only in shape, which is why this is a six-line adapter rather than a second
+/// policy. A caller must apply the same rule as the notification path: a probe may seed
+/// a run it finds, never settle one (its snapshot can predate the notification).
+pub(crate) fn declared_run_in_info(session: &serde_json::Value) -> Option<String> {
+    session
+        .pointer("/_meta/goose/activeRunId")
+        .map(|value| value.as_str().unwrap_or_default().to_string())
+}
+
 /// The single `session/update` dispatch. Every transport calls this; there is
 /// no second copy of the accumulation rules.
 pub(crate) fn dispatch(

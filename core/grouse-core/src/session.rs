@@ -45,7 +45,7 @@ use crate::{
 
 // The session layer is split by concern; these re-exports keep the historical
 // `session::*` paths (used across the core and the tests) intact.
-mod dispatch;
+pub(crate) mod dispatch;
 mod hub;
 mod params;
 mod replay;

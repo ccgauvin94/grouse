@@ -6,6 +6,17 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — a chat running on another device is a chat you can steer
+
+- **Adopting a turn in flight (grouse#62).** `session/info` now reports the live
+  `activeRunId` (goose 1.62), and the core seeds turn state from the probes it already
+  makes — on open and on resync. Open a chat whose turn is running on the desktop and it
+  reads as running here: Stop and Steer are available, and a typed message is parked as a
+  steer instead of being sent into `session already has active run`. Probes only ever
+  *start* a run they find; ending one stays notification-only, because a probe reply is a
+  snapshot that can predate the notification reporting the turn we hold.
+
+
 ### Fixed — a server-global question is asked of the server, not the chat
 
 - **Projects no longer vanish from the drawer when a roam chat is open.** The catalog RPCs

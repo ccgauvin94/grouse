@@ -1514,8 +1514,19 @@ void ChatController::onActiveRunChanged(const QString &sessionId, const QString 
     }
     m_activeRunIds.insert(sessionId, runId);
     m_inFlight.insert(sessionId);
-    if (sessionId == m_currentSessionId)
+    if (sessionId == m_currentSessionId) {
         setActiveRunId(runId);
+        // A run we did not start is still this chat's turn. It is adopted from a
+        // `session/info` probe when the chat is opened mid-turn on another device, or
+        // after a reconnect (grouse#62). Without this the composer offered Send and the
+        // prompt reached a server that answers "session already has active run … use
+        // session/steer"; Stop and the progress footer hang off the same flag.
+        if (!(m_prompting && m_promptingSessionId == sessionId)) {
+            m_prompting = true;
+            m_promptingSessionId = sessionId;
+            emit m_manager.promptingChanged();
+        }
+    }
 }
 
 void ChatController::onCompactionStatus(const QString &message)

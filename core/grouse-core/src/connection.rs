@@ -227,23 +227,33 @@ impl Core {
         let core = self.clone();
         let key = session_id.to_string();
         crate::roam::runtime().spawn(async move {
-            let probed =
+            let reply =
                 crate::session::request(owner.as_ref(), "_goose/unstable/session/info", params)
                     .await
                     .ok()
-                    .and_then(|reply| reply.get("session").cloned())
-                    .map(|session| {
-                        let updated_at = session
-                            .get("updatedAt")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let message_count = session
-                            .pointer("/_meta/messageCount")
-                            .and_then(Value::as_i64)
-                            .unwrap_or(-1);
-                        (updated_at, message_count)
-                    });
+                    .and_then(|reply| reply.get("session").cloned());
+            // The same probe carries the run (goose 1.62, `_meta.goose.activeRunId`).
+            // A probe may START a run it finds — opening a chat whose turn is running on
+            // another device must leave this client able to steer and stop it, and must not
+            // send a prompt the server would reject with "session already has active run"
+            // (grouse#62). It never ENDS one: a reply is a snapshot and can predate the
+            // notification that reported the run we hold.
+            if let Some(session) = reply.as_ref() {
+                let declared = crate::session::dispatch::declared_run_in_info(session);
+                core.adopt_probed_run(&key, declared);
+            }
+            let probed = reply.map(|session| {
+                let updated_at = session
+                    .get("updatedAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let message_count = session
+                    .pointer("/_meta/messageCount")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1);
+                (updated_at, message_count)
+            });
             let remote_touched = {
                 let state = core.inner.state.lock();
                 state.touched_during_turn.contains(&key)

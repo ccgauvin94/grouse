@@ -4267,23 +4267,30 @@ impl Core {
         let params = json!({ "sessionId": owner.wire_id(&session_id) });
         let core = self.clone();
         crate::roam::runtime().spawn(async move {
-            let probe =
+            let reply =
                 crate::session::request(owner.as_ref(), "_goose/unstable/session/info", params)
                     .await
                     .ok()
-                    .and_then(|reply| reply.get("session").cloned())
-                    .map(|session| {
-                        let updated_at = session
-                            .get("updatedAt")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let message_count = session
-                            .pointer("/_meta/messageCount")
-                            .and_then(Value::as_i64)
-                            .unwrap_or(-1);
-                        (updated_at, message_count)
-                    });
+                    .and_then(|reply| reply.get("session").cloned());
+            // The same reply carries the live run (goose 1.62). Seed it before the resync
+            // decision so a chat whose turn is running elsewhere reads as busy here —
+            // Stop/Steer available, sends steered rather than rejected (grouse#62).
+            if let Some(session) = reply.as_ref() {
+                let declared = crate::session::dispatch::declared_run_in_info(session);
+                core.adopt_probed_run(&session_id, declared);
+            }
+            let probe = reply.map(|session| {
+                let updated_at = session
+                    .get("updatedAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let message_count = session
+                    .pointer("/_meta/messageCount")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1);
+                (updated_at, message_count)
+            });
             core.on_session_probe(session_id, probe, gen);
         });
     }
@@ -4864,6 +4871,32 @@ fn with_links(prompt: Prompt, uploaded: Vec<crate::attachments::UploadedFile>) -
 
 /// The core is the dispatch host for the main connection: display ids are the
 /// wire ids, and the hub's display gate decides what paints.
+impl Core {
+    /// Seed turn state from a `session/info` probe (grouse#62).
+    ///
+    /// Probes START a run they find and NEVER END one. The reply is a snapshot: a null
+    /// in it can predate the notification that reported the run we hold, and settling a
+    /// live turn on stale information is the failure that leaves a chat stuck (or, worse,
+    /// kills a turn the user is watching). So this only fills an unknown state.
+    ///
+    /// Seeding is what makes opening a chat that is mid-turn on ANOTHER device honest:
+    /// Stop and Steer become available, and a send queues or steers instead of reaching a
+    /// server that answers "session already has active run … use session/steer".
+    fn adopt_probed_run(&self, key: &str, declared: Option<String>) {
+        let Some(run) = declared else { return };
+        if run.is_empty() {
+            return; // explicitly idle: nothing to seed, and a probe never settles
+        }
+        if self.inner.state.lock().active_runs.contains_key(key) {
+            return; // already tracking this chat's turn (ours, or adopted earlier)
+        }
+        self.note(format!("run-adopt {key} run={run} (session/info)"));
+        // The notification path, reused whole: it records the run, marks the chat
+        // in-flight (so sends queue), and emits `on_active_run` to the clients.
+        crate::session::DispatchHost::active_run(self, key.to_string(), run);
+    }
+}
+
 impl crate::session::DispatchHost for Core {
     fn display_id(&self, wire: &str) -> String {
         crate::session::display_id(None, wire)
@@ -5768,6 +5801,77 @@ mod tests {
         // Nothing displayed → nothing to report (no panic on a cold core).
         core.inner.hub.display("other");
         let _ = core.activity();
+    }
+
+    /// grouse#62: a probe seeds a run it finds, and never settles one.
+    ///
+    /// The first half is the feature — open a chat whose turn is running on another
+    /// device and this client must be able to steer/stop it, and must not send a prompt
+    /// the server rejects with "session already has active run". The second half is the
+    /// safety: a probe reply is a snapshot, so a null in it can predate the notification
+    /// that reported the run we hold.
+    #[test]
+    fn a_probe_adopts_a_run_it_finds_and_never_settles_one() {
+        let (core, events) = core();
+
+        // The probe is the ONLY source: no notification ever reported this run.
+        core.adopt_probed_run("s1", Some("run-9".into()));
+        {
+            let state = core.inner.state.lock();
+            assert_eq!(state.active_runs.get("s1").map(String::as_str), Some("run-9"));
+            assert!(state.in_flight.contains("s1"), "an adopted run is a turn in flight");
+        }
+        assert!(
+            events.lines().iter().any(|line| line == "active_run s1 run-9"),
+            "the clients learn through the same event as a notification: {:?}",
+            events.lines()
+        );
+
+        // A second probe for the same chat must not re-announce it (a resync cycle
+        // issues up to four), and a DIFFERENT id must not overwrite a tracked run.
+        let before = events.lines().len();
+        core.adopt_probed_run("s1", Some("run-9".into()));
+        core.adopt_probed_run("s1", Some("run-other".into()));
+        assert_eq!(events.lines().len(), before, "no second adoption");
+        assert_eq!(
+            core.inner.state.lock().active_runs.get("s1").map(String::as_str),
+            Some("run-9")
+        );
+
+        // Explicitly idle, and "says nothing": neither may end the run the probe did
+        // not report (the notification is the only thing allowed to settle a turn).
+        core.adopt_probed_run("s1", Some(String::new()));
+        core.adopt_probed_run("s1", None);
+        {
+            let state = core.inner.state.lock();
+            assert_eq!(state.active_runs.get("s1").map(String::as_str), Some("run-9"));
+            assert!(state.in_flight.contains("s1"));
+        }
+        assert!(!events.lines().iter().any(|line| line == "active_run s1 "),
+            "a probe must never emit the empty id that means 'ended'");
+    }
+
+    #[test]
+    fn a_session_info_reply_declares_its_run_in_three_states() {
+        use crate::session::dispatch::declared_run_in_info;
+        assert_eq!(
+            declared_run_in_info(&serde_json::json!({
+                "_meta": {"goose": {"activeRunId": "r1"}}
+            })),
+            Some("r1".to_string())
+        );
+        assert_eq!(
+            declared_run_in_info(&serde_json::json!({
+                "_meta": {"goose": {"activeRunId": null}}
+            })),
+            Some(String::new()),
+            "explicit null is the idle state, not silence"
+        );
+        assert_eq!(
+            declared_run_in_info(&serde_json::json!({"_meta": {"messageCount": 3}})),
+            None,
+            "a reply that says nothing about runs must not read as idle"
+        );
     }
 
     #[test]
