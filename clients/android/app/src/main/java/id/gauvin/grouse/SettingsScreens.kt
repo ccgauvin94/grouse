@@ -593,19 +593,35 @@ private fun AdvisorModelGlobal(cm: ConnectionManager, onDismiss: () -> Unit) {
 @Composable
 private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss: () -> Unit) {
     val ready = cm.roamStatus[peer] == "ready"
-    // Read the endpoint's own keys as the sheet opens (and again if it connects while the
-    // sheet is up), so the fields show what the box holds rather than what we remember.
-    LaunchedEffect(peer, ready) { if (ready) cm.readAdvisorFor(peer) }
+    // The endpoint's OWN catalog, not Main's: the whole point is that this box may run a
+    // different provider with different models. Read the pin and the inventory as the sheet
+    // opens (and again if it connects while open).
+    LaunchedEffect(peer, ready) {
+        if (ready) {
+            cm.readAdvisorFor(peer)
+            cm.loadAdvisorProvidersFor(peer)
+        }
+    }
 
-    var provider by remember(peer) { mutableStateOf(cm.advisorFor(peer).first) }
-    var model by remember(peer) { mutableStateOf(cm.advisorFor(peer).second) }
+    val pinned = cm.advisorFor(peer)
+    var provider by remember(peer) { mutableStateOf(pinned.first) }
+    // The free-text fallback's model field (only drawn when the endpoint answers no
+    // inventory at all), kept in step with the read until the user types.
+    var parkedModel by remember(peer) { mutableStateOf(pinned.second) }
     var typed by remember(peer) { mutableStateOf(false) }
     val landed = cm.advisorFor(peer)
-    // The read lands after the sheet opens; adopt it — but only while nothing has been
-    // typed, or a slow endpoint would wipe an edit mid-word.
     LaunchedEffect(landed) {
-        if (!typed) { provider = landed.first; model = landed.second }
+        if (!typed) { provider = landed.first; parkedModel = landed.second }
     }
+
+    val inventory = cm.peerProviders[peer].orEmpty()
+    // Which provider's models to show: the pin's provider, else the one the endpoint is
+    // configured with, else the first it lists — so a fresh sheet opens on something.
+    val selected = provider.ifBlank {
+        inventory.firstOrNull { it.configured }?.id ?: inventory.firstOrNull()?.id.orEmpty()
+    }
+    val models = inventory.firstOrNull { it.id == selected }?.models.orEmpty()
+    var showCustom by remember(peer) { mutableStateOf(false) }
 
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
         Text("Advisor model", style = MaterialTheme.typography.titleLarge)
@@ -624,38 +640,119 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.padding(bottom = 8.dp))
         }
-        OutlinedTextField(
-            value = provider, onValueChange = { provider = it; typed = true },
-            enabled = ready, singleLine = true,
-            label = { Text("Provider (optional)") },
-            placeholder = { Text("e.g. openai") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = model, onValueChange = { model = it; typed = true },
-            enabled = ready, singleLine = true,
-            label = { Text("Model") },
-            placeholder = { Text("e.g. gpt-5") },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(
-                onClick = { cm.clearAdvisorFor(peer); onDismiss() },
-                enabled = ready,
-            ) { Text("Server default") }
-            Spacer(Modifier.weight(1f))
-            Button(
-                onClick = { cm.setAdvisorFor(peer, provider.trim(), model.trim()); onDismiss() },
-                enabled = ready,
-            ) { Text("Save") }
+
+        // "Server default" is a DELETE, not a value (an empty model id is a name no provider
+        // has), so it is its own row rather than a blank entry in the list.
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = ready) {
+                cm.clearAdvisorFor(peer); onDismiss()
+            }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Delete, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text("Server default", style = MaterialTheme.typography.bodyLarge)
+                Text("Use this endpoint's chat model",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        // Both empty is the same DELETE as "Server default": say so rather than letting a
-        // blank Save look like a no-op.
-        SettingCaption("Leave both empty to use this endpoint's chat model.")
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+
+        when {
+            !ready -> Unit
+            inventory.isEmpty() -> {
+                // No inventory: either it is still arriving or the endpoint's goose predates
+                // `providers/list`. Free text keeps the setting usable instead of a dead end.
+                Text("Reading providers from this endpoint…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                OutlinedTextField(
+                    value = provider, onValueChange = { provider = it; typed = true },
+                    singleLine = true, label = { Text("Provider (optional)") },
+                    placeholder = { Text("e.g. openai") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = parkedModel, onValueChange = { parkedModel = it; typed = true },
+                    singleLine = true, label = { Text("Model") },
+                    placeholder = { Text("e.g. gpt-5") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = {
+                    cm.setAdvisorFor(peer, provider.trim(), parkedModel.trim()); onDismiss()
+                }) { Text("Save") }
+            }
+            else -> {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    inventory.forEach { p ->
+                        FilterChip(
+                            selected = p.id == selected,
+                            onClick = { provider = p.id; typed = true },
+                            label = { Text(if (p.configured) p.name else "${p.name} (not set up)") },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                    items(models.distinct(), key = { it }) { m ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                cm.setAdvisorFor(peer, selected, m); onDismiss()
+                            }.padding(vertical = 10.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(m, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (m == landed.second) Icon(Icons.Filled.Check,
+                                contentDescription = "current",
+                                tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    if (models.isEmpty()) item(key = "empty") {
+                        Text("No models reported for this provider",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(vertical = 12.dp))
+                    }
+                    // An id the endpoint's catalog does not carry (a fresh local model, a
+                    // provider it cannot list) still has to be pinnable.
+                    item(key = "custom") {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { showCustom = true }
+                                .padding(vertical = 10.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("Custom model…", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    if (showCustom) CustomModelDialog(
+        initial = landed.second,
+        onConfirm = { v ->
+            showCustom = false
+            if (v.isNotBlank()) { cm.setAdvisorFor(peer, selected, v); onDismiss() }
+        },
+        onDismiss = { showCustom = false },
+    )
 }
+
 
 // ---- Extensions -------------------------------------------------------------
 

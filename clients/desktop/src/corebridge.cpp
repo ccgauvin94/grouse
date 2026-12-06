@@ -191,6 +191,7 @@ bool CoreBridge::resolve()
     RESOLVE(grouse_unstable_config_read_ex);
     RESOLVE(grouse_unstable_config_upsert_ex);
     RESOLVE(grouse_unstable_config_remove);
+    RESOLVE(grouse_unstable_providers_list_for);
     RESOLVE(grouse_unstable_config_read_for);
     RESOLVE(grouse_unstable_config_upsert_for);
     RESOLVE(grouse_unstable_config_remove_for);
@@ -228,7 +229,7 @@ bool CoreBridge::resolve()
     // symbols, and changes both respond_* signatures to take a request id.
     // ABI 21 adds four config-editor intents (read-all, read/upsert/remove with
     // a secret flag); the on_config_value listener slot is unchanged.
-    static constexpr unsigned kExpectedAbiVersion = 24;
+    static constexpr unsigned kExpectedAbiVersion = 25;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -242,7 +243,7 @@ bool CoreBridge::resolve()
     // left an otherwise accepted .so one NULL call away from a crash (the first
     // user of an unchecked Q_INVOKABLE). The size assertion makes a future
     // member without a REQUIRE line a build error instead of a runtime gap.
-    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 120,
+    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 121,
                   "AimsApi gained a symbol: add it to the resolve + REQUIRE lists");
     QStringList missing;
 #define REQUIRE(name) do { if (!a.name) missing << QStringLiteral(#name); } while (0)
@@ -272,6 +273,7 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_unstable_config_upsert); REQUIRE(grouse_unstable_config_read_all);
     REQUIRE(grouse_unstable_config_read_ex); REQUIRE(grouse_unstable_config_upsert_ex);
     REQUIRE(grouse_unstable_config_remove);
+    REQUIRE(grouse_unstable_providers_list_for);
     REQUIRE(grouse_unstable_config_read_for); REQUIRE(grouse_unstable_config_upsert_for);
     REQUIRE(grouse_unstable_config_remove_for);
     REQUIRE(grouse_unstable_supported_models); REQUIRE(grouse_unstable_providers_list); REQUIRE(grouse_unstable_recipes_list);

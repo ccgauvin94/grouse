@@ -209,6 +209,10 @@ public:
         // Endpoint-addressed config (gh #49): "" is Main, otherwise a roam peer's label.
         // The per-endpoint advisor model lives on THAT server's config, so the editor must
         // address that server rather than whichever chat is on screen.
+        /** One endpoint's provider inventory ("" is Main), for the per-endpoint advisor
+         *  model picker. The answer arrives on a uniffi-only callback the desktop does not
+         *  consume — declared so the ABI stays a mirror of the core's surface. */
+        void (*grouse_unstable_providers_list_for)(void *h, const char *peer);
         void (*grouse_unstable_config_read_for)(void *h, const char *peer, const char *key,
                                                 int is_secret);
         void (*grouse_unstable_config_upsert_for)(void *h, const char *peer, const char *key,

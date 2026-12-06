@@ -577,6 +577,26 @@ impl GrouseUnstable {
         }
     }
 
+    /// ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
+    /// endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
+    ///
+    /// Its own callback rather than `on_providers`: the main inventory belongs to shared
+    /// screens, and filing a peer's answer there would repaint them with another box's
+    /// providers. An unknown/offline label answers `on_error("peer:<label>")` and nothing
+    /// else (see `conn_for`).
+    pub fn providers_list_for(&self, peer: String) {
+        let Some(conn) = self.conn_for(&peer) else { return };
+        if let Some(result) = self.call(
+            &*conn,
+            "_goose/unstable/providers/list",
+            json!({ "providerIds": [] }),
+        ) {
+            let entries = result.get("entries").cloned().unwrap_or(Value::Null);
+            let entries = self.stamp_has_credentials(&*conn, entries);
+            self.listener.on_peer_providers(peer.trim().to_string(), entries.to_string());
+        }
+    }
+
     // -----------------------------------------------------------------------
     // MCP-App resources
     // -----------------------------------------------------------------------
@@ -1337,6 +1357,7 @@ mod tests {
         ConfigValue(String, String),
         SupportedModels(String, String),
         Providers(String),
+        PeerProviders(String, String),
         SessionProbe(String, String, i64),
         ContextReport(String, String),
         ToolResult(String, bool),
@@ -1418,6 +1439,9 @@ mod tests {
         }
         fn on_providers(&self, providers: String) {
             self.events.lock().push(Ev::Providers(providers));
+        }
+        fn on_peer_providers(&self, peer: String, providers: String) {
+            self.events.lock().push(Ev::PeerProviders(peer, providers));
         }
         fn on_context_report(&self, session_id: String, report: String) {
             self.events.lock().push(Ev::ContextReport(session_id, report));
@@ -1711,6 +1735,59 @@ mod tests {
         // Restore the neutral resolvers so other tests are unaffected.
         spine::register_peer_resolver(Arc::new(|_: &str| -> Option<Arc<dyn RpcConn>> { None }));
         spine::register_displayed_resolver(Arc::new(|| None::<String>));
+    }
+
+    /// An endpoint-scoped provider inventory answers the PEER (and on its own event), so the
+    /// advisor picker on an endpoint page lists that box's models — grouse#49/#63. It must
+    /// not touch the main inventory the shared screens read.
+    #[test]
+    fn an_endpoint_scoped_provider_list_answers_on_the_peer_event() {
+        let _guard = TEST_LOCK.lock();
+        let main = StubConn::new();
+        let peer = StubConn::new();
+        peer.script(vec![
+            Ok(json!({"entries": [{
+                "providerId": "localai", "providerName": "LocalAI", "configured": true,
+                "models": [{"id": "qwen4-35b", "name": "Qwen4 35B"}]
+            }]})),
+            // `stamp_has_credentials` probes the configured provider once.
+            Ok(json!({"fields": [{"key": "HOST", "isSet": true}]})),
+        ]);
+        let peer_conn: Arc<dyn RpcConn> = peer.clone();
+        spine::register_peer_label_resolver(Arc::new(move |label: &str| {
+            (label == "desk").then(|| peer_conn.clone())
+        }));
+        let (g, rec) = harness(main.clone());
+
+        g.providers_list_for("desk".to_string());
+
+        let events = rec.events();
+        let (peer_label, payload) = match events.as_slice() {
+            [Ev::PeerProviders(peer, payload)] => (peer.clone(), payload.clone()),
+            other => panic!("expected one peer_providers event, got {other:?}"),
+        };
+        assert_eq!(peer_label, "desk");
+        assert!(payload.contains("qwen4-35b"), "the peer's models travel: {payload}");
+        assert!(payload.contains("\"hasCredentials\":true"));
+        assert!(
+            main.calls().is_empty(),
+            "Main's inventory must not be touched: {:?}",
+            main.calls()
+        );
+
+        // An endpoint that is not connected answers an error and calls nobody.
+        let before = peer.calls().len();
+        g.providers_list_for("ghost".to_string());
+        assert_eq!(peer.calls().len(), before);
+        assert!(
+            matches!(rec.events().last(), Some(Ev::Error(m, _)) if m.contains("ghost")),
+            "{:?}",
+            rec.events()
+        );
+
+        spine::register_peer_label_resolver(
+            Arc::new(|_: &str| -> Option<Arc<dyn RpcConn>> { None }),
+        );
     }
 
     /// An endpoint-addressed config call goes to THAT endpoint, never Main, and an unknown

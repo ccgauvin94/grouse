@@ -716,6 +716,9 @@ class ConnectionManager private constructor(context: Context) {
         override fun onProviders(providers: String) {
             main.post { this@ConnectionManager.onProviders(providers) }
         }
+        override fun onPeerProviders(peer: String, providers: String) {
+            main.post { this@ConnectionManager.onPeerProviders(peer, providers) }
+        }
         override fun onSessionProbe(sessionId: String, updatedAt: String, messageCount: Long) {
             // The core owns resync now (probe → in-place replay); the app never probes.
         }
@@ -2605,6 +2608,25 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
             unstable.configRead(ADVISOR_MODEL_KEY)
             unstable.configRead(ADVISOR_PROVIDER_KEY)
         }
+    }
+
+    /** Each endpoint's provider inventory, keyed by roam label — what the endpoint's advisor
+     *  picker lists (its OWN box's providers and models, not Main's). Kept apart from
+     *  [providers] for the same reason [peerConfig] is kept apart from [serverConfig]: a peer
+     *  reply must never repaint the shared screens with another box's catalog. */
+    val peerProviders = mutableStateMapOf<String, List<ProviderInfo>>()
+
+    /** Ask ONE endpoint for its provider inventory (`_goose/unstable/providers/list`). The
+     *  answer arrives as its own event ([onPeerProviders]), so no marker is needed — unlike
+     *  the config reads, the reply cannot be mistaken for Main's. */
+    fun loadAdvisorProvidersFor(peer: String) {
+        if (peer.isBlank()) return
+        io { unstable.providersListFor(peer) }
+    }
+
+    private fun onPeerProviders(peer: String, json: String) {
+        if (peer.isBlank()) return
+        peerProviders[peer] = parseProviders(json)
     }
 
     /** Read one endpoint's advisor pin into [peerConfig]. The marker is armed BEFORE the

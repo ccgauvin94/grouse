@@ -63,6 +63,7 @@ impl grouse_core::GrouseUnstableListener for UL {
     fn on_recipes(&self, _r: String) {}
     fn on_schedules(&self, _s: String) {}
     fn on_projects(&self, _p: String) {}
+    fn on_peer_providers(&self, _peer: String, _providers: String) {}
     fn on_skills(&self, _s: String) {}
     fn on_tools(&self, _s: String, t: String) {
         // Print every tool name; the assistant-state ones carry the prefix the

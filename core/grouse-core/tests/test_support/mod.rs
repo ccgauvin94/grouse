@@ -170,6 +170,7 @@ impl GrouseUnstableListener for UnstableRecorder {
         on_extension_catalog(_session_id: String, _extensions: String),
         on_supported_models(_provider: String, _models: String),
         on_providers(_providers: String),
+        on_peer_providers(_peer: String, _providers: String),
         on_session_probe(_session_id: String, _updated_at: String, _message_count: i64),
         on_context_report(_session_id: String, _report: String),
         on_tool_result(_text: String, _is_error: bool),

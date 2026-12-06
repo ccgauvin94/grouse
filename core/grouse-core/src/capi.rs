@@ -109,7 +109,13 @@ use crate::{
 /// be refused rather than called with a missing symbol.
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
 /// to 24 with the client-side declarations.
-pub const GROUSE_ABI_VERSION: u32 = 24;
+///
+/// 25: `grouse_unstable_providers_list_for` — one endpoint's provider inventory, for the
+/// per-endpoint advisor model picker (grouse#49/#63). No listener slot changed; the
+/// answer is uniffi-only, so the desktop declares the symbol but ignores it.
+/// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
+/// to 25 with the declaration.
+pub const GROUSE_ABI_VERSION: u32 = 25;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -796,6 +802,9 @@ impl GrouseUnstableListener for CoreCallbackForwarder {
     fn on_providers(&self, providers: String) {
         unsafe { cb_str1(table_fn!(self, on_providers), self.user_data, &providers) };
     }
+    /// No C slot: the desktop has no per-endpoint settings surface (the endpoint pages
+    /// exist only on Android), and the main inventory keeps its existing callback.
+    fn on_peer_providers(&self, _peer: String, _providers: String) {}
     fn on_session_probe(&self, session_id: String, updated_at: String, message_count: i64) {
         unsafe { cb_str2_i64(table_fn!(self, on_session_probe), self.user_data, &session_id, &updated_at, message_count) };
     }
@@ -1900,6 +1909,15 @@ pub extern "C" fn grouse_unstable_config_remove(h: *mut c_void, key: *const c_ch
 /// Read/write/delete one key on ONE named endpoint (`peer == ""` is Main). Added for the
 /// per-endpoint advisor model (gh #49): the value lives in that server's config, so the
 /// editor must address that server rather than whatever chat is on screen.
+/// ONE endpoint's provider inventory (`peer == ""` is Main). Added with the per-endpoint
+/// advisor model picker (grouse#49/#63); the answer arrives on `on_peer_providers`, which
+/// is uniffi-only, so this symbol exists to keep the C ABI a mirror of the surface.
+#[no_mangle]
+pub extern "C" fn grouse_unstable_providers_list_for(h: *mut c_void, peer: *const c_char) {
+    let Some(peer) = (unsafe { c_param(peer) }).map(str::to_owned) else { return };
+    catch_unwind(AssertUnwindSafe(|| handle(h).unstable.providers_list_for(peer))).ok();
+}
+
 #[no_mangle]
 pub extern "C" fn grouse_unstable_config_read_for(
     h: *mut c_void,

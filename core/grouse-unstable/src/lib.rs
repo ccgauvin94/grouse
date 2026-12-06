@@ -78,6 +78,12 @@ macro_rules! declare_grouse_unstable_listener {
             /// catalog, which entries are configured, and each one's models. Raw JSON
             /// array of ProviderInventoryEntryDto.
             fn on_providers(&self, providers: String);
+            /// ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
+            /// endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
+            /// A separate callback, not `on_providers`, because the app's main inventory is a
+            /// shared screen's data: filing a peer's answer there would repaint it with another
+            /// box's providers.
+            fn on_peer_providers(&self, peer: String, providers: String);
             fn on_session_probe(&self, session_id: String, updated_at: String, message_count: i64);
             /// What fills a chat's context window if it were prompted right now
             /// (`_goose/unstable/context/report`, goose ≥1.58), as raw JSON: the model and
@@ -276,6 +282,9 @@ mod tests {
         }
         fn on_providers(&self, _providers: String) {
             self.events.lock().push("on_providers".into());
+        }
+        fn on_peer_providers(&self, _peer: String, _providers: String) {
+            self.events.lock().push("on_peer_providers".into());
         }
         fn on_context_report(&self, _session_id: String, _report: String) {}
         fn on_session_probe(&self, _session_id: String, _updated_at: String, _message_count: i64) {

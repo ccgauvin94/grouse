@@ -777,21 +777,24 @@ internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod17 : com.s
     fun callback(`uniffiHandle`: Long,`providers`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod18 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`updatedAt`: RustBuffer.ByValue,`messageCount`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`peer`: RustBuffer.ByValue,`providers`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod19 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`report`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`updatedAt`: RustBuffer.ByValue,`messageCount`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod20 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`isError`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`report`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod21 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`providers`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`isError`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod22 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`providers`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod23 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod24 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`method`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceFileSourceMethod0 : com.sun.jna.Callback {
@@ -894,7 +897,7 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onExport", "onRecipeParams", "onElicitation", "onCompactionStatus", "onUsage", "onMessageUsage", "onAppResource", "onRecipes", "onSchedules", "onProjects", "onSkills", "onTools", "onExtensions", "onSessionExtensions", "onExtensionCatalog", "onConfigValue", "onSupportedModels", "onProviders", "onSessionProbe", "onContextReport", "onToolResult", "onDictationConfig", "onTranscript", "onError")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onExport", "onRecipeParams", "onElicitation", "onCompactionStatus", "onUsage", "onMessageUsage", "onAppResource", "onRecipes", "onSchedules", "onProjects", "onSkills", "onTools", "onExtensions", "onSessionExtensions", "onExtensionCatalog", "onConfigValue", "onSupportedModels", "onProviders", "onPeerProviders", "onSessionProbe", "onContextReport", "onToolResult", "onDictationConfig", "onTranscript", "onError")
 internal open class UniffiVTableCallbackInterfaceGrouseUnstableListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -916,12 +919,13 @@ internal open class UniffiVTableCallbackInterfaceGrouseUnstableListener(
     @JvmField internal var `onConfigValue`: UniffiCallbackInterfaceGrouseUnstableListenerMethod15? = null,
     @JvmField internal var `onSupportedModels`: UniffiCallbackInterfaceGrouseUnstableListenerMethod16? = null,
     @JvmField internal var `onProviders`: UniffiCallbackInterfaceGrouseUnstableListenerMethod17? = null,
-    @JvmField internal var `onSessionProbe`: UniffiCallbackInterfaceGrouseUnstableListenerMethod18? = null,
-    @JvmField internal var `onContextReport`: UniffiCallbackInterfaceGrouseUnstableListenerMethod19? = null,
-    @JvmField internal var `onToolResult`: UniffiCallbackInterfaceGrouseUnstableListenerMethod20? = null,
-    @JvmField internal var `onDictationConfig`: UniffiCallbackInterfaceGrouseUnstableListenerMethod21? = null,
-    @JvmField internal var `onTranscript`: UniffiCallbackInterfaceGrouseUnstableListenerMethod22? = null,
-    @JvmField internal var `onError`: UniffiCallbackInterfaceGrouseUnstableListenerMethod23? = null,
+    @JvmField internal var `onPeerProviders`: UniffiCallbackInterfaceGrouseUnstableListenerMethod18? = null,
+    @JvmField internal var `onSessionProbe`: UniffiCallbackInterfaceGrouseUnstableListenerMethod19? = null,
+    @JvmField internal var `onContextReport`: UniffiCallbackInterfaceGrouseUnstableListenerMethod20? = null,
+    @JvmField internal var `onToolResult`: UniffiCallbackInterfaceGrouseUnstableListenerMethod21? = null,
+    @JvmField internal var `onDictationConfig`: UniffiCallbackInterfaceGrouseUnstableListenerMethod22? = null,
+    @JvmField internal var `onTranscript`: UniffiCallbackInterfaceGrouseUnstableListenerMethod23? = null,
+    @JvmField internal var `onError`: UniffiCallbackInterfaceGrouseUnstableListenerMethod24? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -944,13 +948,14 @@ internal open class UniffiVTableCallbackInterfaceGrouseUnstableListener(
         `onConfigValue`: UniffiCallbackInterfaceGrouseUnstableListenerMethod15? = null,
         `onSupportedModels`: UniffiCallbackInterfaceGrouseUnstableListenerMethod16? = null,
         `onProviders`: UniffiCallbackInterfaceGrouseUnstableListenerMethod17? = null,
-        `onSessionProbe`: UniffiCallbackInterfaceGrouseUnstableListenerMethod18? = null,
-        `onContextReport`: UniffiCallbackInterfaceGrouseUnstableListenerMethod19? = null,
-        `onToolResult`: UniffiCallbackInterfaceGrouseUnstableListenerMethod20? = null,
-        `onDictationConfig`: UniffiCallbackInterfaceGrouseUnstableListenerMethod21? = null,
-        `onTranscript`: UniffiCallbackInterfaceGrouseUnstableListenerMethod22? = null,
-        `onError`: UniffiCallbackInterfaceGrouseUnstableListenerMethod23? = null,
-    ): UniffiVTableCallbackInterfaceGrouseUnstableListener(`uniffiFree`,`uniffiClone`,`onExport`,`onRecipeParams`,`onElicitation`,`onCompactionStatus`,`onUsage`,`onMessageUsage`,`onAppResource`,`onRecipes`,`onSchedules`,`onProjects`,`onSkills`,`onTools`,`onExtensions`,`onSessionExtensions`,`onExtensionCatalog`,`onConfigValue`,`onSupportedModels`,`onProviders`,`onSessionProbe`,`onContextReport`,`onToolResult`,`onDictationConfig`,`onTranscript`,`onError`,), Structure.ByValue
+        `onPeerProviders`: UniffiCallbackInterfaceGrouseUnstableListenerMethod18? = null,
+        `onSessionProbe`: UniffiCallbackInterfaceGrouseUnstableListenerMethod19? = null,
+        `onContextReport`: UniffiCallbackInterfaceGrouseUnstableListenerMethod20? = null,
+        `onToolResult`: UniffiCallbackInterfaceGrouseUnstableListenerMethod21? = null,
+        `onDictationConfig`: UniffiCallbackInterfaceGrouseUnstableListenerMethod22? = null,
+        `onTranscript`: UniffiCallbackInterfaceGrouseUnstableListenerMethod23? = null,
+        `onError`: UniffiCallbackInterfaceGrouseUnstableListenerMethod24? = null,
+    ): UniffiVTableCallbackInterfaceGrouseUnstableListener(`uniffiFree`,`uniffiClone`,`onExport`,`onRecipeParams`,`onElicitation`,`onCompactionStatus`,`onUsage`,`onMessageUsage`,`onAppResource`,`onRecipes`,`onSchedules`,`onProjects`,`onSkills`,`onTools`,`onExtensions`,`onSessionExtensions`,`onExtensionCatalog`,`onConfigValue`,`onSupportedModels`,`onProviders`,`onPeerProviders`,`onSessionProbe`,`onContextReport`,`onToolResult`,`onDictationConfig`,`onTranscript`,`onError`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceGrouseUnstableListener) {
         `uniffiFree` = other.`uniffiFree`
@@ -973,6 +978,7 @@ internal open class UniffiVTableCallbackInterfaceGrouseUnstableListener(
         `onConfigValue` = other.`onConfigValue`
         `onSupportedModels` = other.`onSupportedModels`
         `onProviders` = other.`onProviders`
+        `onPeerProviders` = other.`onPeerProviders`
         `onSessionProbe` = other.`onSessionProbe`
         `onContextReport` = other.`onContextReport`
         `onToolResult` = other.`onToolResult`
@@ -1227,6 +1233,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_providers_list(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_providers_list_for(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_recipes_delete(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_recipes_list(
@@ -1370,6 +1378,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_grouseunstablelistener_on_supported_models(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstablelistener_on_providers(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstablelistener_on_peer_providers(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstablelistener_on_session_probe(
     ): Int
@@ -1609,6 +1619,8 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_grouseunstable_list_tools(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_delete(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -2086,6 +2098,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_list() and 0xFFFF) != 51277) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_list_for() and 0xFFFF) != 11328) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_recipes_delete() and 0xFFFF) != 16293) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2302,22 +2317,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_providers() and 0xFFFF) != 35873) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_session_probe() and 0xFFFF) != 4370) {
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_peer_providers() and 0xFFFF) != 63011) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_context_report() and 0xFFFF) != 18875) {
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_session_probe() and 0xFFFF) != 35899) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_tool_result() and 0xFFFF) != 28819) {
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_context_report() and 0xFFFF) != 54348) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_dictation_config() and 0xFFFF) != 64315) {
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_tool_result() and 0xFFFF) != 64140) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_transcript() and 0xFFFF) != 55256) {
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_dictation_config() and 0xFFFF) != 21175) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_error() and 0xFFFF) != 10504) {
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_transcript() and 0xFFFF) != 3916) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_error() and 0xFFFF) != 48618) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -5699,6 +5717,17 @@ public interface GrouseUnstableInterface {
     fun `providersList`()
     
     /**
+     * ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
+     * endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
+     *
+     * Its own callback rather than `on_providers`: the main inventory belongs to shared
+     * screens, and filing a peer's answer there would repaint them with another box's
+     * providers. An unknown/offline label answers `on_error("peer:<label>")` and nothing
+     * else (see `conn_for`).
+     */
+    fun `providersListFor`(`peer`: kotlin.String)
+    
+    /**
      * Delete a recipe; re-lists.
      */
     fun `recipesDelete`(`id`: kotlin.String)
@@ -6325,6 +6354,28 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_list(
         it,
         _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
+     * endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
+     *
+     * Its own callback rather than `on_providers`: the main inventory belongs to shared
+     * screens, and filing a peer's answer there would repaint them with another box's
+     * providers. An unknown/offline label answers `on_error("peer:<label>")` and nothing
+     * else (see `conn_for`).
+     */override fun `providersListFor`(`peer`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(
+        it,
+        
+        FfiConverterString.lower(`peer`),_status)
 }
     }
     
@@ -10445,6 +10496,15 @@ public interface GrouseUnstableListener {
      */
     fun `onProviders`(`providers`: kotlin.String)
     
+    /**
+     * ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
+     * endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
+     * A separate callback, not `on_providers`, because the app's main inventory is a
+     * shared screen's data: filing a peer's answer there would repaint it with another
+     * box's providers.
+     */
+    fun `onPeerProviders`(`peer`: kotlin.String, `providers`: kotlin.String)
+    
     fun `onSessionProbe`(`sessionId`: kotlin.String, `updatedAt`: kotlin.String, `messageCount`: kotlin.Long)
     
     /**
@@ -10714,7 +10774,20 @@ internal object uniffiCallbackInterfaceGrouseUnstableListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onSessionProbe`: UniffiCallbackInterfaceGrouseUnstableListenerMethod18 {
+    internal object `onPeerProviders`: UniffiCallbackInterfaceGrouseUnstableListenerMethod18 {
+        override fun callback(`uniffiHandle`: Long,`peer`: RustBuffer.ByValue,`providers`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeGrouseUnstableListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onPeerProviders`(
+                    FfiConverterString.lift(`peer`),
+                    FfiConverterString.lift(`providers`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onSessionProbe`: UniffiCallbackInterfaceGrouseUnstableListenerMethod19 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`updatedAt`: RustBuffer.ByValue,`messageCount`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeGrouseUnstableListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -10728,7 +10801,7 @@ internal object uniffiCallbackInterfaceGrouseUnstableListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onContextReport`: UniffiCallbackInterfaceGrouseUnstableListenerMethod19 {
+    internal object `onContextReport`: UniffiCallbackInterfaceGrouseUnstableListenerMethod20 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`report`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeGrouseUnstableListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -10741,7 +10814,7 @@ internal object uniffiCallbackInterfaceGrouseUnstableListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onToolResult`: UniffiCallbackInterfaceGrouseUnstableListenerMethod20 {
+    internal object `onToolResult`: UniffiCallbackInterfaceGrouseUnstableListenerMethod21 {
         override fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`isError`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeGrouseUnstableListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -10754,7 +10827,7 @@ internal object uniffiCallbackInterfaceGrouseUnstableListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onDictationConfig`: UniffiCallbackInterfaceGrouseUnstableListenerMethod21 {
+    internal object `onDictationConfig`: UniffiCallbackInterfaceGrouseUnstableListenerMethod22 {
         override fun callback(`uniffiHandle`: Long,`providers`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeGrouseUnstableListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -10766,7 +10839,7 @@ internal object uniffiCallbackInterfaceGrouseUnstableListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onTranscript`: UniffiCallbackInterfaceGrouseUnstableListenerMethod22 {
+    internal object `onTranscript`: UniffiCallbackInterfaceGrouseUnstableListenerMethod23 {
         override fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeGrouseUnstableListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -10778,7 +10851,7 @@ internal object uniffiCallbackInterfaceGrouseUnstableListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onError`: UniffiCallbackInterfaceGrouseUnstableListenerMethod23 {
+    internal object `onError`: UniffiCallbackInterfaceGrouseUnstableListenerMethod24 {
         override fun callback(`uniffiHandle`: Long,`method`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeGrouseUnstableListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -10825,6 +10898,7 @@ internal object uniffiCallbackInterfaceGrouseUnstableListener {
         `onConfigValue`,
         `onSupportedModels`,
         `onProviders`,
+        `onPeerProviders`,
         `onSessionProbe`,
         `onContextReport`,
         `onToolResult`,
