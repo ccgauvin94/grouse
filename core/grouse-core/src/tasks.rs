@@ -261,6 +261,17 @@ pub(crate) fn snooze_params(wire: &str, id: &str, until: &str, reason: &str) -> 
     )
 }
 
+/// One tap on a decision card: `state_answer` records the choice and closes the
+/// question. The reply carries the chosen option's `effect`, which is what the
+/// assistant acts on next.
+pub(crate) fn answer_params(wire: &str, id: &str, option: &str) -> Value {
+    tool_params(
+        wire,
+        "state_answer",
+        json!({ "id": id, "option": option }),
+    )
+}
+
 pub(crate) fn react_params(wire: &str, id: &str, reaction: &str) -> Value {
     tool_params(
         wire,

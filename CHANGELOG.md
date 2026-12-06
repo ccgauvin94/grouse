@@ -6,6 +6,20 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — decisions with one-tap answers
+
+- **A question can now carry its answers.** `state_ask` puts a card on My Day with two or three
+  options and what each one does; `state_answer` records the choice, closes the question, and
+  returns the chosen option's effect. A decision is an item of kind `question` with its options in
+  `meta.decision`, so it inherits the board, dedupe, snoozing and closing rather than inventing a
+  second lifecycle.
+- **My Day draws the options as buttons** on a decision row instead of Done/Snooze/Not real; one
+  tap answers it (Android). Desktop compiles the new symbol and gets the card when its My Day is
+  next touched.
+- **The answer is durable.** The card lives on the board, not only in a notification: missing the
+  push leaves the question waiting, and the recorded choice is what the next run acts on.
+
+
 ### Changed — summaries are written WHILE the turn runs, and read correctly
 
 - **The advisor's hidden session now gets only the `developer` extension.** It needs to look —

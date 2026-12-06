@@ -1218,6 +1218,20 @@ pub extern "C" fn grouse_task_snooze(
 }
 
 #[no_mangle]
+pub extern "C" fn grouse_decision_answer(h: *mut c_void, id: *const c_char, option: *const c_char) {
+    let (id, option) = unsafe { (c_param(id), c_param(option)) };
+    let (Some(id), Some(option)) = (id, option) else {
+        return;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h)
+            .core
+            .decision_answer(id.to_string(), option.to_string())
+    }))
+    .ok();
+}
+
+#[no_mangle]
 pub extern "C" fn grouse_task_react(h: *mut c_void, id: *const c_char, reaction: *const c_char) {
     let (id, reaction) = unsafe { (c_param(id), c_param(reaction)) };
     let (Some(id), Some(reaction)) = (id, reaction) else {

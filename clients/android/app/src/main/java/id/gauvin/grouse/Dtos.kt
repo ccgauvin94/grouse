@@ -88,6 +88,24 @@ data class SessionInfo(
 /** One assistant-state item — an open loop, a waiting-on, an obligation — as the My
  *  Day tab paints it. Deliberately slim: raw evidence and provenance stay on the
  *  server, so only what a row shows crosses the wire (core `tasks.rs` projects it). */
+/** One answerable option on a decision card. */
+data class DecisionOption(
+    val id: String,
+    val label: String,
+    val effect: String = "",
+)
+
+/** A question with answerable options, carried in an item's `meta.decision`
+ *  (assistant-state, 2026-12-05). Null on every ordinary row; My Day draws the
+ *  options as buttons instead of the close/snooze trio when it is present. */
+data class Decision(
+    val id: String,
+    val question: String,
+    val options: List<DecisionOption>,
+    val default: String = "",
+    val state: String = "open",
+)
+
 data class TaskItem(
     val id: String,
     val kind: String,
@@ -115,6 +133,9 @@ data class TaskItem(
     val lastSeen: String = "",
     /** When it left the board (ISO instant); blank while it is open. */
     val closedAt: String = "",
+    /** The question's options, when this row IS a decision; null for every
+     *  ordinary loop. */
+    val decision: Decision? = null,
 )
 
 /** Work the assistant handed over — assistant-state's `task` row, not an item.

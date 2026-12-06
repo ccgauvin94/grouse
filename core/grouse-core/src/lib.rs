@@ -3017,6 +3017,23 @@ impl Core {
         });
     }
 
+    /// One tap on a decision card: which option Colin chose.
+    ///
+    /// The answer is recorded in assistant-state (the question is an item, and it
+    /// closes with the choice), so the card disappears from My Day and the next
+    /// run sees what was decided. The chosen option's `effect` is the instruction
+    /// the assistant carries out.
+    pub fn decision_answer(&self, id: String, option: String) {
+        if !self.assistant_wanted() {
+            return;
+        }
+        let this = self.clone();
+        crate::roam::runtime().spawn(async move {
+            this.task_action(|wire| crate::tasks::answer_params(wire, &id, &option))
+                .await;
+        });
+    }
+
     /// The bound session of the active chat (the roam peer's, when one owns
     /// the chat).
     pub fn active_session_id(&self) -> Option<String> {

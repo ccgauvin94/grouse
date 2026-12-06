@@ -1069,6 +1069,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_current_thread_label(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_decision_answer(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_delete_session(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_disconnect(
@@ -1432,6 +1434,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_grouse_core_fn_method_core_current_thread_label(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_decision_answer(`ptr`: Long,`id`: RustBuffer.ByValue,`option`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_delete_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_disconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1831,6 +1835,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_current_thread_label() and 0xFFFF) != 7949) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_decision_answer() and 0xFFFF) != 60064) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_delete_session() and 0xFFFF) != 3698) {
@@ -2921,6 +2928,16 @@ public interface CoreInterface {
     fun `currentThreadLabel`(): kotlin.String
     
     /**
+     * One tap on a decision card: which option Colin chose.
+     *
+     * The answer is recorded in assistant-state (the question is an item, and it
+     * closes with the choice), so the card disappears from My Day and the next
+     * run sees what was decided. The chosen option's `effect` is the instruction
+     * the assistant carries out.
+     */
+    fun `decisionAnswer`(`id`: kotlin.String, `option`: kotlin.String)
+    
+    /**
      * Delete a session outright (irreversible); re-lists. If it was the open
      * chat, the transcript view is dropped too.
      */
@@ -3800,6 +3817,28 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * One tap on a decision card: which option Colin chose.
+     *
+     * The answer is recorded in assistant-state (the question is an item, and it
+     * closes with the choice), so the card disappears from My Day and the next
+     * run sees what was decided. The chosen option's `effect` is the instruction
+     * the assistant carries out.
+     */override fun `decisionAnswer`(`id`: kotlin.String, `option`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_decision_answer(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterString.lower(`option`),_status)
+}
+    }
+    
     
 
     

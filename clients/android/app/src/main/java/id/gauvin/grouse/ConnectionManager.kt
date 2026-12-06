@@ -2341,6 +2341,13 @@ class ConnectionManager private constructor(context: Context) {
         io { core.taskReact(id, reaction) }
     }
 
+    /** One tap on a decision card: the choice goes to assistant-state, which closes
+     *  the question and records WHICH option was taken. My Day refreshes when the core
+     *  emits the new board. */
+    fun answerDecision(id: String, option: String) {
+        io { core.decisionAnswer(id, option) }
+    }
+
     /** Send from My Day's composer into the always-on assistant thread. `send` routes by
      *  the on-screen chat, so the thread has to be current first; a prompt that cannot go
      *  out yet is parked by `dispatch` and flushed on Ready, so this is safe mid-connect. */
@@ -2397,6 +2404,31 @@ class ConnectionManager private constructor(context: Context) {
 
     /** One section of the envelope. The rows are already projected by the core
      *  (`tasks.rs` KEPT_FIELDS), so this is a plain read, not a filter. */
+
+/** The decision a row carries, if any: `meta.decision` written by `state_ask`. A
+ *  server older than the field sends no `meta.decision`, which reads as an ordinary
+ *  item rather than as a broken card. */
+private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decision? {
+    val d = (meta as? JsonObject)?.get("decision") as? JsonObject ?: return null
+    val options = (d["options"] as? JsonArray)?.mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val label = o["label"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        DecisionOption(
+            id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            label = label,
+            effect = o["effect"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        )
+    }.orEmpty()
+    if (options.isEmpty()) return null
+    return Decision(
+        id = d["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        question = d["question"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        options = options,
+        default = d["default"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        state = d["state"]?.jsonPrimitive?.contentOrNull ?: "open",
+    )
+}
+
     private fun parseTasks(el: kotlinx.serialization.json.JsonElement?): List<TaskItem> {
         val arr = el as? JsonArray ?: return emptyList()
         return arr.mapNotNull { row ->
@@ -2423,6 +2455,7 @@ class ConnectionManager private constructor(context: Context) {
                 firstSeen = o["first_seen"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 lastSeen = o["last_evidence"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 closedAt = o["closed_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                decision = decisionFrom(o["meta"]),
             )
         }
     }

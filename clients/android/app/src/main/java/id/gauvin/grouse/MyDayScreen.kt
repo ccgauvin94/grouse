@@ -250,6 +250,7 @@ fun MyDayScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> U
                                     t,
                                     modifier = nested,
                                     onDone = { closing = t; closeState = "done"; closeNote = "" },
+                                    onAnswer = { option -> cm.answerDecision(t.id, option) },
                                     onDrop = { closing = t; closeState = "dropped"; closeNote = "" },
                                     onSnooze = {
                                         // Snooze to tomorrow morning, not "+24h": the point is
@@ -624,6 +625,7 @@ internal fun TaskRow(
     onDrop: () -> Unit = {},
     onSnooze: () -> Unit = {},
     onOpen: () -> Unit = {},
+    onAnswer: (String) -> Unit = {},
 ) {
     val meta = listOfNotNull(
         wakeLabel(t.snoozeUntil).takeIf { snoozed && it.isNotBlank() },
@@ -662,12 +664,26 @@ internal fun TaskRow(
                 Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
             }
             if (actions) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDone, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Done") }
-                    TextButton(onClick = onSnooze, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text(if (snoozed) "Wake" else "Snooze")
+                val decision = t.decision
+                if (decision != null && decision.state == "open") {
+                    // A decision is answered by its options, not by "Done": the choice
+                    // IS the action. Labels are the server's, shown verbatim.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        decision.options.forEach { option ->
+                            TextButton(
+                                onClick = { onAnswer(option.id) },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) { Text(option.label) }
+                        }
                     }
-                    TextButton(onClick = onDrop, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Not real") }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onDone, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Done") }
+                        TextButton(onClick = onSnooze, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text(if (snoozed) "Wake" else "Snooze")
+                        }
+                        TextButton(onClick = onDrop, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Not real") }
+                    }
                 }
             }
         }
