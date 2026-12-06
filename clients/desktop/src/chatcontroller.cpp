@@ -957,7 +957,7 @@ void ChatController::dispatchSend(const QString &text, const QVariantList &block
                     h, prompt.constData(),
                     expect.isEmpty() ? nullptr : expect.constData(), &err);
                 if (!err) {
-                    QMetaObject::invokeMethod(this, [this] {
+                    QMetaObject::invokeMethod(&m_manager, [this] {
                         onError(QStringLiteral("this core cannot attach files "
                                                "(grouse_send_prompt_with_paths missing)"), false);
                     }, Qt::QueuedConnection);
@@ -967,7 +967,7 @@ void ChatController::dispatchSend(const QString &text, const QVariantList &block
                 const QString message = QString::fromUtf8(err);
                 api.grouse_string_free(err);
                 // Back onto the UI thread: onError touches state QML reads.
-                QMetaObject::invokeMethod(this, [this, message] {
+                QMetaObject::invokeMethod(&m_manager, [this, message] {
                     onError(message, false);
                 }, Qt::QueuedConnection);
             }

@@ -1673,8 +1673,14 @@ void Manager::coreOnProjects(const QString &json)
         const QString path = o.value("path").toString();
         const QString name = o.value("name").toString();
         // Group/combo key = the short name form (see projectKey); "path" stays
-        // the full sources/list path for delete/create round-trips.
-        const QString id = projectKey(path).isEmpty() ? name : projectKey(path);
+        // the full sources/list path for delete/create round-trips. A row that
+        // carries its own `id` wins: that is the key the model's project order
+        // (and a session's project_id) uses, and deriving it from the name made
+        // a path-less row ("id":"hacking","name":"Hacking") miss its sessions.
+        const QString rawId = o.value("id").toString();
+        const QString id = !rawId.isEmpty()
+            ? rawId
+            : (projectKey(path).isEmpty() ? name : projectKey(path));
         // The project's content IS its instructions file (projects/<name>.md);
         // goose feeds it to sessions filed under the project. The working root
         // is not a field — it lives as a `root:` line inside the content

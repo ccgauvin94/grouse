@@ -207,14 +207,15 @@ void TstSessionListModel::unknownProjectSortsLastAndFallsBackToId()
                 QStringLiteral("no-such-project")),
     });
     model.setProjects(QVariantList{project(QStringLiteral("p1"), QStringLiteral("Alpha"))});
-    // Both groups sit under the Projects wrapper; the known project first, the
-    // unknown id after it, titled by its id.
+    // The known project keeps its header; a chat filed under a project the list
+    // does not know folds into the unfiled "Chats" group (grouse#45) instead of
+    // a header named after a raw id.
     QCOMPARE(model.rowCount(), 5);
     QCOMPARE(rowAt(model, 0).value("section").toString(), QStringLiteral("projects"));
     QCOMPARE(rowAt(model, 1).value("section").toString(), QStringLiteral("proj:p1"));
     QCOMPARE(rowAt(model, 2).value("sessionId").toString(), QStringLiteral("s-known"));
-    QCOMPARE(rowAt(model, 3).value("section").toString(), QStringLiteral("proj:no-such-project"));
-    QCOMPARE(rowAt(model, 3).value("title").toString(), QStringLiteral("no-such-project"));
+    QCOMPARE(rowAt(model, 3).value("section").toString(), QStringLiteral("chats"));
+    QCOMPARE(rowAt(model, 3).value("title").toString(), QStringLiteral("Chats"));
     QCOMPARE(rowAt(model, 4).value("sessionId").toString(), QStringLiteral("s-mystery"));
 }
 
