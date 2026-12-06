@@ -524,11 +524,16 @@ private fun AdvisorModelGlobal(cm: ConnectionManager, onDismiss: () -> Unit) {
             Text("Reading providers…", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline)
         } else {
+            // Same source as every other provider picker: `providerChoices` honours the
+            // app's "show providers I have not set up" setting and always keeps the current
+            // one visible (grouse#49). Listing the whole catalog here made this sheet the one
+            // place that ignored the setting.
+            val visible = cm.providerChoices(selectedProvider).toSet()
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                cm.providers.value.forEach { p ->
+                cm.providers.value.filter { it.id in visible }.forEach { p ->
                     FilterChip(
                         selected = p.id == selectedProvider,
                         onClick = { selectedProvider = p.id },
@@ -621,6 +626,12 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
         inventory.firstOrNull { it.configured }?.id ?: inventory.firstOrNull()?.id.orEmpty()
     }
     val models = inventory.firstOrNull { it.id == selected }?.models.orEmpty()
+    // The endpoint's inventory goes through the SAME filter as Main's: `configured` there
+    // means "this box has the provider set up", so the app's setting applies unchanged, and
+    // the pinned provider is always kept (grouse#49).
+    val visible = ConnectionManager.providerChoices(
+        inventory, cm.showAllProviders.value, selected).toSet()
+    val chipProviders = inventory.filter { it.id in visible }
     var showCustom by remember(peer) { mutableStateOf(false) }
 
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
@@ -663,10 +674,12 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
 
         when {
             !ready -> Unit
-            inventory.isEmpty() -> {
-                // No inventory: either it is still arriving or the endpoint's goose predates
-                // `providers/list`. Free text keeps the setting usable instead of a dead end.
-                Text("Reading providers from this endpoint…",
+            chipProviders.isEmpty() -> {
+                // Nothing to offer as a chip: the inventory is still arriving (or the
+                // endpoint's goose predates `providers/list`), or the app is hiding the
+                // providers it has not set up and this box has set none up. Free text keeps
+                // the setting usable instead of a dead end.
+                Text("No providers to choose from here — type one instead.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                     modifier = Modifier.padding(bottom = 8.dp))
@@ -693,10 +706,12 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    inventory.forEach { p ->
+                    chipProviders.forEach { p ->
                         FilterChip(
                             selected = p.id == selected,
                             onClick = { provider = p.id; typed = true },
+                            // With `showAll` on, mark the ones this box cannot use yet;
+                            // with it off they are already filtered out.
                             label = { Text(if (p.configured) p.name else "${p.name} (not set up)") },
                         )
                     }
