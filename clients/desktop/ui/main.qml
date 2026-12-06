@@ -1066,7 +1066,7 @@ Controls.ApplicationWindow {
             Controls.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Start this chat over with no history? Goose forgets the conversation; the messages above are still here to read, but the model will not know them.")
+                text: qsTr("Start this chat over? Goose will not see the messages above.")
             }
         }
         onAccepted: Mgr.sendPrompt("/clear")

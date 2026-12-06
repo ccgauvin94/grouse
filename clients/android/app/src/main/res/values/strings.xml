@@ -56,7 +56,7 @@
     <string name="context_messages">Conversation</string>
     <string name="loading_conversation">Loading conversation…</string>
     <string name="open_failed_title">Couldn\'t open this chat</string>
-    <string name="wired_up_hint">Calendar, notes, web search, and memory are wired up — type below to start.</string>
+    <string name="wired_up_hint">Type below to start.</string>
     <string name="allow_tool">Allow tool?</string>
     <string name="decline">Decline</string>
     <string name="submit">Submit</string>
@@ -67,7 +67,7 @@
     <string name="search_chats">Search chats</string>
     <string name="search_endpoints">Search endpoints</string>
     <string name="no_matching_chats">Nothing matches “%1$s”</string>
-    <string name="no_matching_chats_note">Grouse searches chat names, previews, projects and endpoints — not message text.</string>
+    <string name="no_matching_chats_note">Searches chat names, previews, projects and endpoints — not messages.</string>
     <string name="clear_search">Clear search</string>
     <string name="projects">PROJECTS</string>
     <string name="chats">CHATS</string>
@@ -86,7 +86,7 @@
     <string name="archive">Archive</string>
     <string name="delete_chat_question">Delete chat?</string>
     <string name="new_project">New project</string>
-    <string name="new_project_guidelines">Lowercase letters, digits and hyphens only. Creates a project on the server — no folder is made, and chats can be moved between projects freely.</string>
+    <string name="new_project_guidelines">Lowercase letters, digits, hyphens.</string>
     <string name="example_project">e.g. bird-feeder-cam</string>
     <string name="creating_on_server">Creating on the server…</string>
     <string name="create">Create</string>
@@ -101,18 +101,18 @@
     <string name="load">Load</string>
     <string name="delete_project">Delete project…</string>
     <string name="reset_assistant_thread">Reset assistant thread?</string>
-    <string name="reset_note">Your current assistant conversation is renamed aside (history preserved) and a fresh empty thread takes its place.</string>
+    <string name="reset_note">Starts a fresh assistant thread. The old one is kept.</string>
     <string name="reset">Reset</string>
 
     <!-- SettingsScreens -->
     <string name="settings">Settings</string>
     <string name="tools">Tools</string>
-    <string name="extensions_note">Turn off extensions you don\'t use to shrink the context every chat carries. Changes apply to new chats.</string>
+    <string name="extensions_note">Turning extensions off shrinks the context. Applies to new chats.</string>
     <string name="couldnt_load_extensions">Couldn\'t load extensions — make sure you\'re connected.</string>
     <string name="model_title">Model</string>
     <string name="loading_model_options">loading model options…</string>
     <string name="always_on_assistant">Your always-on assistant</string>
-    <string name="assistant_actions_note">Briefings, alerts, and voice all land here. Let it act on your behalf in Settings › Assistant › Assistant actions.</string>
+    <string name="assistant_actions_note">Briefings, alerts and voice. Actions are enabled in Settings › Assistant.</string>
 
     <!-- GooseConfigScreens -->
     <string name="goose_config">Goose config</string>
@@ -128,7 +128,7 @@
     <string name="goose_config_plain_label">Config value</string>
     <string name="goose_config_value">Value</string>
     <string name="goose_config_secret_value_hint">Replacement secret value</string>
-    <string name="goose_config_secret_replace_note">Secrets are replace-only. The saved value is masked and is never copied into the editor.</string>
+    <string name="goose_config_secret_replace_note">Replace-only; the stored value stays masked.</string>
     <string name="goose_config_current">Current value</string>
     <string name="goose_config_not_set">not set</string>
     <string name="goose_config_apply_note">Environment variables override config values. Changes apply to new sessions.</string>
@@ -164,7 +164,7 @@
     <string name="save_prompt">Save prompt</string>
     <string name="instructions">Instructions</string>
     <string name="instructions_hint">The system prompt for this run.</string>
-    <string name="project_instructions_hint">Notes given to every chat filed under this project (the projects/&lt;name&gt;.md source).</string>
+    <string name="project_instructions_hint">Added to every chat here; stored as projects/&lt;name&gt;.md.</string>
     <string name="save_instructions">Save instructions</string>
     <string name="delete_recipe">Delete recipe</string>
     <string name="recipe_delete_body">The recipe file is removed from the server. Any schedule running it stops working.</string>
@@ -195,7 +195,7 @@
 
     <!-- QrScan -->
     <string name="scan_host_card">Scan host card</string>
-    <string name="camera_access_note">Camera access is needed to scan a host\'s QR card. You can also paste the card by hand on the Roam screen.</string>
+    <string name="camera_access_note">Needed to scan a host\'s QR card; pasting the card works too.</string>
     <string name="allow_camera">Allow camera</string>
     <string name="couldnt_render_qr">Couldn\'t render pairing QR.</string>
 </resources>

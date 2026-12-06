@@ -169,7 +169,7 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
-                    text: qsTr("Off leaves a plain goose client: chat, recipes, tools, projects and the config editor all keep working, and none of the extra server calls (My Day, threads, the advisor, tool-run labels, notifications) are made.")
+                    text: qsTr("Off: no My Day, threads, advisor, run labels or notifications. Chat, recipes, tools, projects and config still work.")
                 }
                 Controls.CheckBox {
                     id: assistantStackBox
@@ -184,7 +184,7 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
-                    text: qsTr("Needs the assistant-state MCP server on the goose host. Off, My Day and thread chats disappear but everything else in the boundary stays on.")
+                    text: qsTr("Requires the assistant-state server on the goose host.")
                 }
 
                 Controls.Label {
@@ -318,7 +318,7 @@ Controls.Dialog {
 
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     visible: Push.status.length > 0
-                    text: qsTr("UnifiedPush: %1 — Grouse ships no sender; your goose-side scripts are the sender.").arg(Push.status)
+                    text: qsTr("UnifiedPush: %1 — receive-only; your own scripts are the sender.").arg(Push.status)
                     color: Kirigami.Theme.disabledTextColor
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
                 }
@@ -397,7 +397,7 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
-                    text: qsTr("After every turn in a dev chat, a second model call reviews what the turn changed and posts a short note above the composer. It costs one extra inference per turn, and it never joins the conversation — the review is about the turn, not part of it.")
+                    text: qsTr("Runs one extra model call after each dev turn and posts a note above the composer.")
                 }
 
                 Kirigami.Separator {

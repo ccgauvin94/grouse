@@ -437,7 +437,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: panel.activityExpanded && panel.laneCount === 0
             wrapMode: Text.Wrap
-            text: qsTr("No background work. A delegate (a sub-agent run) shows up here while it works, and stays once it has finished.")
+            text: qsTr("No background work. Delegates appear here while they run.")
             color: Kirigami.Theme.disabledTextColor
             font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
         }
