@@ -480,11 +480,12 @@ internal fun AdvisorModelSheet(cm: ConnectionManager, peer: String?, onDismiss: 
 private fun AdvisorModelGlobal(cm: ConnectionManager, onDismiss: () -> Unit) {
     LaunchedEffect(Unit) { cm.refreshProviders() }
     var showCustom by remember { mutableStateOf(false) }
-    // Start from the advisor's own provider pin; with none, fall back to the chat's provider
-    // so a fresh box shows its models instead of an empty list behind an "All" chip.
-    val chatProvider = cm.config.value.firstOrNull { it.id == "provider" }?.currentValue.orEmpty()
-    var selectedProvider by remember {
-        mutableStateOf(cm.advisorProvider.value.ifBlank { chatProvider })
+    // The same split as the endpoint sheet: `chosen` is what the user tapped and is always
+    // kept visible; the pin and the default are only used when the setting allows them.
+    var chosen by remember { mutableStateOf("") }
+    val usable = cm.providerChoices("")
+    val selectedProvider = chosen.ifBlank {
+        cm.advisorProvider.value.takeIf { it in usable } ?: usable.firstOrNull().orEmpty()
     }
     val pinned = cm.advisorModel.value
     val models = cm.modelsFor(selectedProvider).distinct()
@@ -524,11 +525,11 @@ private fun AdvisorModelGlobal(cm: ConnectionManager, onDismiss: () -> Unit) {
             Text("Reading providers…", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline)
         } else {
-            // Same source as every other provider picker: `providerChoices` honours the
-            // app's "show providers I have not set up" setting and always keeps the current
-            // one visible (grouse#49). Listing the whole catalog here made this sheet the one
-            // place that ignored the setting.
-            val visible = cm.providerChoices(selectedProvider).toSet()
+            // Same source as every other provider picker: `providerChoices("")` is the
+            // app's "show providers I have not set up" setting applied to the inventory.
+            // Only the USER's pick may override it — a pin or a derived default that the
+            // setting hides stays hidden (grouse#49).
+            val visible = usable.toSet() + listOfNotNull(chosen.takeIf { it.isNotBlank() })
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -536,7 +537,7 @@ private fun AdvisorModelGlobal(cm: ConnectionManager, onDismiss: () -> Unit) {
                 cm.providers.value.filter { it.id in visible }.forEach { p ->
                     FilterChip(
                         selected = p.id == selectedProvider,
-                        onClick = { selectedProvider = p.id },
+                        onClick = { chosen = p.id },
                         label = { Text(p.name) },
                     )
                 }
@@ -609,29 +610,37 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
     }
 
     val pinned = cm.advisorFor(peer)
-    var provider by remember(peer) { mutableStateOf(pinned.first) }
-    // The free-text fallback's model field (only drawn when the endpoint answers no
-    // inventory at all), kept in step with the read until the user types.
+    // What the user TAPPED in this sheet. Distinct from the saved pin on purpose: a value
+    // the user just chose must never vanish under them (the escape hatch every picker here
+    // has), while a derived default or a stale pin must not reappear as if it were usable —
+    // that is the setting's whole point.
+    var chosen by remember(peer) { mutableStateOf("") }
+    // The free-text path's provider, seeded from the pin (a save that leaves it alone must
+    // not wipe the value) and only drawn when there is nothing to choose.
+    var typedProvider by remember(peer) { mutableStateOf(pinned.first) }
+    // The free-text fallback's model field (only drawn when there is nothing to choose),
+    // kept in step with the read until the user types.
     var parkedModel by remember(peer) { mutableStateOf(pinned.second) }
     var typed by remember(peer) { mutableStateOf(false) }
     val landed = cm.advisorFor(peer)
     LaunchedEffect(landed) {
-        if (!typed) { provider = landed.first; parkedModel = landed.second }
+        if (!typed) { typedProvider = landed.first; parkedModel = landed.second }
     }
 
     val inventory = cm.peerProviders[peer].orEmpty()
-    // Which provider's models to show: the pin's provider, else the one the endpoint is
-    // configured with, else the first it lists — so a fresh sheet opens on something.
-    val selected = provider.ifBlank {
-        inventory.firstOrNull { it.configured }?.id ?: inventory.firstOrNull()?.id.orEmpty()
+    // `configured` on an endpoint means "THIS box has the provider set up", so the app's
+    // setting applies unchanged. The empty `current` asks for the usable set only; the
+    // user's own pick is added below, never the pin or a fallback.
+    val usable = ConnectionManager.providerChoices(inventory, cm.showAllProviders.value, "")
+    // Which provider's models to show: what the user picked, else the pin IF it is usable
+    // here, else the first usable one. Never a provider the setting hides.
+    val selected = chosen.ifBlank {
+        landed.first.takeIf { it in usable } ?: usable.firstOrNull().orEmpty()
     }
     val models = inventory.firstOrNull { it.id == selected }?.models.orEmpty()
-    // The endpoint's inventory goes through the SAME filter as Main's: `configured` there
-    // means "this box has the provider set up", so the app's setting applies unchanged, and
-    // the pinned provider is always kept (grouse#49).
-    val visible = ConnectionManager.providerChoices(
-        inventory, cm.showAllProviders.value, selected).toSet()
-    val chipProviders = inventory.filter { it.id in visible }
+    val chipProviders = inventory.filter {
+        it.id in usable || (chosen.isNotBlank() && it.id == chosen)
+    }
     var showCustom by remember(peer) { mutableStateOf(false) }
 
     Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
@@ -684,7 +693,7 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
                     color = MaterialTheme.colorScheme.outline,
                     modifier = Modifier.padding(bottom = 8.dp))
                 OutlinedTextField(
-                    value = provider, onValueChange = { provider = it; typed = true },
+                    value = typedProvider, onValueChange = { typedProvider = it; typed = true },
                     singleLine = true, label = { Text("Provider (optional)") },
                     placeholder = { Text("e.g. openai") },
                     modifier = Modifier.fillMaxWidth(),
@@ -698,7 +707,7 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = {
-                    cm.setAdvisorFor(peer, provider.trim(), parkedModel.trim()); onDismiss()
+                    cm.setAdvisorFor(peer, typedProvider.trim(), parkedModel.trim()); onDismiss()
                 }) { Text("Save") }
             }
             else -> {
@@ -709,7 +718,7 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
                     chipProviders.forEach { p ->
                         FilterChip(
                             selected = p.id == selected,
-                            onClick = { provider = p.id; typed = true },
+                            onClick = { chosen = p.id },
                             // With `showAll` on, mark the ones this box cannot use yet;
                             // with it off they are already filtered out.
                             label = { Text(if (p.configured) p.name else "${p.name} (not set up)") },
