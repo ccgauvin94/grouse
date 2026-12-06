@@ -2422,8 +2422,11 @@ class ConnectionManager private constructor(context: Context) {
 /** The decision a row carries, if any: `meta.decision` written by `state_ask`. A
  *  server older than the field sends no `meta.decision`, which reads as an ordinary
  *  item rather than as a broken card. */
-private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decision? {
-    val d = (meta as? JsonObject)?.get("decision") as? JsonObject ?: return null
+private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision? {
+    // The DECISION object itself (the core lifts `meta.decision` to a top-level
+    // `decision`; tasks.rs slim drops the meta map as payload bulk). A row without one
+    // is an ordinary item.
+    val d = el as? JsonObject ?: return null
     val options = (d["options"] as? JsonArray)?.mapNotNull { el ->
         val o = el as? JsonObject ?: return@mapNotNull null
         val label = o["label"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -2469,7 +2472,9 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
                 firstSeen = o["first_seen"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 lastSeen = o["last_evidence"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 closedAt = o["closed_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                decision = decisionFrom(o["meta"]),
+                // `decision` is the core's projection of `meta.decision`; the meta
+                // lookup is the pre-projection fallback.
+                decision = decisionFrom(o["decision"] ?: (o["meta"] as? JsonObject)?.get("decision")),
             )
         }
     }
