@@ -706,7 +706,20 @@ fn slim(items: &mut Value) {
     let Value::Array(rows) = items else { return };
     for row in rows.iter_mut() {
         let Value::Object(map) = row else { continue };
+        // A decision (`meta.decision`, written by `state_ask`) is the one thing
+        // inside `meta` a row RENDERS: its options are the card's buttons. Lift it
+        // out before the projection drops `meta`, or the card reaches the client as
+        // an ordinary row with no way to answer it — which is exactly what happened
+        // until 2026-12-06 (both clients had the buttons wired to a field the core
+        // had already thrown away).
+        let decision = map
+            .get("meta")
+            .and_then(|m| m.get("decision"))
+            .cloned();
         map.retain(|k, _| KEPT_FIELDS.contains(&k.as_str()) || k == "thread");
+        if let Some(decision) = decision {
+            map.insert("decision".into(), decision);
+        }
         normalise_thread(map);
     }
 }
@@ -995,6 +1008,29 @@ mod tests {
         assert!(row.get("dedupe_key").is_none());
         assert!(row.get("sources").is_none());
         assert!(row.get("thread_id").is_none());
+    }
+
+    #[test]
+    fn a_decision_is_lifted_out_of_meta_before_meta_is_dropped() {
+        // `state_ask` writes the answerable options into `meta.decision`. The row's
+        // buttons come from it, so the projection must carry it — under its own key,
+        // since `meta` itself is dropped.
+        let raw = r#"[{"id":"itm_q","kind":"decision","state":"open","title":"Which way?",
+            "meta":{"decision":{"id":"itm_q","question":"Which way?",
+              "options":[{"id":"a","label":"Left","effect":"go left"},
+                         {"id":"b","label":"Right","effect":"go right"}],
+              "default":"a","state":"open"},"match":{"by":"nothing"}}}]"#;
+        let got: Value = serde_json::from_str(&envelope(
+            Ok(raw.to_string()),
+            Ok("[]".to_string()),
+            Ok("[]".to_string()),
+        ))
+        .unwrap();
+        let row = &got["open"][0];
+        assert_eq!(row["decision"]["question"], "Which way?");
+        assert_eq!(row["decision"]["options"][1]["label"], "Right");
+        assert_eq!(row["decision"]["options"][1]["effect"], "go right");
+        assert!(row.get("meta").is_none());
     }
 
     #[test]

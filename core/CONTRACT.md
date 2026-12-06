@@ -906,7 +906,9 @@ thing that keeps a roam session's context bar live at all.
 > on `GrouseUnstableListener`: `on_recipes`, `on_projects`, `on_skills`,
 > `on_tools`, `on_extensions`, `on_session_extensions`, `on_extension_catalog`,
 > `on_supported_models`,
-> `on_providers`, `on_config_value`, `on_export`, `on_session_probe`,
+> `on_providers` and its per-endpoint twin `on_peer_providers` (the answer to
+> `providers_list_for`; a separate callback so one endpoint's catalog never
+> repaints the shared pickers), `on_config_value`, `on_export`, `on_session_probe`,
 > `on_app_resource`, `on_tool_result`, and the dictation pair
 > `on_dictation_config` / `on_transcript` (+ the error/compaction/message
 > families). The fork wire shapes are intentionally NOT mirrored into typed

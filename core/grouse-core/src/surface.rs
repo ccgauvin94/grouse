@@ -411,6 +411,8 @@ pub static UNSTABLE_LISTENER_SIGNATURES: &[&str] = &[
     "on_config_value(key: String, value: String)",
     "on_supported_models(provider: String, models: String)",
     "on_providers(providers: String)",
+    // ABI 26: one endpoint's inventory, for the per-endpoint advisor picker (grouse#49).
+    "on_peer_providers(peer: String, providers: String)",
     "on_session_probe(session_id: String, updated_at: String, message_count: i64)",
     "on_context_report(session_id: String, report: String)",
     "on_tool_result(text: String, is_error: bool)",
@@ -493,7 +495,7 @@ mod tests {
             (ITEM_KINDS, 10),
             (LISTENER_EVENTS, 24),
             (LISTENER_SIGNATURES, 24),
-            (UNSTABLE_LISTENER_SIGNATURES, 24),
+            (UNSTABLE_LISTENER_SIGNATURES, 25),
         ] {
             assert_eq!(group.len(), n, "{} changed size: {:?}", group.len(), group);
         }

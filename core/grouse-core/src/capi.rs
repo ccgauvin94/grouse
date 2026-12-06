@@ -115,7 +115,16 @@ use crate::{
 /// answer is uniffi-only, so the desktop declares the symbol but ignores it.
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
 /// to 25 with the declaration.
-pub const GROUSE_ABI_VERSION: u32 = 25;
+///
+/// 26: `on_peer_providers` — the LISTENER SLOT that carries that answer, so the desktop
+/// can build a real per-endpoint advisor picker instead of typing provider/model blind
+/// (grouse#49's desktop half). Appended at the end of the table like every other slot,
+/// so earlier offsets are unchanged; the ABI bump is because a table built against 25
+/// has no such field and the core would write past it.
+/// COORDINATOR: bump `kExpectedAbiVersion` to 26 and add the trailing field to
+/// `GrouseCoreListener` in `clients/desktop/src/corebridge.h` (no new symbol: the
+/// request half, `grouse_unstable_providers_list_for`, already exists).
+pub const GROUSE_ABI_VERSION: u32 = 26;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -381,6 +390,14 @@ pub struct GrouseCoreListener {
     /// schema_json)`. Appended at the END; ABI 20.
     pub on_elicitation_request:
         Option<extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_char)>,
+    /// ONE endpoint's provider inventory: `(peer, entries_json)`, the answer to
+    /// `grouse_unstable_providers_list_for`. A separate slot from `on_providers`
+    /// because the main inventory drives shared screens: filing a peer's answer
+    /// there would repaint them with another box's catalog. `peer` is the bare
+    /// roam label (`""` = Main, which only happens if a caller asks for Main).
+    /// Appended at the END; ABI 26.
+    pub on_peer_providers:
+        Option<extern "C" fn(*mut c_void, *const c_char, *const c_char)>,
 }
 
 /// Bridges the core's typed listener traits to the installed C table. The raw
@@ -802,9 +819,11 @@ impl GrouseUnstableListener for CoreCallbackForwarder {
     fn on_providers(&self, providers: String) {
         unsafe { cb_str1(table_fn!(self, on_providers), self.user_data, &providers) };
     }
-    /// No C slot: the desktop has no per-endpoint settings surface (the endpoint pages
-    /// exist only on Android), and the main inventory keeps its existing callback.
-    fn on_peer_providers(&self, _peer: String, _providers: String) {}
+    /// The desktop's per-endpoint advisor picker (grouse#49) reads this. Its own slot,
+    /// never `on_providers`: the main inventory is what the shared pickers show.
+    fn on_peer_providers(&self, peer: String, providers: String) {
+        unsafe { cb_str2(table_fn!(self, on_peer_providers), self.user_data, &peer, &providers) };
+    }
     fn on_session_probe(&self, session_id: String, updated_at: String, message_count: i64) {
         unsafe { cb_str2_i64(table_fn!(self, on_session_probe), self.user_data, &session_id, &updated_at, message_count) };
     }
@@ -2261,10 +2280,11 @@ mod capi_tests {
     mod listener_slots {
         use super::*;
 
-        /// ABI 20's table has 50 entries. The literal below is exhaustive, so
-        /// adding a slot breaks this test at compile time; this catches the
-        /// other direction (a case that never got written).
-        const SLOT_COUNT: usize = 50;
+        /// The table's entry count (51 since ABI 26 added `on_peer_providers`).
+        /// The literal below is exhaustive, so adding a slot breaks this test at
+        /// compile time; this catches the other direction (a case that never got
+        /// written).
+        const SLOT_COUNT: usize = 51;
 
         #[derive(Clone, Copy)]
         enum Payload {
@@ -2612,6 +2632,11 @@ mod capi_tests {
                 check: |e, n| expect(e, n, &[Payload::Json("main"),
                     Payload::Text("req_slot_on_elicitation_request"),
                     Payload::Json("slot_on_elicitation_request")]) },
+            SlotCase { name: "on_peer_providers", fire: |l, _, _|
+                GrouseUnstableListener::on_peer_providers(l, "peer".into(),
+                    r#"{"marker":"slot_on_peer_providers"}"#.into()),
+                check: |e, n| expect(e, n, &[Payload::Text("peer"),
+                    Payload::Json("slot_on_peer_providers")]) },
         ];
 
         #[test]
@@ -2672,6 +2697,7 @@ mod capi_tests {
                 on_session_opened: Some(rec_1),
                 on_recipe_params_request: Some(rec_3),
                 on_elicitation_request: Some(rec_3),
+                on_peer_providers: Some(rec_2),
             };
             assert_eq!(CASES.len(), SLOT_COUNT, "every ABI slot needs a case");
             let forwarder = CoreCallbackForwarder { table: &table, user_data };
