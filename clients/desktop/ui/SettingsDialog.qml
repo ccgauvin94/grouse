@@ -1,5 +1,7 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Controls as Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
@@ -41,6 +43,7 @@ Controls.Dialog {
         portField.text = Mgr.port
         tlsBox.checked = Mgr.useTls
         insecureTlsBox.checked = Mgr.acceptInvalidCerts
+        caCertField.text = Mgr.caCertPath
         keyField.text = Mgr.secretKey
         cwdField.text = Mgr.workingDir
         autoBox.checked = Mgr.autoConnectEnabled
@@ -67,6 +70,7 @@ Controls.Dialog {
         Mgr.port = portField.text
         Mgr.useTls = tlsBox.checked
         Mgr.acceptInvalidCerts = insecureTlsBox.checked
+        Mgr.caCertPath = caCertField.text.trim()
         Mgr.secretKey = keyField.text
         Mgr.workingDir = cwdField.text
         Mgr.autoConnectEnabled = autoBox.checked
@@ -118,27 +122,7 @@ Controls.Dialog {
     }
 
     function openAdvisorEditor() {
-        advisorProviderField.text = advisorProviderValue
-        advisorModelField.text = advisorModelValue
-        advisorDialog.open()
-    }
-
-    function saveAdvisor() {
-        const model = advisorModelField.text.trim()
-        if (!model.length)
-            return
-        Mgr.setGooseConfig("GROUSE_ADVISOR_MODEL", model, false)
-        const provider = advisorProviderField.text.trim()
-        // A blank provider is a DELETE, not an empty write: an empty string would
-        // pin the provider to nothing instead of letting the server pick one.
-        if (!provider.length)
-            Mgr.removeGooseConfig("GROUSE_ADVISOR_PROVIDER", false)
-        else
-            Mgr.setGooseConfig("GROUSE_ADVISOR_PROVIDER", provider, false)
-        // Confirm by re-reading both: the row above has to show the server's
-        // answer, not what was just typed.
-        refreshAdvisorConfig()
-        advisorDialog.close()
+        advisorModelDialog.open()
     }
 
     function clearAdvisor() {
@@ -301,6 +285,21 @@ Controls.Dialog {
 
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     Kirigami.FormData.label: ""
+                }
+                // A private CA (the phone's PEM field; here a file, because a
+                // certificate is a file on a Linux desktop). Read at connect time.
+                RowLayout {
+                    Layout.fillWidth: true
+                    Kirigami.FormData.label: qsTr("Private CA:")
+                    Controls.TextField {
+                        id: caCertField
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("PEM file (optional)")
+                    }
+                    Controls.Button {
+                        text: qsTr("Browse…")
+                        onClicked: caCertDialog.open()
+                    }
                 }
                 Controls.TextField {
                     id: keyField
@@ -467,7 +466,7 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
-                    text: qsTr("Runs one extra model call after each dev turn and posts a note above the composer.")
+                    text: qsTr("One extra model call per dev turn; its notes land in the transcript.")
                 }
                 // Which model the advisor asks. Server-owned, so it stays editable
                 // even while this client's toggle is off: it is one setting shared
@@ -530,48 +529,24 @@ Controls.Dialog {
         }
     }
 
-    // Two fields, nothing else: the provider is optional (blank = whatever
-    // provider serves the chat's model) and the model is required — "no model"
-    // is the Clear button's job, not an empty field's.
-    Controls.Dialog {
-        id: advisorDialog
-        title: qsTr("Advisor model")
-        modal: true
-        closePolicy: Controls.Popup.CloseOnEscape
-        // A Popup is not an Item, so `Window.window` on it is invalid (see the
-        // note on maxDialogHeight). The attached property goes on the parent
-        // Item instead — this dialog's parent is the SettingsDialog popup, whose
-        // own parent is the window's contentItem.
-        width: Math.min(Kirigami.Units.gridUnit * 30,
-                        dialog.parent && dialog.parent.Window.window
-                            ? dialog.parent.Window.window.width * 0.9
-                            : Kirigami.Units.gridUnit * 30)
+    // Picking the CA file: QML's own dialog, so the path is a real file the user can
+    // see (no typing a path from memory).
+    FileDialog {
+        id: caCertDialog
+        title: qsTr("Choose a CA certificate")
+        nameFilters: [qsTr("Certificates (*.pem *.crt *.cer)"), qsTr("All files (*)")]
+        // toLocalFile() decodes: stripping "file://" by hand leaves %20 in any path
+        // with a space (the export dialog's lesson).
+        onAccepted: caCertField.text = selectedFile.toLocalFile()
+    }
 
-        Kirigami.FormLayout {
-            Controls.TextField {
-                id: advisorProviderField
-                placeholderText: qsTr("Optional — same provider as the chat")
-                Kirigami.FormData.label: qsTr("Provider:")
-            }
-            Controls.TextField {
-                id: advisorModelField
-                placeholderText: qsTr("Model name")
-                Kirigami.FormData.label: qsTr("Model:")
-            }
-        }
-
-        footer: RowLayout {
-            spacing: Kirigami.Units.smallSpacing
-            Item { Layout.fillWidth: true }
-            Controls.Button {
-                text: qsTr("Cancel")
-                onClicked: advisorDialog.close()
-            }
-            Controls.Button {
-                text: qsTr("Save")
-                enabled: advisorModelField.text.trim().length > 0
-                onClicked: dialog.saveAdvisor()
-            }
-        }
+    // The list-first advisor picker (grouse#49), the same sheet the roam endpoint's
+    // row opens: provider chips over THIS server's inventory, then its models. It
+    // writes the keys (and "Server default" deletes them), so there is no Save here.
+    AdvisorModelDialog {
+        id: advisorModelDialog
+        parent: Overlay.overlay
+        inventory: Mgr.providerInventory
+        onClosed: dialog.refreshAdvisorConfig()
     }
 }

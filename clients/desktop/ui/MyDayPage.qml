@@ -328,6 +328,11 @@ Kirigami.Page {
         id: card
         property var row: ({})
         property bool snoozed: false
+        /// The row's answerable decision, or null (see src/myday.cpp itemRow).
+        readonly property var decision: card.row.decision !== undefined
+                                        && card.row.decision !== null
+                                        && card.row.decision.options !== undefined
+                                        ? card.row.decision : null
         Layout.fillWidth: true
         implicitHeight: cardCol.implicitHeight + Theme.spacing.s2
         radius: Theme.radius.md
@@ -381,10 +386,30 @@ Kirigami.Page {
                 font.pixelSize: Math.max(10, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.8))
                 renderType: Text.NativeRendering
             }
+            // A DECISION is answered by its options, not by "Done": the choice IS
+            // the action, and the label is the server's own (grouse's My Day parity
+            // with the phone). An ordinary row keeps the close/snooze trio.
             RowLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignRight
                 spacing: Theme.spacing.half
+                visible: card.decision !== null && card.decision.state === "open"
+                Repeater {
+                    model: card.decision ? card.decision.options : []
+                    delegate: Controls.Button {
+                        text: modelData.label
+                        flat: true
+                        onClicked: Mgr.answerDecision(card.row.id, modelData.id)
+                        Controls.ToolTip.visible: hovered
+                        Controls.ToolTip.text: modelData.effect
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.spacing.half
+                visible: card.decision === null || card.decision.state !== "open"
                 Controls.Button {
                     text: qsTr("Done")
                     flat: true

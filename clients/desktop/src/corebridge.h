@@ -401,5 +401,9 @@ struct GrouseCoreListener {
     // their offsets and are no longer fired by the core.
     void (*on_recipe_params_request)(void *, const char *, const char *, const char *);
     void (*on_elicitation_request)(void *, const char *, const char *, const char *);
+    // ONE endpoint's provider inventory: (peer label, entries JSON), the answer to
+    // grouse_unstable_providers_list_for. Its own slot, never on_providers, so a
+    // peer's answer cannot repaint the shared pickers. Appended at the END; ABI 26.
+    void (*on_peer_providers)(void *, const char *, const char *);
 };
 }

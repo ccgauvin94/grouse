@@ -38,6 +38,32 @@ QVariantMap itemRow(const QJsonObject &o)
     m["firstSeen"] = str(o, "first_seen");
     m["lastSeen"] = str(o, "last_evidence");
     m["closedAt"] = str(o, "closed_at");
+    // An answerable decision (assistant-state `meta.decision`, lifted to a top-level
+    // `decision` by the core's projection). Its OPTIONS are the row's actions: the
+    // choice is the answer, so a card carrying one must not offer Done/Snooze/Not real.
+    // `meta` itself never reaches a client (payload bulk), so this is the only path.
+    if (o.contains(QLatin1String("decision"))) {
+        const QJsonObject d = o.value(QLatin1String("decision")).toObject();
+        QVariantList options;
+        for (const auto &el : d.value(QLatin1String("options")).toArray()) {
+            const QJsonObject oo = el.toObject();
+            const QString label = oo.value(QLatin1String("label")).toString();
+            if (label.isEmpty())
+                continue;   // an option with no label cannot be tapped
+            options << QVariantMap{{"id", oo.value(QLatin1String("id")).toString()},
+                                   {"label", label},
+                                   {"effect", oo.value(QLatin1String("effect")).toString()}};
+        }
+        if (!options.isEmpty()) {
+            m["decision"] = QVariantMap{
+                {"id", d.value(QLatin1String("id")).toString()},
+                {"question", d.value(QLatin1String("question")).toString()},
+                {"options", options},
+                {"default", d.value(QLatin1String("default")).toString()},
+                {"state", d.value(QLatin1String("state")).toString(QLatin1String("open"))},
+            };
+        }
+    }
     return m;
 }
 

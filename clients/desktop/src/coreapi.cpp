@@ -235,7 +235,20 @@ QString CoreApi::serverConfigJson(Manager &manager)
     // User-controlled: self-signed tailnet hosts need an explicit opt-out from
     // WebPKI verification, but trust-all must not be a hidden constant.
     o["accept_invalid_certs"] = manager.acceptInvalidCerts();
-    o["ca_cert_pem"] = QJsonValue::Null;
+    // A private CA, read from the file the user chose (empty/unreadable = none, so a
+    // deleted file degrades to "verify against the system roots" rather than to
+    // trust-all). The phone takes the PEM text itself; a Linux desktop has the file.
+    const QString caPath = manager.caCertPath().trimmed();
+    if (caPath.isEmpty()) {
+        o["ca_cert_pem"] = QJsonValue::Null;
+    } else {
+        QFile ca(QDir::homePath() + QStringLiteral("/") + caPath);
+        if (!ca.exists())
+            ca.setFileName(caPath);
+        const QByteArray pem = ca.open(QIODevice::ReadOnly) ? ca.readAll() : QByteArray();
+        o["ca_cert_pem"] = pem.trimmed().isEmpty() ? QJsonValue::Null
+                                                   : QJsonValue(QString::fromUtf8(pem));
+    }
     o["cwd"] = manager.workingDir();
     o["auto_connect"] = true;
     o["client_id"] = QStringLiteral("grouse-desktop");

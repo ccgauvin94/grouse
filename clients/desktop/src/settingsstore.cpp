@@ -34,6 +34,14 @@ bool SettingsStore::assistantStack() const { return m_store.value(QStringLiteral
 bool SettingsStore::advisor() const { return m_store.value(QStringLiteral("advisor"), false).toBool(); }
 bool SettingsStore::debugTools() const { return m_store.value(QStringLiteral("debug_tools"), false).toBool(); }
 QString SettingsStore::workingDir() const { return m_store.value(QStringLiteral("cwd"), QString()).toString(); }
+QString SettingsStore::caCertPath() const { return m_store.value(QStringLiteral("ca_cert_path"), QString()).toString(); }
+void SettingsStore::setCaCertPath(const QString &v)
+{
+    if (caCertPath() == v)
+        return;
+    m_store.setValue(QStringLiteral("ca_cert_path"), v);
+    emit m_manager.settingsChanged();
+}
 bool SettingsStore::roamEnabled() const { return m_store.value(QStringLiteral("roam_enabled"), false).toBool(); }
 
 void SettingsStore::setHost(const QString &v)
@@ -184,6 +192,30 @@ void SettingsStore::setToolCatalogs(const QByteArray &json)
 {
     m_store.setValue(QStringLiteral("tool_catalogs"), QString::fromUtf8(json));
 }
+QStringList SettingsStore::visionOkModels() const
+{
+    return m_store.value(QStringLiteral("vision_ok_models")).toStringList();
+}
+bool SettingsStore::visionOk(const QString &model) const
+{
+    // Case-insensitive so a server that changes the id's case does not re-ask.
+    const QString want = model.trimmed().toLower();
+    for (const QString &m : visionOkModels())
+        if (m.trimmed().toLower() == want && !want.isEmpty())
+            return true;
+    return false;
+}
+void SettingsStore::setVisionOk(const QString &model)
+{
+    const QString m = model.trimmed();
+    if (m.isEmpty() || visionOk(m))
+        return;
+    QStringList models = visionOkModels();
+    models << m;
+    m_store.setValue(QStringLiteral("vision_ok_models"), models);
+    emit m_manager.settingsChanged();
+}
+
 QVariantMap SettingsStore::cardPinsFor(const QString &sessionId) const
 {
     return m_store.value(QStringLiteral("pinned_apps")).toMap().value(sessionId).toMap();

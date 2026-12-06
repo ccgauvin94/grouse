@@ -17,6 +17,46 @@ All notable changes to Grouse are recorded here. The format is based on
   snapshot that can predate the notification reporting the turn we hold.
 
 
+### Added — the desktop catches up with the phone
+
+Every item the phone gained above now exists on the desktop, and the C ABI grew to
+carry the one thing it was missing:
+
+- **The model picker is list-first** (`ui/ModelPickerDialog.qml`): one button on the
+  composer strip (and on the landing page) opens provider chips, a model search and a
+  checked model row, with thinking effort as a segmented row. The stacked
+  provider/model/effort combos are gone.
+- **The advisor's model is chosen the same way**, globally in Settings → Dev and **per
+  roam endpoint** (a gear on that endpoint's sidebar header). The pin is that server's
+  config, never this client's, so an endpoint's picker reads and writes THE ENDPOINT
+  (`config_read_for/upsert_for/remove_for`).
+- **`on_peer_providers` is now a C ABI slot (ABI 26)**, so the desktop can list an
+  endpoint's own providers and models instead of typing a provider/model blind. The
+  request half (`grouse_unstable_providers_list_for`) already existed; only the answer
+  had nowhere to land.
+- **New chat is one row with a Dev switch**, not a two-item dropdown: a plain chat is
+  the default and costs one click, and the label says which chat the row will make.
+- **A steered message keeps its card**, labelled "steering…" with a spinner, until the
+  text lands in the transcript or the turn ends and it reverts to the queue.
+- **Send clears the composer first**, then runs the (blocking, image-rescaling) core call
+  on the core worker, so a slow send cannot be mistaken for an unsubmitted one.
+- **A chat whose project is missing from the list falls under CHATS** instead of under a
+  header named after a raw id (only once the project list is known, so a reconnect does
+  not shuffle filed chats for a moment).
+- **Answerable decision cards on My Day.** The card's options are its actions; the
+  desktop draws them exactly as the phone does. This also fixed the CORE half: the
+  projection dropped `meta` (payload bulk) and with it `meta.decision`, so the phone's
+  buttons had been wired to a field that never arrived. The decision is now lifted to a
+  top-level `decision` before `meta` is dropped.
+- **Drawer search.** Filter the session tree by title or snippet (Ctrl+F); groups with no
+  match disappear and collapse is ignored while a filter is set.
+- **A private CA**, chosen as a PEM file, handed to the core as `ca_cert_pem` — the
+  phone's field, in the desktop's idiom. An empty or unreadable file degrades to normal
+  WebPKI verification, never to trust-all.
+- **The vision pre-check before sending photos**, with "this model reads images — don't
+  ask again" remembered per model. Sending an image to a model that cannot read it hangs
+  the turn (LocalAI without an mmproj), and the name heuristic is only a guess.
+
 ### Fixed — a server-global question is asked of the server, not the chat
 
 - **Projects no longer vanish from the drawer when a roam chat is open.** The catalog RPCs

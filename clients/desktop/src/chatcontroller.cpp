@@ -921,36 +921,57 @@ void ChatController::dispatchSend(const QString &text, const QVariantList &block
         if (!m_currentSessionId.isEmpty())
             m_inFlight.insert(m_currentSessionId);
         emit m_manager.promptingChanged();
-        char *err = nullptr;
+        // The send is a BLOCKING core intent and belongs on the core worker, never the
+        // UI thread: outbound images are rescaled inside the call, so a multi-photo
+        // message used to freeze the window until it returned — which is exactly how
+        // the second tap on Submit landed on the new Stop button (grouse#53). Prompt
+        // state and the composer are already updated and repainted by the time this
+        // runs; the row itself is the core's echo.
         const QByteArray prompt = promptJson(text, blocks).toUtf8();
         const QByteArray expect = expectJson.toUtf8();
-        if (files.isEmpty()) {
-            m_bridge->api().grouse_send_prompt(
-                m_bridge->handle(), prompt.constData(),
-                expectJson.isEmpty() ? nullptr : expect.constData(), &err);
-        } else if (m_bridge->api().grouse_send_prompt_with_paths) {
+        QByteArray paths;
+        if (!files.isEmpty()) {
             QJsonArray arr;
             for (const QString &path : files)
                 arr.append(path);
-            const QByteArray paths =
-                QJsonDocument(arr).toJson(QJsonDocument::Compact);
-            m_bridge->api().grouse_send_prompt_with_paths(
-                m_bridge->handle(), prompt.constData(), paths.constData(),
-                expectJson.isEmpty() ? nullptr : expect.constData(), &err);
-        } else {
-            // An older libgrouse_core: say so rather than silently dropping the
-            // attachment, which is the bug this whole path exists to remove.
-            m_bridge->api().grouse_send_prompt(
-                m_bridge->handle(), prompt.constData(),
-                expectJson.isEmpty() ? nullptr : expect.constData(), &err);
-            if (!err)
-                onError(QStringLiteral("this core cannot attach files "
-                                       "(grouse_send_prompt_with_paths missing)"), false);
+            paths = QJsonDocument(arr).toJson(QJsonDocument::Compact);
         }
-        if (err) {
-            onError(QString::fromUtf8(err), false);
-            m_bridge->api().grouse_string_free(err);
-        }
+        // Copy the ABI table and the handle first: the worker must not read m_bridge,
+        // which the UI thread owns (the same rule every other runOnCore caller follows).
+        const CoreBridge::AimsApi api = m_bridge->api();
+        void *h = m_bridge->handle();
+        runOnCore([this, api, h, prompt, expect, paths] {
+            char *err = nullptr;
+            if (paths.isEmpty()) {
+                api.grouse_send_prompt(
+                    h, prompt.constData(),
+                    expect.isEmpty() ? nullptr : expect.constData(), &err);
+            } else if (api.grouse_send_prompt_with_paths) {
+                api.grouse_send_prompt_with_paths(
+                    h, prompt.constData(), paths.constData(),
+                    expect.isEmpty() ? nullptr : expect.constData(), &err);
+            } else {
+                // An older libgrouse_core: say so rather than silently dropping the
+                // attachment, which is the bug this whole path exists to remove.
+                api.grouse_send_prompt(
+                    h, prompt.constData(),
+                    expect.isEmpty() ? nullptr : expect.constData(), &err);
+                if (!err) {
+                    QMetaObject::invokeMethod(this, [this] {
+                        onError(QStringLiteral("this core cannot attach files "
+                                               "(grouse_send_prompt_with_paths missing)"), false);
+                    }, Qt::QueuedConnection);
+                }
+            }
+            if (err) {
+                const QString message = QString::fromUtf8(err);
+                api.grouse_string_free(err);
+                // Back onto the UI thread: onError touches state QML reads.
+                QMetaObject::invokeMethod(this, [this, message] {
+                    onError(message, false);
+                }, Qt::QueuedConnection);
+            }
+        });
     } else {
         // A turn is running on THIS chat (or there is no session bound yet): the message
         // is PARKED, never steered. A steer REDIRECTS the reply being written, so it has
@@ -1036,7 +1057,8 @@ QVariant ChatController::queuedSends() const
             continue;
         out << QVariantMap{{"id", p.id},
                            {"text", p.text},
-                           {"attachments", p.images.size()}};
+                           {"attachments", p.images.size()},
+                           {"steering", p.steering}};
     }
     return out;
 }
@@ -1046,33 +1068,82 @@ void ChatController::steerQueued(int id)
     if (!m_bridge || !m_bridge->isAvailable() || m_activeRunId.isEmpty())
         return;
     for (int i = 0; i < m_pendingQueue.size(); ++i) {
-        const PendingSend &p = m_pendingQueue.at(i);
+        PendingSend &p = m_pendingQueue[i];
         if (p.id != id || (!p.sessionId.isEmpty() && p.sessionId != m_currentSessionId))
             continue;
+        // A second tap must not steer the same text twice.
+        if (p.steering)
+            return;
         // A steer carries text only. Sending the text and dropping the images would lose
         // input silently, so an attachment-carrying message keeps waiting instead.
         if (p.text.trimmed().isEmpty() || !p.images.isEmpty())
             return;
-        const QString text = p.text;
-        m_pendingQueue.removeAt(i);
+        // The row STAYS (flagged, not removed) until the core proves the steer landed or
+        // the turn ends and it reverts — grouse#54. See PendingSend::steering.
+        p.steering = true;
         emit m_manager.queuedChanged();
         m_prompting = true;
         m_promptingSessionId = m_currentSessionId;
         if (!m_currentSessionId.isEmpty())
             m_inFlight.insert(m_currentSessionId);
         emit m_manager.promptingChanged();
-        const QByteArray t = text.toUtf8();
+        const QByteArray t = p.text.toUtf8();
         const QByteArray r = m_activeRunId.toUtf8();
-        m_bridge->api().grouse_unstable_steer(m_bridge->handle(), t.constData(), r.constData());
+        const CoreBridge::AimsApi api = m_bridge->api();
+        void *h = m_bridge->handle();
+        runOnCore([api, h, t, r] {
+            api.grouse_unstable_steer(h, t.constData(), r.constData());
+        });
         return;
     }
+}
+
+void ChatController::confirmSteers(const QString &text)
+{
+    const QString want = text.trimmed();
+    if (want.isEmpty())
+        return;
+    bool changed = false;
+    for (int i = m_pendingQueue.size() - 1; i >= 0; --i) {
+        const PendingSend &p = m_pendingQueue.at(i);
+        if (!p.steering || p.text.trimmed() != want)
+            continue;
+        // Only a steer of the chat ON SCREEN can be confirmed by a row that landed
+        // there; a background chat's card waits for its own turn.
+        if (!p.sessionId.isEmpty() && p.sessionId != m_currentSessionId)
+            continue;
+        m_pendingQueue.removeAt(i);
+        changed = true;
+    }
+    if (changed)
+        emit m_manager.queuedChanged();
+}
+
+void ChatController::revertSteers(const QString &sessionId)
+{
+    bool changed = false;
+    for (PendingSend &p : m_pendingQueue) {
+        if (!p.steering)
+            continue;
+        if (!sessionId.isEmpty() && !p.sessionId.isEmpty() && p.sessionId != sessionId)
+            continue;
+        p.steering = false;
+        changed = true;
+    }
+    if (changed)
+        emit m_manager.queuedChanged();
 }
 
 void ChatController::cancelQueued(int id)
 {
     for (int i = 0; i < m_pendingQueue.size(); ++i) {
-        if (m_pendingQueue.at(i).id != id)
+        const PendingSend &p = m_pendingQueue.at(i);
+        if (p.id != id)
             continue;
+        // A steering row is already in the running turn; discarding the card would
+        // not unsend it, so the ✕ is disabled for one (the view matches this).
+        if (p.steering)
+            return;
         m_pendingQueue.removeAt(i);
         emit m_manager.queuedChanged();
         return;
@@ -1100,8 +1171,12 @@ void ChatController::flushQueue()
     // an entry with no session yet adopts this one, which is where it goes anyway.
     int idx = -1;
     for (int i = 0; i < m_pendingQueue.size(); ++i) {
-        const QString &sid = m_pendingQueue.at(i).sessionId;
-        if (sid.isEmpty() || sid == m_currentSessionId) {
+        const PendingSend &q = m_pendingQueue.at(i);
+        // A steering row is already in the running turn: dispatching it again would
+        // send the text twice.
+        if (q.steering)
+            continue;
+        if (q.sessionId.isEmpty() || q.sessionId == m_currentSessionId) {
             idx = i;
             break;
         }
@@ -1481,6 +1556,10 @@ void ChatController::onRunEnded(const QString &sessionId, const QString &stopRea
     // Every completion clears ITS chat; only the chat on screen owns the UI state.
     m_inFlight.remove(sessionId);
     m_activeRunIds.remove(sessionId);
+    // A steer this turn never confirmed goes back to being an ordinary queued send:
+    // the server ended the turn without echoing its text, so it was not applied. It
+    // must not sit on a spinner for a turn that is over (grouse#54).
+    revertSteers(sessionId);
     if (!sessionId.isEmpty() && sessionId != m_currentSessionId)
         return;
     m_prompting = false;

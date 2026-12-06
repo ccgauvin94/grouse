@@ -435,6 +435,14 @@ void Manager::syncRunSummariesToCore()
         return;
     m_bridge->api().grouse_set_run_summaries(m_bridge->handle(), runSummaries() ? 1 : 0);
 }
+QString Manager::caCertPath() const
+{
+    return m_settings.caCertPath();
+}
+void Manager::setCaCertPath(const QString &v)
+{
+    m_settings.setCaCertPath(v);
+}
 void Manager::setWorkingDir(const QString &v)
 {
     m_settings.setWorkingDir(v);
@@ -2102,6 +2110,20 @@ void Manager::reactTask(const QString &id, const QString &reaction)
     m_bridge->api().grouse_task_react(m_bridge->handle(), i.constData(), r.constData());
 }
 
+void Manager::answerDecision(const QString &id, const QString &option)
+{
+    if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_decision_answer
+        || id.isEmpty() || option.isEmpty())
+        return;
+    const QByteArray i = id.toUtf8();
+    const QByteArray o = option.toUtf8();
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([api, h, i, o] {
+        api.grouse_decision_answer(h, i.constData(), o.constData());
+    });
+}
+
 void Manager::coreOnFile(const QString &json)
 {
     m_transcript.applyFile(json);
@@ -2484,6 +2506,21 @@ void Manager::coreOnConfigValue(const QString &key, const QString &value)
     const QString bare = secretReply ? key.mid(kSecretConfigPrefix.size())
                           : plainReply ? key.mid(kPlainConfigPrefix.size())
                                        : key;
+    // A per-endpoint read in flight owns this reply. `read_for` answers on the same
+    // callback with no peer in the payload, so the marker set by readPeerConfig is the
+    // only thing that can attribute it — and filing it globally would make a peer's
+    // advisor pin look like this server's.
+    if (!m_pendingPeerConfigRead.isEmpty() && m_pendingPeerConfigKeys.contains(bare)) {
+        m_pendingPeerConfigKeys.remove(bare);
+        // A secret read from an endpoint is masked here too: nothing in QML may hold a
+        // secret the user did not just type (the same rule as the global map).
+        m_peerConfig[m_pendingPeerConfigRead][bare] =
+            secretReply ? secretConfigMask() : value;
+        if (m_pendingPeerConfigKeys.isEmpty())
+            m_pendingPeerConfigRead.clear();
+        emit peerConfigChanged();
+        return;
+    }
     if (secretReply)
         m_gooseSecretKeys.insert(bare);
     if (secretReply) {
@@ -2511,7 +2548,139 @@ QStringList Manager::configuredProvidersFromJson(const QString &json)
 }
 void Manager::coreOnProviders(const QString &json)
 {
+    // The catalog first: it owns the configured-ids list the pickers filter on, so a
+    // `providersChanged` emitted before it would let a binding read the NEW inventory
+    // against the OLD list for one evaluation.
     m_catalog.onProviders(json);
+    const QVariantList rows = providerInventoryFromJson(json);
+    if (!rows.isEmpty() || m_providerInventory.isEmpty()) {
+        m_providerInventory = rows;
+        emit providersChanged();
+    }
+}
+
+QVariantList Manager::providerInventoryFromJson(const QString &json)
+{
+    // Mirrors the Android client's parseProviders: `providerId` is the id that goes
+    // into GOOSE_PROVIDER, `providerName` is display only, and a model entry's `id` is
+    // what goes into GOOSE_MODEL (`name` is a display string — writing it would set a
+    // model the server cannot resolve). An entry with no id is skipped; missing
+    // `hasCredentials` degrades to `configured`, for an older core.
+    QVariantList rows;
+    for (const auto &el : parseArr(json)) {
+        const QJsonObject o = el.toObject();
+        const QString id = o.value("providerId").toString();
+        if (id.isEmpty())
+            continue;
+        QStringList models;
+        for (const auto &m : o.value("models").toArray()) {
+            const QJsonObject mo = m.toObject();
+            const QString mid = mo.value("id").toString().isEmpty()
+                                    ? mo.value("name").toString()
+                                    : mo.value("id").toString();
+            if (!mid.isEmpty())
+                models << mid;
+        }
+        rows << QVariantMap{
+            {"id", id},
+            {"name", o.value("providerName").toString().isEmpty()
+                         ? id : o.value("providerName").toString()},
+            {"configured", o.value("configured").toBool()},
+            {"hasCredentials", o.contains("hasCredentials")
+                                   ? o.value("hasCredentials").toBool() : true},
+            {"models", models},
+        };
+    }
+    return rows;
+}
+
+void Manager::coreOnPeerProviders(const QString &peer, const QString &json)
+{
+    if (peer.trimmed().isEmpty())
+        return;
+    m_peerProviders[peer.trimmed()] = providerInventoryFromJson(json);
+    emit peerProvidersChanged();
+}
+
+QVariantList Manager::peerProviderInventory(const QString &peer) const
+{
+    return m_peerProviders.value(peer.trimmed());
+}
+
+void Manager::refreshPeerProviders(const QString &peer)
+{
+    if (peer.trimmed().isEmpty() || !m_bridge || !m_bridge->isAvailable()
+        || !m_bridge->api().grouse_unstable_providers_list_for)
+        return;
+    const QByteArray label = peer.trimmed().toUtf8();
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([api, h, label] {
+        api.grouse_unstable_providers_list_for(h, label.constData());
+    });
+}
+
+void Manager::readPeerConfig(const QString &peer, const QString &key, bool isSecret)
+{
+    if (peer.trimmed().isEmpty() || key.isEmpty() || !m_bridge || !m_bridge->isAvailable())
+        return;
+    // Arm BEFORE the call: a reply cannot then land unattributed, and an offline
+    // endpoint answers on_error (which clears the marker) instead of a value.
+    m_pendingPeerConfigRead = peer.trimmed();
+    m_pendingPeerConfigKeys.insert(key);
+    const QByteArray label = m_pendingPeerConfigRead.toUtf8();
+    const QByteArray k = key.toUtf8();
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([api, h, label, k, isSecret] {
+        api.grouse_unstable_config_read_for(h, label.constData(), k.constData(),
+                                            isSecret ? 1 : 0);
+    });
+}
+
+void Manager::setPeerConfig(const QString &peer, const QString &key, const QString &value,
+                            bool isSecret)
+{
+    if (peer.trimmed().isEmpty() || key.isEmpty() || !m_bridge || !m_bridge->isAvailable())
+        return;
+    // Optimistic, like the global row: the write is confirmed by a re-read.
+    m_peerConfig[peer.trimmed()][key] = value;
+    emit peerConfigChanged();
+    const QByteArray label = peer.trimmed().toUtf8();
+    const QByteArray k = key.toUtf8();
+    const QByteArray v = value.toUtf8();
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([api, h, label, k, v, isSecret] {
+        api.grouse_unstable_config_upsert_for(h, label.constData(), k.constData(),
+                                              v.constData(), isSecret ? 1 : 0);
+    });
+}
+
+void Manager::removePeerConfig(const QString &peer, const QString &key, bool isSecret)
+{
+    if (peer.trimmed().isEmpty() || key.isEmpty() || !m_bridge || !m_bridge->isAvailable())
+        return;
+    m_peerConfig[peer.trimmed()].remove(key);
+    emit peerConfigChanged();
+    const QByteArray label = peer.trimmed().toUtf8();
+    const QByteArray k = key.toUtf8();
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([api, h, label, k, isSecret] {
+        api.grouse_unstable_config_remove_for(h, label.constData(), k.constData(),
+                                              isSecret ? 1 : 0);
+    });
+}
+
+QString Manager::peerConfigValue(const QString &peer, const QString &key) const
+{
+    return m_peerConfig.value(peer.trimmed()).value(key).toString();
+}
+
+void Manager::noteUserRowLanded(const QString &text)
+{
+    m_chat.confirmSteers(text);
 }
 void Manager::refreshProviders()
 {
@@ -2544,6 +2713,12 @@ void Manager::coreOnError(const QString &method, const QString &message)
     // a server-side probe to attribute (grouse#20).
     qWarning("grouse: core error from %s: %s",
              qUtf8Printable(method), qUtf8Printable(message));
+    // `conn_for` reports an unknown/offline endpoint as on_error("peer:<label>"): no
+    // value is coming, so the read marker must not stay armed for the NEXT reply.
+    if (method.startsWith(QLatin1String("peer:"))) {
+        m_pendingPeerConfigRead.clear();
+        m_pendingPeerConfigKeys.clear();
+    }
     onError(message, false);
 }
 

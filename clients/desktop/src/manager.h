@@ -117,6 +117,10 @@ class Manager : public QObject
      *  surface the same way. */
     Q_PROPERTY(bool debugTools READ debugTools WRITE setDebugTools NOTIFY settingsChanged)
     Q_PROPERTY(QString workingDir READ workingDir WRITE setWorkingDir NOTIFY settingsChanged)
+    /** PEM file for a private CA. Read at connect time and handed to the core as
+     *  `ca_cert_pem`; the phone takes the PEM text directly, the desktop a path
+     *  because certificates are files here. */
+    Q_PROPERTY(QString caCertPath READ caCertPath WRITE setCaCertPath NOTIFY settingsChanged)
     /** Roam (iroh peer transport) is opt-in: its sidebar tab and stored peers
      *  stay dormant until the user enables it in Settings. */
     Q_PROPERTY(bool roamEnabled READ roamEnabled WRITE setRoamEnabled NOTIFY settingsChanged)
@@ -167,6 +171,12 @@ class Manager : public QObject
      *  A secret's `value` is ALWAYS a fixed mask, never the wire value, so the
      *  editor can render it without ever holding a secret it did not just type. */
     Q_PROPERTY(QVariantList gooseConfig READ gooseConfigRows NOTIFY serverConfigChanged)
+    /** The server's provider inventory WITH names and models:
+     *  [{id, name, configured, hasCredentials, models:[...]}]. `configuredProviders`
+     *  stays the ids-only view the chat strip filters on; this is what a picker needs
+     *  to list a provider's models (the advisor's, grouse#49), so the two are parsed
+     *  from one `providers/list` answer and cannot disagree. */
+    Q_PROPERTY(QVariantList providerInventory READ providerInventory NOTIFY providersChanged)
     Q_PROPERTY(QVariant supportedModels READ supportedModels NOTIFY supportedModelsChanged)
     Q_PROPERTY(QVariant skills READ skills NOTIFY skillsChanged)
     /** The FIRST pending structured-input form (MCP elicitation, ACP form mode,
@@ -244,6 +254,7 @@ public:
     bool rescaleImages() const;
     bool debugTools() const;
     QString workingDir() const;
+    QString caCertPath() const;
     bool roamEnabled() const;
     void setHost(const QString &v);
     void setPort(const QString &v);
@@ -258,6 +269,7 @@ public:
     void syncRescaleToCore();
     void setDebugTools(bool v);
     void setWorkingDir(const QString &v);
+    void setCaCertPath(const QString &v);
     void setRoamEnabled(bool v);
     /** Push the stored run-summary preference into the core (it defaults ON, so
      *  an OFF setting has to reach it explicitly). */
@@ -469,6 +481,28 @@ public:
     Q_INVOKABLE void readGooseConfig(const QString &key, bool isSecret);
     Q_INVOKABLE void setGooseConfig(const QString &key, const QString &value, bool isSecret);
     Q_INVOKABLE void removeGooseConfig(const QString &key, bool isSecret);
+    // --- one endpoint's config and inventory (grouse#49, desktop half) ---------
+    // The advisor pin is SERVER config, so an endpoint's picker must read and write
+    // THAT endpoint (`config_read_for`/`upsert_for`/`remove_for`). Replies arrive on the
+    // ordinary `on_config_value` callback, which carries no peer identity; the read
+    // marker below is what files one. All core calls run on the single worker thread,
+    // so replies arrive in issue order and a marker cannot be overtaken.
+    Q_INVOKABLE void refreshPeerProviders(const QString &peer);
+    Q_INVOKABLE void readPeerConfig(const QString &peer, const QString &key, bool isSecret);
+    Q_INVOKABLE void setPeerConfig(const QString &peer, const QString &key,
+                                   const QString &value, bool isSecret);
+    Q_INVOKABLE void removePeerConfig(const QString &peer, const QString &key, bool isSecret);
+    /** The last value read for one endpoint's key ("" until a read lands). */
+    Q_INVOKABLE QString peerConfigValue(const QString &peer, const QString &key) const;
+    /** One endpoint's inventory rows; empty until `refreshPeerProviders` answers. */
+    Q_INVOKABLE QVariantList peerProviderInventory(const QString &peer) const;
+    QVariantList providerInventory() const { return m_providerInventory; }
+    /** Parse a `providers/list` answer into picker rows. Pure, so the shape is
+     *  unit-testable and both inventories (main and per-endpoint) go through it. */
+    static QVariantList providerInventoryFromJson(const QString &json);
+    /** A user row landed in the transcript: a steer whose text this is has landed
+     *  (grouse#54). The queue lives in ChatController, so this is only the signal. */
+    void noteUserRowLanded(const QString &text);
     Q_INVOKABLE QVariantList gooseConfigRows() const;
     /** Write this client's UnifiedPush endpoint where an operator's own sender can find
      *  it. Deliberately outside the client contract: nothing in Grouse assumes a server
@@ -692,6 +726,13 @@ public:
     /** Wake early: a snooze into the past, which the server's own wake pass flips. */
     Q_INVOKABLE void wakeTask(const QString &id);
     Q_INVOKABLE void reactTask(const QString &id, const QString &reaction);
+    /** Answer a decision card: the option IS the action (assistant-state `state_answer`),
+     *  so this is how a question on My Day closes — the core refreshes the board. */
+    Q_INVOKABLE void answerDecision(const QString &id, const QString &option);
+    /** Whether the user has already confirmed images are OK for this model (the
+     *  vision pre-check is a name guess; this is the remembered human answer). */
+    Q_INVOKABLE bool visionOk(const QString &model) const { return m_settings.visionOk(model); }
+    Q_INVOKABLE void allowImagesForModel(const QString &model) { m_settings.setVisionOk(model); }
     /// Formatting for the page. The date maths lives in myday.cpp (and its unit
     /// test) rather than in QML, because the sign of a day difference is exactly
     /// what a UI language gets wrong once per port.
@@ -815,6 +856,8 @@ public:
     void coreOnConfigValue(const QString &key, const QString &value);
     void coreOnSupportedModels(const QString &provider, const QString &json);
     void coreOnProviders(const QString &json);
+    /** One endpoint's `providers_list_for` answer: (peer label, entries JSON). */
+    void coreOnPeerProviders(const QString &peer, const QString &json);
     void coreOnSessionProbe(const QString &sid, const QString &u, qint64 n);
     void coreOnToolResult(const QString &text, int isError);
     void coreOnError(const QString &method, const QString &message);
@@ -850,6 +893,10 @@ signals:
     void activeRunIdChanged();
     /** The provider inventory arrived (or changed): pickers filter on it. */
     void providersChanged();
+    /** One roam endpoint's inventory arrived (or the map was reset). */
+    void peerProvidersChanged();
+    /** One endpoint's config was read back (the advisor pin's confirm). */
+    void peerConfigChanged();
     void compactingChanged();
     void contextChanged();
     void commandsChanged();
@@ -944,6 +991,14 @@ private:
     /// conversation just left. No donut is honest; the wrong donut is not.
     void resetContextUsage();
     QStringList m_configuredProviders;
+    QVariantList m_providerInventory;                 // rows for the advisor pickers
+    QHash<QString, QVariantList> m_peerProviders;     // label -> inventory rows
+    QHash<QString, QVariantMap> m_peerConfig;         // label -> key/value read back
+    /** The endpoint a config read in flight belongs to, and the keys still expected
+     *  from it. `readPeerConfig` arms both BEFORE the read; a read for an offline
+     *  endpoint answers on_error("peer:<label>") and clears them (see coreOnError). */
+    QString m_pendingPeerConfigRead;
+    QSet<QString> m_pendingPeerConfigKeys;
     QString m_announcedTurnSession;
     qint64 m_announcedTurnAtMs = 0;
     void onSessionTouched(const QString &sid, const QString &title, const QString &updatedAt);

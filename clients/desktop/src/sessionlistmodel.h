@@ -67,6 +67,12 @@ public:
     /** Collapse/expand the group with the given section key ("proj:x", "chats", "peer:y"). */
     Q_INVOKABLE void toggleSection(const QString &key);
 
+    /** Filter the drawer by title/snippet (case-insensitive). While a filter is set,
+     *  groups with no match are dropped and collapse is ignored — the matches are the
+     *  point, and a collapsed group would hide them. Empty restores the tree. */
+    Q_INVOKABLE void setFilter(const QString &text);
+    QString filter() const { return m_filter; }
+
     /** Every section key the user has collapsed — the sidebar state Manager
      *  persists across launches so the tree opens the way it was left. */
     QStringList collapsedSections() const;
@@ -97,6 +103,8 @@ private:
     QStringList m_projectOrder;
     // Section keys the user collapsed; their sessions are hidden until expanded.
     QSet<QString> m_collapsed;
+    // The drawer's search text; empty is the whole tree.
+    QString m_filter;
     // Flat display rows (group headers interleaved with session rows).
     QList<QVariantMap> m_rows;
 };

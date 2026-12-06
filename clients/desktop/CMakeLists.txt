@@ -119,6 +119,8 @@ qt_add_resources(grouse-desktop "app"
         ui/RecipesDialog.qml
         ui/SkillsDialog.qml
         ui/ProjectDialog.qml
+        ui/ModelPickerDialog.qml
+        ui/AdvisorModelDialog.qml
 )
 
 install(TARGETS grouse-desktop

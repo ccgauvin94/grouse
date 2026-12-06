@@ -229,7 +229,7 @@ bool CoreBridge::resolve()
     // symbols, and changes both respond_* signatures to take a request id.
     // ABI 21 adds four config-editor intents (read-all, read/upsert/remove with
     // a secret flag); the on_config_value listener slot is unchanged.
-    static constexpr unsigned kExpectedAbiVersion = 25;
+    static constexpr unsigned kExpectedAbiVersion = 26;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -440,6 +440,12 @@ static void cb_on_elicitation_request(void *u, const char *ownerJson, const char
     const QString s = copyStr(json);
     marshal(u, nullptr, [=](Manager *m) { m->coreOnElicitation(owner, id, s); });
 }
+static void cb_on_peer_providers(void *u, const char *peer, const char *json)
+{
+    const QString p = copyStr(peer);
+    const QString s = copyStr(json);
+    marshal(u, nullptr, [=](Manager *m) { m->coreOnPeerProviders(p, s); });
+}
 static void cb_on_compaction_status(void *u, const char *json) { const QString s = copyStr(json); marshal(u, nullptr, [=](Manager *m) { m->coreOnCompactionStatus(s); }); }
 static void cb_on_message_usage(void *u, std::uint64_t a, std::uint64_t b, std::uint64_t c, double d) {
     marshal(u, nullptr, [a, b, c, d](Manager *m) { m->coreOnMessageUsage(a, b, c, d); });
@@ -560,6 +566,7 @@ void CoreBridge::installListener()
         cb_on_session_opened,   // ABI 18
         cb_on_recipe_params_request,   // ABI 20
         cb_on_elicitation_request,     // ABI 20
+        cb_on_peer_providers,          // ABI 26
     };
     m_listener = &table;
 

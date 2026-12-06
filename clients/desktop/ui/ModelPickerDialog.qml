@@ -1,0 +1,238 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+// The list-first model picker (grouse#52), shared by the in-chat strip and the
+// landing page. The stacked ComboBoxes it replaces showed one provider and one
+// model at a time, so choosing a model meant knowing which provider carried it
+// and opening two popups; this shows every provider as a chip and every model as
+// a row, with the current pick checked.
+//
+// It is deliberately dumb about the wire: `providerChoices`/`modelChoices` are
+// the SAME ConfigOption choices the old combos were bound to (already filtered by
+// Manager's configured-providers rule), and a pick is a signal. Switching
+// provider repopulates the model list asynchronously, so the dialog keeps the
+// user's chosen provider separately from the applied one and says "Loading…"
+// until the two agree — otherwise tapping a provider showed the PREVIOUS
+// provider's models and a fast second tap picked the wrong one.
+Controls.Dialog {
+    id: dialog
+    title: dialog.heading
+    modal: true
+    standardButtons: Controls.Dialog.Close
+    closePolicy: Controls.Popup.CloseOnEscape
+    width: Math.min(520, parent ? parent.width - 32 : 520)
+    height: Math.min(620, parent ? parent.height - 32 : 620)
+
+    property string heading: qsTr("Model")
+
+    /// ConfigOption choices: [{value, name}] for the provider, the model of the
+    /// CURRENT provider, and extended-thinking effort (empty when unsupported).
+    property var providerChoices: []
+    property var modelChoices: []
+    property var effortChoices: []
+    property string currentProvider: ""
+    property string currentModel: ""
+    property string currentEffort: ""
+
+    signal providerPicked(string value)
+    signal modelPicked(string value)
+    signal effortPicked(string value)
+
+    // What the user TAPPED in this sheet. Distinct from the applied value so a
+    // choice cannot vanish under them while the server answers — the escape hatch
+    // every picker here has (and the advisor picker's lesson, grouse#49).
+    property string chosenProvider: ""
+    property bool customOpen: false
+    onOpened: {
+        dialog.chosenProvider = "";
+        dialog.customOpen = false;
+        dialog.search.text = "";
+        dialog.customField.text = dialog.currentModel;
+    }
+
+    /// Which provider's models to draw: the tapped one, else the applied one if it
+    /// is in the list, else the first usable. Never a provider the picker hides.
+    readonly property string selectedProvider: {
+        if (dialog.chosenProvider.length > 0)
+            return dialog.chosenProvider;
+        for (var i = 0; i < dialog.providerChoices.length; i++)
+            if (dialog.providerChoices[i].value === dialog.currentProvider)
+                return dialog.currentProvider;
+        return dialog.providerChoices.length > 0 ? dialog.providerChoices[0].value : "";
+    }
+    /// The model list in `modelChoices` belongs to the APPLIED provider; while a
+    /// tap is in flight for another one there is nothing honest to draw.
+    readonly property bool modelsReady: dialog.selectedProvider === dialog.currentProvider
+                                        || dialog.modelChoices.length === 0
+
+    function providerName(value) {
+        for (var i = 0; i < dialog.providerChoices.length; i++)
+            if (dialog.providerChoices[i].value === value)
+                return dialog.providerChoices[i].name;
+        return value;
+    }
+
+    contentItem: ColumnLayout {
+        spacing: Kirigami.Units.smallSpacing
+
+        // Current pick, so the sheet opens on an answer rather than a form.
+        Controls.Label {
+            Layout.fillWidth: true
+            text: (dialog.currentProvider.length > 0
+                   ? dialog.providerName(dialog.currentProvider) + " · " : "")
+                  + (dialog.currentModel.length > 0 ? dialog.currentModel : qsTr("No model selected"))
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
+
+        Controls.TextField {
+            id: search
+            Layout.fillWidth: true
+            placeholderText: qsTr("Search models…")
+            // A model list can run to hundreds of rows; typing is faster than scrolling.
+            // It never filters the PROVIDER chips: those are navigation, not matches.
+        }
+
+        Controls.Label {
+            visible: dialog.providerChoices.length === 0
+            Layout.fillWidth: true
+            text: qsTr("No providers available here yet.")
+            color: Kirigami.Theme.disabledTextColor
+            wrapMode: Text.Wrap
+        }
+
+        // Provider chips: a row, wrapped, so more than a handful stay reachable.
+        Flow {
+            Layout.fillWidth: true
+            spacing: Kirigami.Units.smallSpacing
+            visible: dialog.providerChoices.length > 0
+            Repeater {
+                model: dialog.providerChoices
+                delegate: Controls.Button {
+                    text: modelData.name
+                    checkable: true
+                    checked: dialog.selectedProvider === modelData.value
+                    font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                    onClicked: {
+                        // Tapping the applied provider is not a no-op: it is how a
+                        // user who chose another one comes back to it.
+                        dialog.chosenProvider = modelData.value;
+                        if (modelData.value !== dialog.currentProvider)
+                            dialog.providerPicked(modelData.value);
+                    }
+                }
+            }
+        }
+
+        Controls.Label {
+            visible: dialog.providerChoices.length > 0 && !dialog.modelsReady
+            Layout.fillWidth: true
+            text: qsTr("Loading this provider's models…")
+            color: Kirigami.Theme.disabledTextColor
+        }
+
+        ListView {
+            id: modelList
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: Kirigami.Units.gridUnit * 14
+            visible: dialog.modelsReady && dialog.modelChoices.length > 0
+            clip: true
+            ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+            model: dialog.modelChoices
+            // The model list is flat and short enough that a delegate per row is
+            // cheaper than a second filtered model: the search hides rows instead.
+            delegate: Controls.ItemDelegate {
+                id: modelRow
+                width: ListView.view.width
+                readonly property string value: modelData.value
+                readonly property string label: modelData.name
+                readonly property bool current: value === dialog.currentModel
+                visible: search.text.length === 0
+                         || label.toLowerCase().indexOf(search.text.toLowerCase()) >= 0
+                height: visible ? implicitHeight : 0
+                contentItem: RowLayout {
+                    spacing: Kirigami.Units.smallSpacing
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        text: modelRow.label
+                        elide: Text.ElideRight
+                        font.weight: modelRow.current ? Font.DemiBold : Font.Normal
+                    }
+                    Kirigami.Icon {
+                        visible: modelRow.current
+                        source: "checkmark"
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        color: Kirigami.Theme.highlightColor
+                    }
+                }
+                onClicked: {
+                    dialog.modelPicked(modelRow.value);
+                    dialog.close();
+                }
+            }
+        }
+
+        // Extended thinking sits with the model it applies to. A segmented row
+        // rather than a combo: three or four values, one of them current.
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Kirigami.Units.smallSpacing
+            visible: dialog.effortChoices.length > 0
+            Controls.Label {
+                text: qsTr("Thinking")
+                color: Kirigami.Theme.disabledTextColor
+                font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.85))
+            }
+            Repeater {
+                model: dialog.effortChoices
+                delegate: Controls.Button {
+                    text: modelData.name
+                    checkable: true
+                    checked: dialog.currentEffort === modelData.value
+                    font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.9))
+                    onClicked: dialog.effortPicked(modelData.value)
+                }
+            }
+            Item { Layout.fillWidth: true }
+        }
+
+        // Free text, because goose accepts a model id the picker does not list (a
+        // provider's catalog can lag its API). Same idea as Android's custom row.
+        Controls.ItemDelegate {
+            Layout.fillWidth: true
+            visible: !dialog.customOpen
+            text: qsTr("Custom model…")
+            icon.name: "document-edit"
+            onClicked: {
+                dialog.customOpen = true;
+                dialog.customField.forceActiveFocus();
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: dialog.customOpen
+            Controls.TextField {
+                id: customField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Model id")
+                text: dialog.currentModel
+                onAccepted: if (text.trim().length > 0) {
+                    dialog.modelPicked(text.trim());
+                    dialog.close();
+                }
+            }
+            Controls.Button {
+                text: qsTr("Use")
+                enabled: customField.text.trim().length > 0
+                onClicked: {
+                    dialog.modelPicked(customField.text.trim());
+                    dialog.close();
+                }
+            }
+        }
+    }
+}

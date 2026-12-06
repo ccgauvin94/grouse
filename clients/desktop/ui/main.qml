@@ -58,12 +58,22 @@ Controls.ApplicationWindow {
 
     // Sidebar pane: "main" = the home server's sessions, "roam" = roam peers.
     property string sidebarTab: "main"
+    /// The next New chat is a dev chat (grouse#56). Cleared after creating one, so a
+    /// single dev chat does not silently make every later chat dev.
+    property bool newChatDevMode: false
 
     // True while startup is actively connecting / loading the session list;
     // drives the sidebar's "Loading sessions…" overlay.
     function startingUp() {
         const s = Mgr.status
         return s.startsWith("connecting") || s.startsWith("connected") || s === "loading…"
+    }
+
+    // Ctrl+F reaches the drawer's search (the phone has one): a tree of projects and
+    // chats is unfindable by eye once it grows, and Tab would take several presses.
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: chatSearch.forceActiveFocus()
     }
 
     // Landing-page provider/model pickers, fed from the staging session's
@@ -82,16 +92,20 @@ Controls.ApplicationWindow {
         const o = root.landingFindOption("model")
         return o ? o.choices : []
     }
-    function landingOptionIndex(id) {
-        const o = root.landingFindOption(id)
-        if (!o) return -1
-        // Search the SAME list the combo is bound to: once unconfigured providers
-        // are hidden, indexing the raw list highlights the wrong row.
-        const choices = id === "provider" ? root.landingProviderChoices()
-                                          : root.landingModelChoices()
-        for (let i = 0; i < choices.length; i++)
-            if (choices[i].value === o.currentValue) return i
-        return -1
+    /// "Provider · model" for the landing button. Names, not ids — both lists come
+    /// from the staging session's own ConfigOption.
+    function landingChoiceName(list, value) {
+        for (var i = 0; i < list.length; i++)
+            if (list[i].value === value) return list[i].name
+        return value
+    }
+    function landingModelText() {
+        const p = root.landingFindOption("provider")
+        const m = root.landingFindOption("model")
+        const prov = p ? root.landingChoiceName(root.landingProviderChoices(), p.currentValue) : ""
+        const model = m ? root.landingChoiceName(root.landingModelChoices(), m.currentValue) : ""
+        if (model.length === 0) return prov.length > 0 ? prov : qsTr("Model")
+        return (prov.length > 0 ? prov + " · " : "") + model
     }
 
     Controls.SplitView {
@@ -151,6 +165,27 @@ Controls.ApplicationWindow {
                     Layout.fillHeight: true
                     visible: root.sidebarTab === "main"
 
+                // Filter the drawer by title/snippet. The C++ model owns the rule
+                // (SessionListModel::setFilter), so a session refresh keeps it.
+                Controls.TextField {
+                    id: chatSearch
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    placeholderText: qsTr("Search chats")
+                    onTextChanged: Mgr.sessionsModel.setFilter(text)
+                }
+                Controls.Label {
+                    visible: chatSearch.text.length > 0 && Mgr.sessionsModel.count === 0
+                    anchors.centerIn: parent
+                    width: parent.width - Kirigami.Units.gridUnit
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: qsTr("No chats match “%1”").arg(chatSearch.text)
+                    color: Kirigami.Theme.disabledTextColor
+                    font.pixelSize: root.sidebarSmallTextSize
+                }
+
                 ListView {
                     id: sessionList
                     // Keyboard navigation: Up/Down walk the session rows (headers are
@@ -168,7 +203,8 @@ Controls.ApplicationWindow {
                     // at the top of the column.
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: parent.top
+                    anchors.top: chatSearch.bottom
+                    anchors.topMargin: Kirigami.Units.smallSpacing
                     anchors.bottom: parent.bottom
                     clip: true
                     model: Mgr.sessionsModel
@@ -710,6 +746,17 @@ Controls.ApplicationWindow {
                                                 }
                                             }
                                         }
+                                        // This endpoint's OWN advisor model (grouse#49):
+                                        // the pin is server config, so it has to be edited
+                                        // on the box that will run the review.
+                                        Controls.ToolButton {
+                                            text: qsTr("Advisor model")
+                                            display: Controls.AbstractButton.IconOnly
+                                            icon.name: "settings-configure"
+                                            onClicked: peerAdvisorDialog.openFor(label, connected)
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Advisor model for this endpoint")
+                                        }
                                         Controls.ToolButton {
                                             text: qsTr("Remove")
                                             display: Controls.AbstractButton.IconOnly
@@ -856,31 +903,38 @@ Controls.ApplicationWindow {
                     }
 
                     // A mode is written at `session/new` and cannot be changed after,
-                    // so the choice belongs here rather than in the chat.
-                    Controls.Button {
-                        text: qsTr("New Chat")
-                        icon.name: "document-new"
+                    // so the choice belongs here rather than in the chat — as a SWITCH
+                    // beside the row (grouse#56), not a two-item dropdown: a plain chat
+                    // is the default and must cost one click, and the label says which
+                    // chat the row will make before it makes it.
+                    RowLayout {
                         Layout.fillWidth: true
-                        onClicked: newChatMenu.popup()
-                        Controls.Menu {
-                            // Comfortable outer margins: the stock popup padding sat the
-                            // first and last items almost flush with the border.
-                            leftPadding: Kirigami.Units.smallSpacing * 2
-                            rightPadding: Kirigami.Units.smallSpacing * 2
-                            topPadding: Kirigami.Units.smallSpacing
-                            bottomPadding: Kirigami.Units.smallSpacing
-                            id: newChatMenu
-                            y: parent.height
-                            Controls.MenuItem {
-                                text: qsTr("New chat")
-                                icon.name: "document-new"
-                                onTriggered: Mgr.newChatInMode("")
+                        spacing: Kirigami.Units.smallSpacing
+                        Controls.Button {
+                            Layout.fillWidth: true
+                            text: root.newChatDevMode ? qsTr("New dev chat") : qsTr("New chat")
+                            icon.name: root.newChatDevMode ? "applications-development"
+                                                           : "document-new"
+                            onClicked: {
+                                Mgr.newChatInMode(root.newChatDevMode ? "dev" : "")
+                                // The next chat must not inherit the choice.
+                                root.newChatDevMode = false
                             }
-                            Controls.MenuItem {
-                                text: qsTr("New dev chat")
-                                icon.name: "applications-development"
-                                onTriggered: Mgr.newChatInMode("dev")
-                            }
+                            ToolTip.visible: hovered
+                            ToolTip.text: root.newChatDevMode
+                                          ? qsTr("Start a chat with the dev advisor, run labels and tools")
+                                          : qsTr("Start an ordinary chat")
+                        }
+                        Controls.Label {
+                            text: qsTr("Dev")
+                            color: Kirigami.Theme.disabledTextColor
+                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.85))
+                        }
+                        Controls.Switch {
+                            checked: root.newChatDevMode
+                            onToggled: root.newChatDevMode = checked
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Make the next chat a dev chat")
                         }
                     }
 
@@ -966,28 +1020,10 @@ Controls.ApplicationWindow {
                     Layout.alignment: Qt.AlignHCenter
                     onClicked: Mgr.beginChat()
                 }
-                // Provider + model pickers for the chat about to be started.
-                // Choices come from the staging session's config (Mgr.config).
-                Controls.Label {
-                    visible: Mgr.online
-                    text: qsTr("Provider")
-                    Layout.alignment: Qt.AlignHCenter
-                    color: Kirigami.Theme.disabledTextColor
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
-                }
-                Controls.ComboBox {
-                    visible: Mgr.online
-                    Layout.alignment: Qt.AlignHCenter
-                    implicitWidth: 280
-                    textRole: "name"
-                    // Without a valueRole, currentValue is the model item (a JS
-                    // object), not the value string — provider switches silently
-                    // sent "[object V4ReferenceObject]" to the server.
-                    valueRole: "value"
-                    model: root.landingProviderChoices()
-                    currentIndex: root.landingOptionIndex("provider")
-                    onActivated: Mgr.setConfigOption("provider", currentValue)
-                }
+                // Provider/model for the chat about to be started: one button into
+                // the same list-first picker the in-chat strip opens (grouse#52). The
+                // stacked combos asked the user to know which provider carried which
+                // model, and neither popup showed the other's answer.
                 Controls.Label {
                     visible: Mgr.online
                     text: qsTr("Model")
@@ -995,15 +1031,16 @@ Controls.ApplicationWindow {
                     color: Kirigami.Theme.disabledTextColor
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
                 }
-                Controls.ComboBox {
+                Controls.Button {
                     visible: Mgr.online
                     Layout.alignment: Qt.AlignHCenter
                     implicitWidth: 280
-                    textRole: "name"
-                    valueRole: "value"
-                    model: root.landingModelChoices()
-                    currentIndex: root.landingOptionIndex("model")
-                    onActivated: Mgr.setConfigOption("model", currentValue)
+                    text: root.landingModelText()
+                    display: Controls.AbstractButton.TextBesideIcon
+                    icon.name: "preferences-system-network"
+                    onClicked: landingModelPicker.open()
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Provider and model for the chat about to start")
                 }
                 Controls.Button {
                     visible: !Mgr.online
@@ -1045,11 +1082,50 @@ Controls.ApplicationWindow {
             if (!Mgr.roamEnabled && root.sidebarTab === "roam")
                 root.sidebarTab = "main"
         }
+        // An endpoint's provider inventory arrived while its advisor sheet is open.
+        function onPeerProvidersChanged() {
+            if (peerAdvisorDialog.visible && peerAdvisorDialog.peer.length > 0)
+                peerAdvisorDialog.inventory = Mgr.peerProviderInventory(peerAdvisorDialog.peer)
+        }
     }
 
     // Clicking a project header shows its summary + root.
     ProjectDialog {
         id: projectDialog
+    }
+
+    ModelPickerDialog {
+        id: landingModelPicker
+        parent: Overlay.overlay
+        heading: qsTr("Model for the new chat")
+        providerChoices: root.landingProviderChoices()
+        modelChoices: root.landingModelChoices()
+        effortChoices: {
+            const e = root.landingFindOption("thinking_effort")
+            return e ? e.choices : []
+        }
+        currentProvider: { const o = root.landingFindOption("provider"); return o ? o.currentValue : "" }
+        currentModel: { const o = root.landingFindOption("model"); return o ? o.currentValue : "" }
+        currentEffort: { const o = root.landingFindOption("thinking_effort"); return o ? o.currentValue : "" }
+        onProviderPicked: (value) => Mgr.setConfigOption("provider", value)
+        onModelPicked: (value) => Mgr.setConfigOption("model", value)
+        onEffortPicked: (value) => Mgr.setConfigOption("thinking_effort", value)
+    }
+
+    // ONE roam endpoint's advisor model (grouse#49): the pin lives in THAT box's
+    // config, so the sheet reads and writes the endpoint, never this client.
+    AdvisorModelDialog {
+        id: peerAdvisorDialog
+        parent: Overlay.overlay
+        inventory: []
+        // The inventory is an INVOKABLE answer, so it is pushed in rather than bound:
+        // a binding would be evaluated once, before the peer has answered.
+        function openFor(label, online) {
+            peer = label
+            endpointConnected = online === true
+            inventory = Mgr.peerProviderInventory(label)
+            open()
+        }
     }
 
     // Clear is destructive in a way Compact is not: goose's /clear drops the conversation

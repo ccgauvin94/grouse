@@ -126,10 +126,21 @@ QList<QVariantMap> SessionListModel::computeRows() const
         return m_projectOrder.size();   // unknown project sorts after every known one
     };
 
+    // The drawer's search. Applied to the SESSIONS, not the group titles: a query
+    // usually names a chat, and a project header matches only because a child did.
+    const QString needle = m_filter.trimmed();
+    auto matches = [&needle](const QVariant &v) {
+        if (needle.isEmpty())
+            return true;
+        const QVariantMap m = v.toMap();
+        return m.value("title").toString().contains(needle, Qt::CaseInsensitive)
+            || m.value("snippet").toString().contains(needle, Qt::CaseInsensitive);
+    };
+
     QHash<QString, QList<QVariant>> groups;
     for (const auto &v : std::as_const(m_sessions)) {
         const QString key = sectionOf(v);
-        if (key.isEmpty())
+        if (key.isEmpty() || !matches(v))
             continue;
         groups[key].append(v);
     }
@@ -148,6 +159,23 @@ QList<QVariantMap> SessionListModel::computeRows() const
                          });
     }
 
+    // A session filed under a project the list does not know (deleted there, or a
+    // peer's project this client cannot see) must not vanish, and must not sit under
+    // a header named after a raw id: fold it into the unfiled "Chats" group (grouse#45,
+    // the desktop half of the phone's fallback group). Guarded on a KNOWN project
+    // list: while the list is still empty nothing has arrived yet, and folding then
+    // would move every filed chat for a moment on every reconnect.
+    if (!m_projectOrder.isEmpty()) {
+        const QStringList keys = groups.keys();
+        for (const QString &key : keys) {
+            if (!key.startsWith(QLatin1String("proj:")))
+                continue;
+            if (m_projectOrder.contains(key.mid(5)))
+                continue;
+            groups[QStringLiteral("chats")] += groups.take(key);
+        }
+    }
+
     // The sidebar is a tree of collapsible sections, emitted as a flat list:
     // a top-level "Projects" section (always above "Chats") wraps each
     // individual — likewise collapsible — project, which wraps its sessions.
@@ -164,7 +192,10 @@ QList<QVariantMap> SessionListModel::computeRows() const
         int projectTotal = 0;
         for (const QString &k : std::as_const(projectSections))
             projectTotal += groups.value(k).size();
-        const bool projectsCollapsed = m_collapsed.contains(QStringLiteral("projects"));
+        // A filter expands everything: a match inside a collapsed group would otherwise
+        // be invisible, which reads as "no results".
+        const bool projectsCollapsed = m_filter.isEmpty()
+            && m_collapsed.contains(QStringLiteral("projects"));
         rows << QVariantMap{{"header", true}, {"section", QStringLiteral("projects")},
                               {"title", QStringLiteral("Projects")}, {"count", projectTotal},
                               {"collapsed", projectsCollapsed}};
@@ -172,7 +203,7 @@ QList<QVariantMap> SessionListModel::computeRows() const
         if (!projectsCollapsed) {
             for (const QString &key : std::as_const(projectSections)) {
                 const QList<QVariant> &sess = groups.value(key);
-                const bool collapsed = m_collapsed.contains(key);
+                const bool collapsed = m_filter.isEmpty() && m_collapsed.contains(key);
                 const QString id = key.mid(5);
                 rows << QVariantMap{{"header", true}, {"section", key},
                                       {"title", m_projectNames.value(id, id)},
@@ -187,7 +218,7 @@ QList<QVariantMap> SessionListModel::computeRows() const
 
     auto emitSection = [&rows, this](const QString &key, const QString &title,
                                      const QList<QVariant> &sessions) {
-        const bool collapsed = m_collapsed.contains(key);
+        const bool collapsed = m_filter.isEmpty() && m_collapsed.contains(key);
         rows << QVariantMap{{"header", true}, {"section", key}, {"title", title},
                               {"count", sessions.size()}, {"collapsed", collapsed}};
         if (collapsed)
@@ -212,6 +243,16 @@ QList<QVariantMap> SessionListModel::computeRows() const
         emitSection(key, key.mid(5), groups.value(key));
 
     return rows;
+}
+
+void SessionListModel::setFilter(const QString &text)
+{
+    if (m_filter == text)
+        return;
+    m_filter = text;
+    // A filtered tree also has no "Projects" aggregate worth showing when it is
+    // empty; dropping empty groups (above) handles that.
+    applyRows(computeRows());
 }
 
 void SessionListModel::applyRows(const QList<QVariantMap> &rows)

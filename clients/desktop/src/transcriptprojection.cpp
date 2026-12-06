@@ -636,6 +636,11 @@ void TranscriptProjection::applyItem(const QString &json)
         m_messageModel->upsert(item.value(QStringLiteral("id")).toString(), row);
         m_currentIndex = -1;
         requestMessagesUpdate();
+        // A user row landed: if a steered message's text is this, the core has proven
+        // the steer took and its card can go (grouse#54). Matched on the text because
+        // a steer produces no prompt of its own — the server's echo is the only proof.
+        if (row.value(QStringLiteral("role")).toString() == QLatin1String("user"))
+            m_manager.noteUserRowLanded(row.value(QStringLiteral("text")).toString());
         // A tool row changed: its status or its sub-agent steps are what the activity
         // panel draws, and there is no separate event for either (CONTRACT §3.7). A
         // no-op refresh is dropped inside refreshActivity.

@@ -36,6 +36,9 @@ public:
     bool advisor() const;
     bool debugTools() const;
     QString workingDir() const;
+    /// A PEM file for a private CA (self-signed tailnet hosts with their own trust
+    /// root). Empty means "no custom CA" — WebPKI or the trust-all opt-out applies.
+    QString caCertPath() const;
     bool roamEnabled() const;
 
     void setHost(const QString &v);
@@ -53,6 +56,7 @@ public:
     void setAdvisor(bool v);
     void setDebugTools(bool v);
     void setWorkingDir(const QString &v);
+    void setCaCertPath(const QString &v);
     void setRoamEnabled(bool v);
 
     // Non-property state kept in the same store (sidebar, roam, caches, pins).
@@ -69,6 +73,13 @@ public:
     void setToolCatalogs(const QByteArray &json);
     QVariantMap cardPinsFor(const QString &sessionId) const;
     void setCardPinsFor(const QString &sessionId, const QVariantMap &pins);
+    /// Models the user has confirmed DO accept images. The vision pre-check is a
+    /// name heuristic and gets a model wrong in both directions; the user's own past
+    /// answer for that exact model wins, and it is remembered per model (Android's
+    /// `store.visionOk` is the twin).
+    QStringList visionOkModels() const;
+    bool visionOk(const QString &model) const;
+    void setVisionOk(const QString &model);
 
 private:
     Manager &m_manager;

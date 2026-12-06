@@ -34,6 +34,13 @@ public:
         QStringList files;
         QString sessionId;
         int id = 0;
+        /// The row stayed in the queue AFTER being promoted into the running turn
+        /// (grouse#54). It is no longer waiting to be sent — it is waiting to be
+        /// proven: the core echoes the steer's text as a user row (confirmSteers) or
+        /// the turn ends without it (revertSteers, which puts it back in the queue).
+        /// Removing it at tap time left no sign a steer was pending, and a steer that
+        /// silently failed lost the text with the card.
+        bool steering = false;
     };
 
     explicit ChatController(Manager &manager);
@@ -80,6 +87,12 @@ public:
     void cancelTurn();
     void compactConversation();
     void steerQueued(int id);
+    /// A user row with this text landed in the chat on screen: a steer carrying that
+    /// text has landed, so its card can go (grouse#54).
+    void confirmSteers(const QString &text);
+    /// A turn ended without confirming a steer: put the still-pending rows of THIS chat
+    /// back in the queue (they will be drained normally), never lose them.
+    void revertSteers(const QString &sessionId);
     void cancelQueued(int id);
     int queuedCount() const;
     QVariant queuedSends() const;

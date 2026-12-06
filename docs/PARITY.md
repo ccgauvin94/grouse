@@ -85,7 +85,7 @@ the notification records and the roam card-pin getters are not macro-enumerated
 fields. It is still user-visible, so it is ratcheted here as free-form `ui.*` rows
 with the same evidence and exclusion rules as any other row.
 
-excluded = 30
+excluded = 33
 
 | surface | android | desktop |
 |---|---|---|
@@ -238,3 +238,16 @@ excluded = 30
 | `ui.chat-drafts-per-session` | excluded: the phone keeps ONE composer draft on the ConnectionManager (only newChat clears it), so a line typed in one chat is still in the box after another is opened — the same gap the desktop closed on 2026-11-30, not a deliberate difference; closing it is a phone change | yes: ui/ChatPage.qml#property var draftText+ui/ChatPage.qml#draftFiles |
 | `ui.chat-keyboard-nav` | excluded: a touch-first client; the drawer has no cross-row key navigation, only Compose focus order within a screen | yes: ui/main.qml#function moveKeyboardRow+ui/ChatPage.qml#forceActiveFocus() |
 | `ui.chat-raw-output-copy` | excluded: tool output renders as plain Text with no copy gesture — the phone's SelectionContainer covers bubble markdown and the catalog, not a tool call's output | yes: ui/ChatPage.qml#Copy output+ui/ChatPage.qml#Copy this error |
+| `ui.model-picker` | yes: SettingsScreens.kt#internal fun ModelSheet | yes: ui/ModelPickerDialog.qml#function providerName+ui/ChatPage.qml#modelPicker |
+| `ui.advisor-model-picker` | yes: SettingsScreens.kt#internal fun AdvisorModelSheet | yes: ui/AdvisorModelDialog.qml#function usableProviders+ui/SettingsDialog.qml#advisorModelDialog |
+| `ui.advisor-model-endpoint` | yes: RoamScreens.kt#peer = label | yes: ui/main.qml#peerAdvisorDialog.openFor |
+| `ui.new-chat-kind-toggle` | yes: Drawer.kt#var devMode by remember | yes: ui/main.qml#root.newChatDevMode |
+| `ui.steer-pending` | yes: ChatScreen.kt#q.steering -> "steering this turn…" | yes: ui/ChatPage.qml#text: qsTr("steering…") |
+| `ui.orphan-chat-fallback` | yes: Drawer.kt#val orphanChats | yes: src/sessionlistmodel.cpp#groups.take(key) |
+| `ui.my-day-decision` | yes: MyDayScreen.kt#decision.state == "open" | yes: ui/MyDayPage.qml#Mgr.answerDecision |
+| `ui.ca-cert` | yes: ConnectScreens.kt#cm.store.caCertPem | yes: ui/SettingsDialog.qml#caCertDialog |
+| `ui.drawer-search` | yes: Drawer.kt#fun DrawerSearchField | yes: ui/main.qml#Mgr.sessionsModel.setFilter |
+| `ui.vision-warning` | yes: ChatScreen.kt#showVisionWarn = true | yes: ui/ChatPage.qml#visionWarnDialog.open() |
+| `ui.assistant-briefing-health` | yes: ChatTopBar.kt#briefingHealthy | excluded: the dot reads the PHONE's own record of briefings it received by push; the desktop receives no push from the assistant scheduler, so it has no age to draw — a made-up green would be worse than none |
+| `ui.chat-unread-dot` | yes: ConnectionManager.kt#hasNew = it.hasNew | excluded: the desktop announces an idle chat's activity with a window notification instead of a sidebar dot (Mgr.fireEvent), and its session model carries no unread role |
+| `ui.roam-key-qr` | yes: RoamScreens.kt#DeviceQr | excluded: the desktop stack has no QR encoder and no camera; the key travels as the card text plus Copy (the same string the QR encodes) |

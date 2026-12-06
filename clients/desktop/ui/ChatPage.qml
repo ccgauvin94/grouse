@@ -271,6 +271,90 @@ Kirigami.Page {
         effortIndex = page.indexOf(effortChoices, e ? e.currentValue : "")
     }
 
+    // "Provider · model · effort" for the one button that replaced the combos. Names,
+    // not ids: the strip is a readout, and both lists come from the same ConfigOption
+    // the server sent.
+    function choiceName(list, value) {
+        for (var i = 0; i < list.length; i++)
+            if (list[i].value === value) return list[i].name
+        return value
+    }
+    function modelButtonText() {
+        const p = page.findOption("provider")
+        const m = page.findOption("model")
+        const e = page.findOption("thinking_effort")
+        const prov = p ? page.choiceName(page.providerChoices, p.currentValue) : ""
+        const model = m ? page.choiceName(page.modelChoices, m.currentValue) : ""
+        const effort = e && e.currentValue.length > 0
+                       ? page.choiceName(page.effortChoices, e.currentValue) : ""
+        if (model.length === 0) return prov.length > 0 ? prov : qsTr("Model")
+        return (prov.length > 0 ? prov + " · " : "") + model
+               + (effort.length > 0 ? " · " + effort : "")
+    }
+
+    // Images to a model that probably cannot read them: ask once per model (Android's
+    // dialog, same wording). "Don't ask again" records the human answer in QSettings.
+    Controls.Dialog {
+        id: visionWarnDialog
+        parent: Overlay.overlay
+        title: qsTr("This model may not take images")
+        modal: true
+        closePolicy: Controls.Popup.CloseOnEscape
+        width: Math.min(460, parent ? parent.width - 32 : 460)
+        property bool remember: false
+        onOpened: visionWarnDialog.remember = false
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+            Controls.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("%1 does not look like a vision model — sending a photo to one that cannot read it can hang the turn.").arg(page.currentModelValue())
+            }
+            Controls.CheckBox {
+                text: qsTr("This model reads images — don't ask again")
+                checked: visionWarnDialog.remember
+                onToggled: visionWarnDialog.remember = checked
+            }
+        }
+        footer: RowLayout {
+            spacing: Kirigami.Units.smallSpacing
+            Item { Layout.fillWidth: true }
+            Controls.Button {
+                text: qsTr("Cancel")
+                onClicked: {
+                    visionWarnDialog.close()
+                    page.pendingVisionSend = null
+                }
+            }
+            Controls.Button {
+                text: qsTr("Send anyway")
+                onClicked: {
+                    if (visionWarnDialog.remember)
+                        Mgr.allowImagesForModel(page.currentModelValue())
+                    const p = page.pendingVisionSend
+                    page.pendingVisionSend = null
+                    visionWarnDialog.close()
+                    if (p) page.commitSend(p.text, p.files)
+                }
+            }
+        }
+    }
+
+    ModelPickerDialog {
+        id: modelPicker
+        parent: Overlay.overlay
+        heading: qsTr("Model for this chat")
+        providerChoices: page.providerChoices
+        modelChoices: page.modelChoices
+        effortChoices: page.effortChoices
+        currentProvider: { const o = page.findOption("provider"); return o ? o.currentValue : "" }
+        currentModel: { const o = page.findOption("model"); return o ? o.currentValue : "" }
+        currentEffort: { const o = page.findOption("thinking_effort"); return o ? o.currentValue : "" }
+        onProviderPicked: (value) => Mgr.setConfigOption("provider", value)
+        onModelPicked: (value) => Mgr.setConfigOption("model", value)
+        onEffortPicked: (value) => Mgr.setConfigOption("thinking_effort", value)
+    }
+
     property var pendingFiles: []
     property var slashMatches: []
     // Highlighted row of the autocomplete popup, so the list is reachable without
@@ -436,7 +520,8 @@ Kirigami.Page {
     }
     // Why a parked message has not gone out yet — the same three cases Android
     // shows, so the two clients never disagree about what "queued" means.
-    function queuedNote(attachments) {
+    function queuedNote(attachments, steering) {
+        if (steering === true) return qsTr("Steering the running turn — this card goes when the text lands")
         if (!Mgr.online) return qsTr("Not connected — sends when it reconnects")
         if (attachments > 0) return qsTr("With attachment — sends when this turn ends")
         return qsTr("Sends when this turn ends")
@@ -2741,14 +2826,15 @@ id: attachRow
                                             Controls.Label {
                                                 id: queuedTag
                                                 anchors.centerIn: parent
-                                                text: qsTr("Queued")
+                                                text: modelData.steering === true
+                                                      ? qsTr("Steering") : qsTr("Queued")
                                                 font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.8
                                                 font.bold: true
                                             }
                                         }
                                         Controls.Label {
                                             Layout.fillWidth: true
-                                            text: page.queuedNote(modelData.attachments)
+                                            text: page.queuedNote(modelData.attachments, modelData.steering)
                                             opacity: 0.7
                                             elide: Text.ElideRight
                                             font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
@@ -2759,10 +2845,15 @@ id: attachRow
                                             implicitWidth: Kirigami.Units.gridUnit * 1.5
                                             implicitHeight: Kirigami.Units.gridUnit * 1.5
 
-onClicked: Mgr.cancelQueued(modelData.id)
-ToolTip.visible: hovered
-ToolTip.text: qsTr("Discard this queued message")
-Accessible.name: ToolTip.text
+                                            // A steering message is already in the running turn,
+                                            // so the card cannot unsend it (grouse#54).
+                                            enabled: modelData.steering !== true
+                                            onClicked: Mgr.cancelQueued(modelData.id)
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: modelData.steering === true
+                                                          ? qsTr("This message has been steered into the running turn")
+                                                          : qsTr("Discard this queued message")
+                                            Accessible.name: ToolTip.text
                                         }
                                     }
 
@@ -2781,19 +2872,39 @@ Accessible.name: ToolTip.text
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Item { Layout.fillWidth: true }
+                                        Controls.BusyIndicator {
+                                            // A steer is in the air: the card stays (grouse#54), so
+                                            // it needs to SAY so rather than look untouched until the
+                                            // text appears in the transcript.
+                                            visible: modelData.steering === true
+                                            running: modelData.steering === true
+                                            Layout.preferredWidth: 16
+                                            Layout.preferredHeight: 16
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+                                        Controls.Label {
+                                            visible: modelData.steering === true
+                                            text: qsTr("steering…")
+                                            color: Kirigami.Theme.disabledTextColor
+                                            font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.85))
+                                        }
                                         Controls.Button {
                                             text: qsTr("Steer")
                                             icon.name: "media-playback-start"
                                             display: Controls.AbstractButton.TextBesideIcon
                                             // A steer carries text only, so a message with an
                                             // attachment can never be promoted — it keeps waiting
-                                            // rather than losing its file silently.
+                                            // rather than losing its file silently. A second tap
+                                            // must not steer the same text twice.
                                             enabled: page.canSteer && modelData.attachments <= 0
+                                                     && modelData.steering !== true
                                             onClicked: Mgr.steerQueued(modelData.id)
                                             ToolTip.visible: hovered
-                                            ToolTip.text: modelData.attachments > 0
-                                                          ? qsTr("A steer carries text only — this message keeps its attachment and waits for the turn to end.")
-                                                          : qsTr("Redirect the running turn: it answers this instead")
+                                            ToolTip.text: modelData.steering === true
+                                                          ? qsTr("This steer is waiting for the turn to take it")
+                                                          : modelData.attachments > 0
+                                                            ? qsTr("A steer carries text only — this message keeps its attachment and waits for the turn to end.")
+                                                            : qsTr("Redirect the running turn: it answers this instead")
                                         }
                                     }
                                 }
@@ -2995,48 +3106,20 @@ Keys.onPressed: (event) => {
                     visible: page.providerChoices.length > 0 || page.modelChoices.length > 0
                     spacing: Kirigami.Units.smallSpacing
 
-                    Controls.ComboBox {
-                        id: providerCombo
-                        Layout.preferredWidth: 150
-                        Layout.maximumWidth: 170
-                        textRole: "name"
-                        // currentValue returns the model ITEM unless a valueRole
-                        // is set — without it setConfigOption got a JS object
-                        // ("[object V4ReferenceObject]"), silently breaking
-                        // provider switches.
-                        valueRole: "value"
-                        model: page.providerChoices
-                        currentIndex: page.providerIndex
-                        onActivated: Mgr.setConfigOption("provider", currentValue)
+                    // One button, one sheet (grouse#52). The stacked provider/model
+                    // combos meant two popups and a guess about which provider carries
+                    // which model; this shows both as one answer and opens the
+                    // list-first picker. The effort segment lives inside it, with the
+                    // model it applies to, and is also summarised here.
+                    Controls.Button {
+                        id: modelButton
+                        Layout.maximumWidth: 360
+                        text: page.modelButtonText()
+                        display: Controls.AbstractButton.TextBesideIcon
+                        icon.name: "preferences-system-network"
+                        onClicked: modelPicker.open()
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Provider for this chat")
-                    }
-                    Controls.ComboBox {
-                        id: modelCombo
-                        Layout.preferredWidth: 180
-                        Layout.maximumWidth: 210
-                        textRole: "name"
-                        valueRole: "value"
-                        model: page.modelChoices
-                        currentIndex: page.modelIndex
-                        onActivated: Mgr.setConfigOption("model", currentValue)
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Model for this chat")
-                    }
-                    // Thinking effort sits with the model it applies to; it only
-                    // exists when the chosen model has extended thinking.
-                    Controls.ComboBox {
-                        id: effortCombo
-                        visible: page.effortChoices.length > 0
-                        Layout.preferredWidth: 130
-                        Layout.maximumWidth: 160
-                        textRole: "name"
-                        valueRole: "value"
-                        model: page.effortChoices
-                        currentIndex: page.effortIndex
-                        onActivated: Mgr.setConfigOption("thinking_effort", currentValue)
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Thinking effort for this chat")
+                        ToolTip.text: qsTr("Provider, model and thinking effort for this chat")
                     }
                     Item { Layout.fillWidth: true }
 
@@ -3352,15 +3435,54 @@ onClicked: page.pickSlashCommand(modelData)
         }
     }
 
+    // A name-substring guess at whether the model takes images (the phone's rule,
+    // kept identical so both clients warn about the same models). It is wrong in both
+    // directions — that is why the user's own past answer for the model overrides it.
+    function isLikelyVisionModel(m) {
+        const s = String(m || "").toLowerCase()
+        const hints = ["gemini", "claude", "gpt-4o", "gpt-4.1", "gpt-5", "o3", "o4-",
+                       "llava", "vision", "-vl", "qwen2-vl", "qwen2.5-vl", "qwen3-vl",
+                       "pixtral", "minicpm", "internvl", "gemma-3", "gemma3", "mmproj",
+                       "molmo", "phi-3.5-vision", "phi-4-multimodal", "llama-3.2"]
+        for (let i = 0; i < hints.length; i++)
+            if (s.indexOf(hints[i]) >= 0) return true
+        return false
+    }
+    function currentModelValue() {
+        const m = page.findOption("model")
+        return m ? m.currentValue : ""
+    }
+    /// Set while the vision warning is up: the snapshot the user is confirming.
+    property var pendingVisionSend: null
+
     function send() {
         const t = chatInput.text
         const files = page.pendingFiles
         if (t.trim().length === 0 && files.length === 0) return
-        Mgr.sendPrompt(t, files)
+        // Sending images to a model that does not take them HANGS the session (LocalAI
+        // without an mmproj), so ask first — but only once per model: a remembered yes
+        // is a human answer, and this heuristic is only a guess (Android parity).
+        const model = page.currentModelValue()
+        var hasImage = false
+        for (var i = 0; i < files.length; i++)
+            if (page.isImageFile(files[i])) hasImage = true
+        if (hasImage && model.length > 0 && !page.isLikelyVisionModel(model)
+                && !Mgr.visionOk(model)) {
+            page.pendingVisionSend = { text: t, files: files }
+            visionWarnDialog.open()
+            return
+        }
+        page.commitSend(t, files)
+    }
+    /// Snapshot, then EMPTY THE BOX, then send (grouse#53) — the old order left the
+    /// text sitting in the composer for the whole send, so it looked unsubmitted and
+    /// the next press landed on Stop. The send itself runs on the core worker now.
+    function commitSend(t, files) {
         chatInput.clear()
         page.pendingFiles = []
         draftText[scrollSession] = ""
         draftFiles[scrollSession] = []
+        Mgr.sendPrompt(t, files)
         chatInput.focus = true
         // Sending means the user wants to be at the bottom to see the reply — and the new
         // row plus the waiting bubble both change the content height after the jump.
