@@ -176,6 +176,22 @@ pub(crate) fn displayed_session() -> Option<String> {
     DISPLAYED_RESOLVER.lock().as_ref().and_then(|resolve| resolve())
 }
 
+/// Resolve a PEER by its registry label, for the intents that must address one endpoint
+/// rather than the chat on screen (a per-endpoint config write, gh #49). An unknown label
+/// answers `None` — never the main wire, which would put the value on the wrong server.
+static PEER_LABEL_RESOLVER: Mutex<Option<Arc<dyn Fn(&str) -> Option<Arc<dyn RpcConn>> + Send + Sync>>> =
+    Mutex::new(None);
+
+pub(crate) fn register_peer_label_resolver(
+    f: Arc<dyn Fn(&str) -> Option<Arc<dyn RpcConn>> + Send + Sync>,
+) {
+    *PEER_LABEL_RESOLVER.lock() = Some(f);
+}
+
+pub(crate) fn peer_by_label(label: &str) -> Option<Arc<dyn RpcConn>> {
+    PEER_LABEL_RESOLVER.lock().as_ref().and_then(|resolve| resolve(label))
+}
+
 pub(crate) fn any_peer() -> Option<Arc<dyn RpcConn>> {
     ANY_PEER_RESOLVER.lock().as_ref().and_then(|resolve| resolve())
 }

@@ -257,6 +257,17 @@ pub(crate) fn peer_for_session(
         .cloned()
 }
 
+/// Resolve a peer by its registry LABEL (the endpoint screen's key).
+///
+/// Distinct from [`peer_for_session`]: this answers "which connection is the endpoint
+/// called X", for the few intents that must address ONE endpoint rather than follow the
+/// chat on screen — the per-endpoint advisor model is the first (gh #49). A label that
+/// is not registered answers `None`; it must never fall back to the main wire, because
+/// that would write the setting to the wrong server.
+pub(crate) fn peer_by_label(peers: &[Arc<RoamPeer>], label: &str) -> Option<Arc<RoamPeer>> {
+    peers.iter().find(|peer| peer.label == label).cloned()
+}
+
 /// Snapshot of every session known to the live roam peers, keyed by the
 /// display id (`roam:<label>:<raw>`) the clients route by. The core's
 /// `all_sessions()` concatenates this with the main wire's list: labels are

@@ -498,6 +498,51 @@ impl GrouseUnstable {
         );
     }
 
+    // -----------------------------------------------------------------------
+    // One ENDPOINT's config (gh #49: a per-endpoint advisor model)
+    // -----------------------------------------------------------------------
+
+    /// Read one key from ONE endpoint's config (`""` = Main). Surfaces on the same
+    /// `on_config_value` event as the global read — the caller asks for one endpoint at
+    /// a time, so there is nothing to disambiguate.
+    pub fn config_read_for(&self, peer: String, key: String, is_secret: bool) {
+        let Some(conn) = self.conn_for(&peer) else { return };
+        if let Some(result) = self.call(
+            &*conn,
+            "_goose/unstable/config/read",
+            json!({"key": key.clone(), "isSecret": is_secret}),
+        ) {
+            let value = config_value_string(result.get("value"));
+            let emitted = if is_secret {
+                format!("secret:{key}")
+            } else {
+                format!("config:{key}")
+            };
+            self.listener.on_config_value(emitted, value);
+        }
+    }
+
+    /// Write one key into ONE endpoint's config (`""` = Main).
+    pub fn config_upsert_for(&self, peer: String, key: String, value: String, is_secret: bool) {
+        let Some(conn) = self.conn_for(&peer) else { return };
+        self.call(
+            &*conn,
+            "_goose/unstable/config/upsert",
+            json!({"key": key, "value": value, "isSecret": is_secret}),
+        );
+    }
+
+    /// Delete one key from ONE endpoint's config (`""` = Main). This is how "server
+    /// default" is expressed: delete the key, never write an empty string.
+    pub fn config_remove_for(&self, peer: String, key: String, is_secret: bool) {
+        let Some(conn) = self.conn_for(&peer) else { return };
+        self.call(
+            &*conn,
+            "_goose/unstable/config/remove",
+            json!({"key": key, "isSecret": is_secret}),
+        );
+    }
+
     /// Live model list for a provider; surfaces as `on_supported_models(provider, models)`.
     pub fn supported_models(&self, provider: String) {
         let Some(conn) = self.main_conn() else { return };
@@ -1034,6 +1079,28 @@ impl GrouseUnstable {
     /// (2026-12-04).
     fn main_conn(&self) -> Option<Arc<dyn RpcConn>> {
         spine::current_conn().or_else(spine::any_peer)
+    }
+
+    /// The connection for ONE named endpoint. `peer == ""` means Main; a label that is
+    /// not connected is an ERROR, never a fallback — a setting written to the wrong
+    /// server is worse than one not written at all, and a peer that is merely offline
+    /// should say so.
+    ///
+    /// Lives in this (non-uniffi) impl block on purpose: uniffi exports every method in
+    /// the annotated block, and an `Arc<dyn RpcConn>` in a signature cannot cross the FFI.
+    fn conn_for(&self, peer: &str) -> Option<Arc<dyn RpcConn>> {
+        let peer = peer.trim();
+        if peer.is_empty() {
+            return self.main_conn();
+        }
+        let conn = spine::peer_by_label(peer);
+        if conn.is_none() {
+            self.listener.on_error(
+                format!("peer:{peer}"),
+                format!("endpoint '{peer}' is not connected"),
+            );
+        }
+        conn
     }
 
     /// Resolve the RPC target for a session-bound call: the owning roam peer
@@ -1644,6 +1711,79 @@ mod tests {
         // Restore the neutral resolvers so other tests are unaffected.
         spine::register_peer_resolver(Arc::new(|_: &str| -> Option<Arc<dyn RpcConn>> { None }));
         spine::register_displayed_resolver(Arc::new(|| None::<String>));
+    }
+
+    /// An endpoint-addressed config call goes to THAT endpoint, never Main, and an unknown
+    /// label is an error rather than a silent write to the wrong server (gh #49: the
+    /// per-endpoint advisor model lives in that server's config).
+    #[test]
+    fn endpoint_addressed_config_reaches_that_peer_and_never_main() {
+        let _guard = TEST_LOCK.lock();
+        let main = StubConn::new();
+        main.script(vec![Ok(json!({"value": "main-model"}))]);
+        let peer = StubConn::new();
+        peer.script(vec![
+            Ok(json!({"value": "peer-model"})),
+            Ok(json!({})),
+        ]);
+        let peer_conn: Arc<dyn RpcConn> = peer.clone();
+        spine::register_peer_label_resolver(Arc::new(move |label: &str| {
+            (label == "desk").then(|| peer_conn.clone())
+        }));
+        let (g, rec) = harness(main.clone());
+
+        g.config_read_for("desk".to_string(), crate::ADVISOR_MODEL_KEY.to_string(), false);
+        assert_eq!(
+            rec.events(),
+            vec![Ev::ConfigValue(
+                format!("config:{}", crate::ADVISOR_MODEL_KEY),
+                "peer-model".to_string()
+            )],
+            "the read must surface the PEER's value"
+        );
+        assert_calls(
+            &peer,
+            &[(
+                "_goose/unstable/config/read",
+                json!({"key": crate::ADVISOR_MODEL_KEY, "isSecret": false}),
+            )],
+        );
+        assert!(
+            main.calls().is_empty(),
+            "main must not answer an endpoint-addressed read: {:?}",
+            main.calls()
+        );
+
+        g.config_upsert_for(
+            "desk".to_string(),
+            crate::ADVISOR_MODEL_KEY.to_string(),
+            "qwen4".to_string(),
+            false,
+        );
+        assert_eq!(
+            peer.calls().last().cloned(),
+            Some((
+                "_goose/unstable/config/upsert".to_string(),
+                json!({"key": crate::ADVISOR_MODEL_KEY, "value": "qwen4", "isSecret": false}),
+            )),
+            "the write lands on the peer"
+        );
+
+        // An endpoint that is not connected writes NOTHING and says so; it must never
+        // fall back to Main, which would put the setting on the wrong server.
+        let peer_before = peer.calls().len();
+        g.config_remove_for("ghost".to_string(), crate::ADVISOR_MODEL_KEY.to_string(), false);
+        assert_eq!(peer.calls().len(), peer_before, "no call to a live peer");
+        assert!(main.calls().is_empty(), "no fallback to Main: {:?}", main.calls());
+        assert!(
+            matches!(rec.events().last(), Some(Ev::Error(m, _)) if m.contains("ghost")),
+            "an unknown endpoint must surface an error: {:?}",
+            rec.events()
+        );
+
+        spine::register_peer_label_resolver(
+            Arc::new(|_: &str| -> Option<Arc<dyn RpcConn>> { None }),
+        );
     }
 
     #[test]

@@ -1199,11 +1199,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_config_read_ex(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_config_read_for(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_config_remove(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_config_remove_for(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_config_upsert(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_config_upsert_ex(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_config_upsert_for(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_context_report(
     ): Int
@@ -1576,11 +1582,17 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_ex(`ptr`: Long,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_config_remove(`ptr`: Long,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_remove_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert_ex(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_context_report(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -2032,13 +2044,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_config_read_ex() and 0xFFFF) != 36256) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_config_read_for() and 0xFFFF) != 28315) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_config_remove() and 0xFFFF) != 14041) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_config_remove_for() and 0xFFFF) != 20146) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_config_upsert() and 0xFFFF) != 9108) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_config_upsert_ex() and 0xFFFF) != 21224) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_config_upsert_for() and 0xFFFF) != 40752) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_context_report() and 0xFFFF) != 23567) {
@@ -5574,10 +5595,23 @@ public interface GrouseUnstableInterface {
     fun `configReadEx`(`key`: kotlin.String, `isSecret`: kotlin.Boolean)
     
     /**
+     * Read one key from ONE endpoint's config (`""` = Main). Surfaces on the same
+     * `on_config_value` event as the global read — the caller asks for one endpoint at
+     * a time, so there is nothing to disambiguate.
+     */
+    fun `configReadFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
+    
+    /**
      * Remove one global config.yaml value. The reply is empty; the caller re-reads if it
      * wants confirmation.
      */
     fun `configRemove`(`key`: kotlin.String, `isSecret`: kotlin.Boolean)
+    
+    /**
+     * Delete one key from ONE endpoint's config (`""` = Main). This is how "server
+     * default" is expressed: delete the key, never write an empty string.
+     */
+    fun `configRemoveFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
     
     fun `configUpsert`(`key`: kotlin.String, `value`: kotlin.String)
     
@@ -5586,6 +5620,11 @@ public interface GrouseUnstableInterface {
      * to reflect — the caller re-reads if it wants confirmation (desktop behavior).
      */
     fun `configUpsertEx`(`key`: kotlin.String, `value`: kotlin.String, `isSecret`: kotlin.Boolean)
+    
+    /**
+     * Write one key into ONE endpoint's config (`""` = Main).
+     */
+    fun `configUpsertFor`(`peer`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `isSecret`: kotlin.Boolean)
     
     /**
      * What fills this chat's context window if it were prompted right now
@@ -6025,6 +6064,26 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
 
     
     /**
+     * Read one key from ONE endpoint's config (`""` = Main). Surfaces on the same
+     * `on_config_value` event as the global read — the caller asks for one endpoint at
+     * a time, so there is nothing to disambiguate.
+     */override fun `configReadFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_read_for(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterString.lower(`key`),
+        FfiConverterBoolean.lower(`isSecret`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Remove one global config.yaml value. The reply is empty; the caller re-reads if it
      * wants confirmation.
      */override fun `configRemove`(`key`: kotlin.String, `isSecret`: kotlin.Boolean)
@@ -6034,6 +6093,25 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_remove(
         it,
         
+        FfiConverterString.lower(`key`),
+        FfiConverterBoolean.lower(`isSecret`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Delete one key from ONE endpoint's config (`""` = Main). This is how "server
+     * default" is expressed: delete the key, never write an empty string.
+     */override fun `configRemoveFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_remove_for(
+        it,
+        
+        FfiConverterString.lower(`peer`),
         FfiConverterString.lower(`key`),
         FfiConverterBoolean.lower(`isSecret`),_status)
 }
@@ -6066,6 +6144,25 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_upsert_ex(
         it,
         
+        FfiConverterString.lower(`key`),
+        FfiConverterString.lower(`value`),
+        FfiConverterBoolean.lower(`isSecret`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Write one key into ONE endpoint's config (`""` = Main).
+     */override fun `configUpsertFor`(`peer`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `isSecret`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_upsert_for(
+        it,
+        
+        FfiConverterString.lower(`peer`),
         FfiConverterString.lower(`key`),
         FfiConverterString.lower(`value`),
         FfiConverterBoolean.lower(`isSecret`),_status)

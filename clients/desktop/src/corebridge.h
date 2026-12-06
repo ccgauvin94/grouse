@@ -206,6 +206,15 @@ public:
         void (*grouse_unstable_config_upsert_ex)(void *h, const char *key,
                                                  const char *value, int is_secret);
         void (*grouse_unstable_config_remove)(void *h, const char *key, int is_secret);
+        // Endpoint-addressed config (gh #49): "" is Main, otherwise a roam peer's label.
+        // The per-endpoint advisor model lives on THAT server's config, so the editor must
+        // address that server rather than whichever chat is on screen.
+        void (*grouse_unstable_config_read_for)(void *h, const char *peer, const char *key,
+                                                int is_secret);
+        void (*grouse_unstable_config_upsert_for)(void *h, const char *peer, const char *key,
+                                                  const char *value, int is_secret);
+        void (*grouse_unstable_config_remove_for)(void *h, const char *peer, const char *key,
+                                                  int is_secret);
         void (*grouse_unstable_supported_models)(void *h, const char *provider_id);
         void (*grouse_unstable_providers_list)(void *h);
         void (*grouse_unstable_recipes_list)(void *h);

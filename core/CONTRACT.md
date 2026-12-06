@@ -847,6 +847,12 @@ Separate `GrouseUnstable` interface, clearly marked for retirement. Methods
   `config_remove(key, is_secret)` calls `_goose/unstable/config/remove`; the caller re-reads to
   confirm. Secrets are NOT enumerable through goose's ACP surface — a client can only name one
   it already knows. Changes made here apply to new sessions; process env still overrides config.
+  `config_read_for(peer, key, is_secret)`, `config_upsert_for(peer, key, value, is_secret)` and
+  `config_remove_for(peer, key, is_secret)` are the same three calls addressed to ONE endpoint:
+  `peer == ""` is the main wire, a label is that roam peer. An unknown/offline label answers
+  `on_error("peer:<label>", …)` and writes nothing — it must never fall back to Main, which
+  would put the value on the wrong server (the per-endpoint advisor model, grouse#49). The
+  read uses the same `on_config_value` event; callers ask for one endpoint at a time.
 - `resources_read(session_id, uri, extension)` → app html
 - `recipes_list/schedule/save/delete`, `schedules_list/pause/unpause/run_now/delete/update`
 - `working_dir_update(session_id, dir)`; `tools_call(session_id, name, args)` is

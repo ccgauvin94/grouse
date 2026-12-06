@@ -86,7 +86,7 @@ pub(crate) use pins::{
 use pins::{pins_path, verify_card_fingerprint, verify_card_pin};
 #[allow(unused_imports)]
 pub(crate) use transport::{RoamCodec, RoamTransport};
-pub(crate) use state::{active_peer, all_peer_sessions, freshness_stamp, peer_for_session};
+pub(crate) use state::{active_peer, all_peer_sessions, freshness_stamp, peer_by_label, peer_for_session};
 pub(crate) use supervisor::{list_all_peer_sessions, peer_session_modes};
 
 

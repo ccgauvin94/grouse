@@ -101,7 +101,15 @@ use crate::{
 /// older `.so` must be refused at load.
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
 /// to 21 with the client-side declarations.
-pub const GROUSE_ABI_VERSION: u32 = 23;
+///
+/// 24: three endpoint-addressed config symbols — `grouse_unstable_config_read_for`,
+/// `_upsert_for` and `_remove_for` — so a per-endpoint setting (the advisor model,
+/// gh #49) can be written to THAT server instead of whichever chat is on screen.
+/// No listener slot changed, but the desktop declares them, so an older `.so` must
+/// be refused rather than called with a missing symbol.
+/// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
+/// to 24 with the client-side declarations.
+pub const GROUSE_ABI_VERSION: u32 = 24;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -1887,6 +1895,68 @@ pub extern "C" fn grouse_unstable_config_upsert_ex(h: *mut c_void, key: *const c
 pub extern "C" fn grouse_unstable_config_remove(h: *mut c_void, key: *const c_char, is_secret: i32) {
     let Some(key) = (unsafe { c_param(key) }).map(str::to_owned) else { return };
     catch_unwind(AssertUnwindSafe(|| handle(h).unstable.config_remove(key, is_secret != 0))).ok();
+}
+
+/// Read/write/delete one key on ONE named endpoint (`peer == ""` is Main). Added for the
+/// per-endpoint advisor model (gh #49): the value lives in that server's config, so the
+/// editor must address that server rather than whatever chat is on screen.
+#[no_mangle]
+pub extern "C" fn grouse_unstable_config_read_for(
+    h: *mut c_void,
+    peer: *const c_char,
+    key: *const c_char,
+    is_secret: i32,
+) {
+    let (Some(peer), Some(key)) = (
+        (unsafe { c_param(peer) }).map(str::to_owned),
+        (unsafe { c_param(key) }).map(str::to_owned),
+    ) else {
+        return;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).unstable.config_read_for(peer, key, is_secret != 0)
+    }))
+    .ok();
+}
+
+#[no_mangle]
+pub extern "C" fn grouse_unstable_config_upsert_for(
+    h: *mut c_void,
+    peer: *const c_char,
+    key: *const c_char,
+    value: *const c_char,
+    is_secret: i32,
+) {
+    let (Some(peer), Some(key), Some(value)) = (
+        (unsafe { c_param(peer) }).map(str::to_owned),
+        (unsafe { c_param(key) }).map(str::to_owned),
+        (unsafe { c_param(value) }).map(str::to_owned),
+    ) else {
+        return;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).unstable.config_upsert_for(peer, key, value, is_secret != 0)
+    }))
+    .ok();
+}
+
+#[no_mangle]
+pub extern "C" fn grouse_unstable_config_remove_for(
+    h: *mut c_void,
+    peer: *const c_char,
+    key: *const c_char,
+    is_secret: i32,
+) {
+    let (Some(peer), Some(key)) = (
+        (unsafe { c_param(peer) }).map(str::to_owned),
+        (unsafe { c_param(key) }).map(str::to_owned),
+    ) else {
+        return;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).unstable.config_remove_for(peer, key, is_secret != 0)
+    }))
+    .ok();
 }
 
 #[no_mangle]

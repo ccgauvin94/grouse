@@ -1498,6 +1498,15 @@ impl Core {
                 .first()
                 .map(|peer| peer.clone() as Arc<dyn crate::spine::RpcConn>)
         }));
+        // …and by LABEL, for the few intents that must address ONE endpoint rather than
+        // the chat on screen (a per-endpoint config read/write — the advisor model, gh #49).
+        let weak = Arc::downgrade(&core);
+        crate::spine::register_peer_label_resolver(Arc::new(move |label: &str| {
+            let core = weak.upgrade()?;
+            let peers = core.inner.peers.lock();
+            crate::roam::peer_by_label(&peers, label)
+                .map(|peer| peer as Arc<dyn crate::spine::RpcConn>)
+        }));
         core
     }
 
