@@ -236,6 +236,10 @@ class ConnectionManager private constructor(context: Context) {
         val files: List<FileBlock> = emptyList(),
         val sessionId: String?,
         val id: Long = 0L,
+        /** True between a Steer tap and the core proving it landed (its text appears as a
+         *  user row) or the turn ending. The row STAYS in the deque while this is set: a
+         *  steer that never lands has to come back to the queue, not vanish with the text. */
+        val steering: Boolean = false,
     )
     private val pendingSends = ArrayDeque<PendingSend>()
     /** Source of `PendingSend.id`. Assigned in enqueue() so nothing else has to thread one. */
@@ -248,6 +252,9 @@ class ConnectionManager private constructor(context: Context) {
         val id: Long,
         val text: String,
         val attachments: Int,
+        /** A steer was fired into the live turn and has not resolved yet — the card keeps
+         *  saying so instead of disappearing at the tap (gh #54). */
+        val steering: Boolean = false,
     )
 
     /** THIS chat's parked messages, oldest first (what the cards above the composer render). */
@@ -263,7 +270,7 @@ class ConnectionManager private constructor(context: Context) {
     private fun publishQueue(sessionId: String? = currentSession.value) {
         queuedCount.value = queuedFor(sessionId)
         queuedSends.value = pendingSends.filter { it.sessionId == sessionId }
-            .map { QueuedSend(it.id, it.text, it.images.size + it.files.size) }
+            .map { QueuedSend(it.id, it.text, it.images.size + it.files.size, it.steering) }
     }
     private fun enqueue(p: PendingSend) {
         pendingSends.add(p.copy(id = ++sendSeq))
@@ -379,6 +386,10 @@ class ConnectionManager private constructor(context: Context) {
 
     /** The chat being opened becomes the one whose turn state the UI shows. */
     private fun resetTurnRouting(sessionId: String? = currentSession.value) {
+        // Leaving a chat cannot confirm a steer that chat still owns: un-flag it so the card
+        // shows as queued again (and drains with the rest of that chat's queue), instead of
+        // going back to it later and finding a spinner over a turn that is long gone.
+        if (currentSession.value != sessionId) revertSteers(currentSession.value)
         activeRunId = sessionId?.let { activeRunIds[it] }
         activeRunIdState.value = activeRunId
         turnInFlightSession = sessionId?.takeIf { inFlight.contains(it) }
@@ -2700,8 +2711,14 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
         if (voiceState.value != VoiceState.IDLE) main.postDelayed(thinkingFiller, THINKING_FILLER_MS)
         val prompt = Prompt(blocks)
         val exp = expect?.let { SendExpect(it) }
+        // A prompt WITH IMAGES is the blocking case: the core's image policy decodes,
+        // resizes and re-encodes every one inside this FFI call, which froze the composer
+        // until it returned (gh #53). That call — and only that call — moves off the
+        // caller's thread; a text prompt stays synchronous so Stop cannot overtake it on
+        // the intents queue. Everything else here is caller-thread state bookkeeping.
+        val blocking = images.isNotEmpty()
         if (files.isEmpty()) {
-            core.sendPrompt(prompt, exp)
+            if (blocking) io { core.sendPrompt(prompt, exp) } else core.sendPrompt(prompt, exp)
         } else {
             // Streaming sources: the core pulls 8 MiB at a time, so a 100 MB
             // file never exists as a whole in either language.
@@ -2712,9 +2729,12 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
             }
             if (sources.isEmpty()) {
                 noteApp("app: every attachment source failed to open — sending text only")
-                core.sendPrompt(prompt, exp)
+                if (blocking) io { core.sendPrompt(prompt, exp) } else core.sendPrompt(prompt, exp)
             } else {
-                core.sendPromptWithFiles(prompt, sources, exp)
+                // The upload is already asynchronous (the core streams it); the only
+                // synchronous cost is the image policy when the file went out with photos.
+                if (blocking) io { core.sendPromptWithFiles(prompt, sources, exp) }
+                else core.sendPromptWithFiles(prompt, sources, exp)
             }
         }
     }
@@ -2759,8 +2779,12 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
         val i = pendingSends.indexOfFirst { it.id == id && it.sessionId == sid }
         if (i < 0) return
         val p = pendingSends[i]
+        if (p.steering) return   // already in flight — a second tap must not re-steer it
         if (p.text.isBlank() || p.images.isNotEmpty() || p.files.isNotEmpty()) return
-        pendingSends.removeAt(i)
+        // The row STAYS (flagged, not removed) until the core proves the steer landed or
+        // the turn ends and it reverts: gh #54 — removing it at the tap left no sign a
+        // steer was pending, and a steer that failed silently lost the text with the card.
+        pendingSends[i] = p.copy(steering = true)
         publishQueue(sid)
         noteApp("app: steer queued #$id (run $run)")
         // A steer IS this chat's turn continuing: mark it in flight rather than busy-only, or
@@ -2770,6 +2794,40 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
         turnInFlightSession = sid
         busy.value = true
         io { unstable.steer(p.text, run) }
+    }
+
+    /** Drop every `steering` row of ONE chat whose text the core has echoed back as a user
+     *  row — that echo is the only confirmation a steer landed that exists today. Called
+     *  after each transcript update; the chat's rows ARE `messages` (cleared on open), so
+     *  the text comparison is scoped to the chat on screen. */
+    private fun confirmSteers(sessionId: String?) {
+        if (pendingSends.none { it.steering && it.sessionId == sessionId }) return
+        val userTexts = messages.asSequence()
+            .filter { it.role == "user" }
+            .map { it.text.trim() }
+            .toSet()
+        if (userTexts.isEmpty()) return
+        val before = pendingSends.size
+        pendingSends.removeAll { it.sessionId == sessionId && it.steering && it.text.trim() in userTexts }
+        if (pendingSends.size != before) {
+            noteApp("app: steer confirmed (${before - pendingSends.size} landed) sid=$sessionId")
+            // Default target: repaint the cards of the chat ON SCREEN (the drain paths in
+            // this class publish the same way), never paint a background chat's queue here.
+            publishQueue()
+        }
+    }
+
+    /** Put still-`steering` rows of ONE chat back into the queue. A steer that did not land
+     *  must become visible again rather than stay stuck behind a spinner: this is the
+     *  revert edge for a turn ending, a chat switch, or a lost wire. */
+    private fun revertSteers(sessionId: String?) {
+        if (pendingSends.none { it.steering && it.sessionId == sessionId }) return
+        for (j in pendingSends.indices) {
+            val q = pendingSends[j]
+            if (q.sessionId == sessionId && q.steering) pendingSends[j] = q.copy(steering = false)
+        }
+        noteApp("app: steer reverted to queued sid=$sessionId")
+        publishQueue()
     }
 
     /** Drop one parked message without sending it (the card's ✕). */
@@ -3780,6 +3838,10 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
                 replayProgress.value = 0
             }
         }
+        // A steer's confirmation is its own text coming back as a user row (the core echoes
+        // every prompt, steered or sent), so each transcript update is a chance to retire a
+        // "steering…" card. `messages` is the chat on screen's rows, hence `shown`.
+        confirmSteers(shown)
     }
 
     /** An open answer belongs to the chat on screen. Peers may report a raw session
@@ -4010,6 +4072,12 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
         val endedRunId = activeRunIds[sessionId]
         inFlight.remove(sessionId)
         activeRunIds.remove(sessionId)
+        // A steer is only ever confirmed by its own text reaching the transcript. Whatever
+        // this turn DID echo is retired now; anything still flagged did not land, so it must
+        // go back to being a queued card rather than sit behind a spinner forever. Do this
+        // before the drain below: the reverted rows are candidates for the next turn.
+        confirmSteers(sessionId)
+        revertSteers(sessionId)
         val shown = sessionId == currentSession.value
         if (shown) {
             val wasCompacting = compacting.value

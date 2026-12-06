@@ -2,13 +2,18 @@
 
 package id.gauvin.grouse
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
@@ -28,11 +33,18 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
@@ -245,3 +257,100 @@ fun AttachmentCard(
         }
     }
 }
+
+/**
+ * The composer's preview of one image that is about to be sent: the photo
+ * ITSELF, not a card.
+ *
+ * A card could only ever say "image 1 · image/png · 1.2 MB", so with two photos
+ * picked you could not tell which was which — and the ✕ is the only way back, so
+ * picking the wrong one had no confirmation at all. The Sent bubble already
+ * renders thumbnails; the draft was the one place a picked photo was invisible.
+ *
+ * Decoding is cached per payload: [remember] keys on the base64 string, so a
+ * recomposition (typing, the send button lighting) never re-decodes. No Coil or
+ * Glide here — the app has no image loader, and [BitmapFactory] with an
+ * `inSampleSize` is all a 72 dp square needs.
+ */
+@Composable
+fun ImageDraftCard(
+    block: ImageBlock,
+    modifier: Modifier = Modifier,
+    size: Dp = 72.dp,
+    onRemove: (() -> Unit)? = null,
+) {
+    // A thumbnail only ever fills `size`, but decoding an 8 MP capture at full
+    // resolution would allocate ~32 MB for it; ask for twice the card so it stays
+    // crisp on any density without the OOM risk.
+    val minEdgePx = with(LocalDensity.current) { (size * 2).roundToPx() }
+    val bitmap = remember(block.dataB64, minEdgePx) { decodeDraftThumbnail(block.dataB64, minEdgePx) }
+
+    if (bitmap == null) {
+        // Undecodable (not really an image, or an OOM while decoding): still show
+        // something removable rather than a hole in the row.
+        AttachmentCard(
+            AttachedFile("image", block.mimeType, -1),
+            modifier = modifier,
+            onRemove = onRemove,
+        )
+        return
+    }
+
+    Box(
+        modifier
+            .size(size)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = null, // decorative: the ✕ below is the control
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (onRemove != null) {
+            // A plain clickable Box, not an IconButton: M3 enforces a 48 dp
+            // minimum touch target, i.e. two thirds of a 72 dp thumbnail. The
+            // dark disc is what keeps the ✕ legible on a white photo.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Close, contentDescription = "remove image",
+                    tint = Color.White, modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Decode a base64 image payload into a bitmap no smaller than [minEdgePx] on its
+ * long edge (or the original, if it is smaller already).
+ *
+ * Two passes: bounds first (`inJustDecodeBounds` reads only the header), then the
+ * real decode with a power-of-two `inSampleSize` — BitmapFactory rounds anything
+ * else down, so computing it that way is what actually survives to the decoder.
+ * `runCatching` because bad base64 and OOM are both "draw the fallback instead",
+ * not "crash the composer".
+ */
+private fun decodeDraftThumbnail(b64: String, minEdgePx: Int): ImageBitmap? = runCatching {
+    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+    if (bytes.isEmpty()) return@runCatching null
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val longest = maxOf(bounds.outWidth, bounds.outHeight)
+    if (longest <= 0) return@runCatching null
+    val want = minEdgePx.coerceAtLeast(1)
+    var sample = 1
+    while (longest / (sample * 2) >= want) sample *= 2
+    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+}.getOrNull()

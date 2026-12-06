@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
@@ -495,10 +496,31 @@ fun ExtensionsScreen(cm: ConnectionManager, nav: NavController) {
 
 // ---- Model pickers ----------------------------------------------------------
 
-/** Full-width model picker sheet: source (provider), model (per source), and
- *  thinking effort when the current model exposes it (goose 1.46 sends
- *  `thinking_effort` only for models that support extended thinking). Opens
- *  from the model pill; the Tune-panel dropdowns share the same widgets. */
+/** The model picker — LIST-FIRST, one screen, nothing hidden behind a dropdown.
+ *
+ *  The old shape was a form: a full-width Provider dropdown stacked over a Model dropdown,
+ *  so the sheet could not answer "what am I on?" until both fields were read, and the
+ *  provider list — the thing that explains why the model list looks the way it does — was
+ *  a drill-down you had to open to even see. Now the header states the current
+ *  provider · model, the providers are one horizontally-scrolling chip row (every provider
+ *  visible, one tap each), and the body is the list itself: searchable, current model
+ *  pinned, checkmark on the live value. Typing is the fast path — one field over the whole
+ *  list beats narrowing provider-then-model.
+ *
+ *  Two data facts shape the list. (1) goose sends the MODEL choices for the provider that
+ *  is ACTIVE only (the model list is provider-scoped: LocalAI and OpenRouter never mix),
+ *  so there is no cross-provider model inventory — the search deliberately
+ *  covers every model the sheet holds instead of inventing a merged catalog. (2) A
+ *  provider chip therefore does what the old Provider dropdown did: it PICKS that provider
+ *  (`onPick("provider", …)`, a config write the server answers with that provider's models)
+ *  and the sheet stays open across it. "All" means "don't narrow" and is the default; the
+ *  rows are one provider's either way. A row's second line is the provider that produced
+ *  it — never a context window or any other attribute this payload does not carry.
+ *
+ *  Effort (model-dependent: goose sends `thinking_effort` only for models with extended
+ *  thinking, and the list may legitimately be just ["off"]) is a segmented row at the
+ *  bottom, which is a one-tap knob for the 2–5 values it really has.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ModelSheet(
@@ -514,38 +536,240 @@ internal fun ModelSheet(
 ) {
     LaunchedEffect(Unit) { onRefresh() }
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        var query by rememberSaveable { mutableStateOf("") }
+        // "" = All (no narrowing). A specific id also asks the server for that provider.
+        var providerFilter by rememberSaveable { mutableStateOf("") }
+        var showCustomDialog by remember { mutableStateOf(false) }
+
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            val byId = options.associateBy { it.id }
+            val providerOpt = byId["provider"]
+            val modelOpt = byId["model"]
+            val effortOpt = byId["thinking_effort"]
+            val activeProvider = providerOpt?.currentValue.orEmpty()
+            fun providerLabelOf(id: String) =
+                providerOpt?.choices?.firstOrNull { it.value == id }?.label ?: id
+            fun modelLabelOf(v: String) = modelOpt?.choices?.firstOrNull { it.value == v }?.label ?: v
+            fun matchesQuery(label: String, value: String) =
+                query.isBlank() || label.contains(query, ignoreCase = true) ||
+                    value.contains(query, ignoreCase = true)
+
             Text(stringResource(R.string.model_title), style = MaterialTheme.typography.titleLarge)
+            // The answer before any tap: current provider · current model. ("current" is the
+            // legacy literal goose used to accept; it never was a model id — see CustomModelDialog.)
+            val currentValue = modelOpt?.currentValue.orEmpty()
+            val currentDescriptor = buildList {
+                if (activeProvider.isNotBlank()) add(providerLabelOf(activeProvider))
+                if (currentValue.isNotBlank()) add(
+                    if (currentValue == "current") "Provider default" else modelLabelOf(currentValue)
+                )
+            }.joinToString(" · ")
+            if (currentDescriptor.isNotBlank()) Text(
+                currentDescriptor, style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
             Spacer(Modifier.height(12.dp))
+
             if (options.isEmpty()) {
                 Text(stringResource(R.string.loading_model_options), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline)
             } else {
-                val byId = options.associateBy { it.id }
-                // Source first — the model list is provider-scoped. The provider list comes
-                // from ConnectionManager.providerChoices() (the single shared source honoring
-                // showAllProviders), never re-derived here (A-10).
-                byId["provider"]?.let { opt ->
-                    ConfigDropdown(
-                        if (providers.isEmpty()) opt
-                        else opt.copy(choices = opt.choices.filter {
-                            it.value in providers || it.value == opt.currentValue
-                        }),
-                        onPick,
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    placeholder = { Text("Search models") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                // Providers as chips, from ConnectionManager.providerChoices() (the single
+                // shared source honoring showAllProviders, A-10) — never re-derived here.
+                // Fallback to the option's own values keeps an older server usable.
+                val providerIds = if (providers.isNotEmpty()) providers
+                    else providerOpt?.choices?.map { it.value }.orEmpty()
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = providerFilter.isEmpty(),
+                        onClick = { providerFilter = "" },
+                        label = { Text("All") },
                     )
+                    providerIds.forEach { id ->
+                        FilterChip(
+                            selected = providerFilter == id,
+                            onClick = {
+                                providerFilter = id
+                                // Only the active provider's models are in hand; asking for
+                                // another IS a provider pick (config write, server re-answers
+                                // with that provider's list). Same provider: just narrow.
+                                if (id != activeProvider) onPick("provider", id)
+                            },
+                            label = { Text(providerLabelOf(id)) },
+                        )
+                    }
                 }
-                // Models for the CURRENT source.
-                byId["model"]?.let { ModelDropdown(it, knownModels, onPick) }
-                // Effort, only when the server offers it (model-dependent).
-                byId["thinking_effort"]?.let { ConfigDropdown(it, onPick) }
+                Spacer(Modifier.height(8.dp))
+
+                if (modelOpt == null) {
+                    Text(stringResource(R.string.loading_model_options), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline)
+                } else {
+                    // A chip tap on another provider is a config write that the server
+                    // answers with that provider's models. Until it lands, the rows below
+                    // are still the OLD provider's — labelled with the old provider, so
+                    // they are not a lie, but flag the pending switch rather than blanking
+                    // the list (a failed pick must not leave an empty sheet).
+                    if (providerFilter.isNotEmpty() && providerFilter != activeProvider) Text(
+                        stringResource(R.string.loading_model_options),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                    val rows = buildList {
+                        addAll(modelOpt.choices.map { ModelRow(it.value, it.label, hasProvider = true) })
+                        // Live-fetched ids the catalog does not feature: plain rows, name only.
+                        val featured = modelOpt.choices.map { it.value }.toSet()
+                        knownModels.filter { it !in featured }.sorted().forEach {
+                            add(ModelRow(it, it, hasProvider = false))
+                        }
+                    }.distinctBy { it.value }.filter { matchesQuery(it.label, it.value) }
+                    // Pin the live value first — but only when it survives the filter, and
+                    // synthesise it when it is a custom id the list does not carry, so the
+                    // checkmark is always visible while it matches.
+                    val pinned = currentValue.takeIf { it.isNotBlank() && it != "current" }
+                        ?.let { cv ->
+                            rows.firstOrNull { it.value == cv } ?: ModelRow(cv, modelLabelOf(cv), hasProvider = true)
+                                .takeIf { matchesQuery(it.label, it.value) }
+                        }
+                    val rest = rows.filter { it.value != pinned?.value }
+
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                        if (pinned != null) {
+                            item(key = "current-label") {
+                                Text("Current", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                            }
+                            item(key = "current-row") {
+                                ModelRowItem(
+                                    label = pinned.label,
+                                    secondary = if (pinned.hasProvider) providerLabelOf(activeProvider) else null,
+                                    selected = true,
+                                ) { onPick("model", pinned.value) }
+                            }
+                            if (rest.isNotEmpty()) item(key = "current-divider") {
+                                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                            }
+                        }
+                        items(rest, key = { "m:" + it.value }) { row ->
+                            ModelRowItem(
+                                label = row.label,
+                                secondary = if (row.hasProvider) providerLabelOf(activeProvider) else null,
+                                selected = false,
+                            ) { onPick("model", row.value) }
+                        }
+                        if (rows.isEmpty() && pinned == null) item(key = "empty") {
+                            Text(
+                                if (query.isBlank()) "No models on this provider"
+                                else "No models match “$query”",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            )
+                        }
+                        // The escape hatch: CustomModelDialog collects the id and hands it
+                        // back through the SAME onPick every row uses, so no new protocol.
+                        item(key = "custom") { ModelRowItem(
+                            label = stringResource(R.string.custom_model_menu),
+                            secondary = null,
+                            selected = false,
+                            leading = { Icon(Icons.Filled.Add, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)) },
+                        ) { showCustomDialog = true } }
+                    }
+                }
+
+                // Effort, only when the server offers it (model-dependent). A segmented row
+                // is a one-tap knob for the 2–5 values it really has; anything longer falls
+                // back to the dropdown rather than overflowing the width.
+                if (effortOpt != null && effortOpt.choices.isNotEmpty()) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(effortOpt.name, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (effortOpt.choices.size <= 5) {
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            effortOpt.choices.forEachIndexed { i, c ->
+                                SegmentedButton(
+                                    selected = c.value == effortOpt.currentValue,
+                                    onClick = { onPick(effortOpt.id, c.value) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = i, count = effortOpt.choices.size),
+                                ) { Text(c.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                    } else {
+                        ConfigDropdown(effortOpt, onPick)
+                    }
+                }
             }
+
+            if (showCustomDialog && modelOpt != null) CustomModelDialog(
+                initial = modelOpt.currentValue,
+                onConfirm = { v ->
+                    showCustomDialog = false
+                    if (v.isNotBlank()) onPick("model", v)
+                },
+                onDismiss = { showCustomDialog = false },
+            )
         }
+    }
+}
+
+/** One row in the model list. [hasProvider] is false for live-fetched ids the catalog does
+ *  not carry: those get no second line, because the sheet has no provider fact about them
+ *  beyond the one list they arrived in and inventing one would be a guess. */
+private data class ModelRow(val value: String, val label: String, val hasProvider: Boolean)
+
+@Composable
+private fun ModelRowItem(
+    label: String,
+    secondary: String?,
+    selected: Boolean,
+    leading: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!secondary.isNullOrBlank()) Text(
+                secondary, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) Icon(
+            Icons.Filled.Check, contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 8.dp).size(20.dp),
+        )
     }
 }
 
 /** Compact model pill for the input row — the same slot/shape as the MODE pill
  *  beside it. Lists goose's featured models for the current provider plus the
- *  live-known set (same entries as the Tune panel's ModelDropdown), and a
+ *  live-known set (same entries as the model sheet lists), and a
  *  "Custom model…" escape hatch for ids the catalog doesn't feature. */
 @Composable
 internal fun ModelPill(

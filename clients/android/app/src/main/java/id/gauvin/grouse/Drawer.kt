@@ -52,8 +52,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Build
@@ -125,8 +123,9 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
     query: String = "", onClearQuery: () -> Unit = {}) {
     var showNewProject by remember { mutableStateOf(false) }
     // The creation row asks which KIND of chat: a mode is written at `session/new` and
-    // cannot be changed afterwards (goose has no tag mutation), so it is chosen here.
-    var showNewChat by remember { mutableStateOf(false) }
+    // cannot be changed afterwards (goose has no tag mutation), so it is chosen here. A switch
+    // beside the row rather than a menu, because the default (plain chat) should cost one tap.
+    var devMode by remember { mutableStateOf(false) }
     var actionsFor by remember { mutableStateOf<SessionInfo?>(null) }
     // Expansion is the user's own state, kept in the store so the drawer opens the way it
     // was left instead of resetting every launch. rememberSaveable carries it through
@@ -192,10 +191,18 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
             ConnectionManager.queryMatches(query, listOf(proj.name)) ||
             chatsIn(proj.id).isNotEmpty()
     }
+    // Fallback membership, partitioned on whether the project EXISTS rather than on the id being
+    // null: a session whose project_id names nothing used to render nowhere at all (cards come
+    // from `projects`, free chats are keyed on a null id, so it fell between them). It happens
+    // when a project is deleted, and when a session list arrives from another wire ahead of the
+    // project list -- in both cases the chat must stay reachable instead of silently vanishing.
+    val orphanChats = activeChats.filter { it.projectId != null && projects.none { p -> p.id == it.projectId } }
     // Nothing left anywhere: the add-buttons and section headers would be the only rows, which
-    // is worse than saying "no matches" and offering the way out.
+    // is worse than saying "no matches" and offering the way out. Every list is named rather
+    // than leaning on `activeChats` alone, so a newer partition of it cannot quietly stop being
+    // counted and turn a real hit into "no matches".
     val nothingFound = searching && activeChats.isEmpty() && freeChats.isEmpty() &&
-        archivedChats.isEmpty() && projects.isEmpty()
+        orphanChats.isEmpty() && archivedChats.isEmpty() && projects.isEmpty()
 
     @Composable
     fun sessionRow(s: SessionInfo, indent: Boolean) {
@@ -270,7 +277,10 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
               Text(stringResource(R.string.projects), style = MaterialTheme.typography.labelMedium,
                   color = MaterialTheme.colorScheme.primary)
               Spacer(Modifier.weight(1f))
-              Icon(if (projectsCollapsed) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+              // Down = "it will drop open" when collapsed, up = "it will fold away" when open;
+              // the description names the TAP, not the current state, so it stays paired with
+              // the action rather than with the arrow.
+              Icon(if (projectsCollapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
                   contentDescription = if (projectsCollapsed) "expand projects" else "collapse projects",
                   modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
           }
@@ -351,32 +361,45 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
             }
         }
         if (!searching) item {
-            Box {
-                addRow("New chat", indent = false) { showNewChat = true }
-                DropdownMenu(expanded = showNewChat, onDismissRequest = { showNewChat = false }) {
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.outline)
-                        },
-                        text = { Text("New chat") },
-                        onClick = { showNewChat = false; cm.newSession(); onOpen() },
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            Icon(painterResource(R.drawable.ic_dev_mode), contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary)
-                        },
-                        text = { Text("New dev chat") },
-                        onClick = { showNewChat = false; cm.newSession(mode = "dev"); onOpen() },
-                    )
+            // One row rather than a two-item menu: a plain chat is the common case, so the tap
+            // makes it and the kind is a switch you set first. A menu charged two taps for the
+            // default and buried the dev option where nobody looked twice.
+            Row(Modifier.fillMaxWidth().clickable {
+                    // A dev chat's mode is written at session/new and cannot be changed after,
+                    // so it is read here, then cleared: the next plain chat must not inherit it.
+                    cm.newSession(mode = if (devMode) "dev" else null)
+                    devMode = false
+                    onOpen()
+                }
+                .padding(start = 10.dp, end = 4.dp)
+                .padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                // Same mark the session row uses, so the choice is visible before it is made.
+                if (devMode) {
+                    Icon(painterResource(R.drawable.ic_dev_mode), contentDescription = null,
+                        modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Filled.Add, contentDescription = null,
+                        modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (devMode) "New dev chat" else "New chat",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f))
+                // Its own target: flipping the switch must not also create the chat the row makes.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Dev", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline)
+                    Spacer(Modifier.width(4.dp))
+                    Switch(checked = devMode, onCheckedChange = { devMode = it })
                 }
             }
         }
         // Remote (roam peer) sessions no longer render here — the Roam tab owns them.
         items(freeChats, key = { "s:" + it.sessionId }) { s -> sessionRow(s, indent = false) }
+        // Unfiled-in-practice chats sit with the other chats rather than in a group of their own:
+        // they are ordinary loose chats from the user's side, the project they name is just gone.
+        items(orphanChats, key = { "o:" + it.sessionId }) { s -> sessionRow(s, indent = false) }
         if (nothingFound) {
             item(key = "nomatch") { DrawerNoMatches(query, onClearQuery) }
         }

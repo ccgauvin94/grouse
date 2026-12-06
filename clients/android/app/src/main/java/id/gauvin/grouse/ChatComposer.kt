@@ -171,17 +171,15 @@ internal fun ChatComposer(
                 // size — which is half the reason it is a card.
                 if (attachments.isNotEmpty() || cm.draftFiles.isNotEmpty()) Row(
                     Modifier.padding(vertical = 4.dp).horizontalScroll(rememberScrollState())) {
-                    // An image is a pick too, so it gets the same card; its size
-                    // is the base64 payload's, which is what will actually go on
-                    // the wire (the original bytes were ~3/4 of it).
+                    // A picked photo shows the photo, not a card: the thumbnail
+                    // is the only confirmation that it is the right one before
+                    // it uploads, and the ✕ is the only way back. (The Sent
+                    // bubble already renders thumbnails, so the draft was the
+                    // odd one out — "image 1 · image/png" told you nothing.)
                     attachments.forEachIndexed { i, img ->
-                        AttachmentCard(
-                            AttachedFile(
-                                "image ${i + 1}",
-                                img.mimeType,
-                                (img.dataB64.length.toLong() * 3) / 4,
-                            ),
-                            modifier = Modifier.padding(end = 6.dp).widthIn(max = 240.dp),
+                        ImageDraftCard(
+                            block = img,
+                            modifier = Modifier.padding(end = 6.dp),
                             onRemove = { attachments.removeAt(i) },
                         )
                     }

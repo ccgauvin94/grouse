@@ -555,9 +555,14 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
     // background (or after a navigate-away).
     DisposableEffect(Unit) { onDispose { cm.stopConversation() } }
 
+    // MULTI-select, and every pick APPENDS: three photos used to be three trips through a
+    // single-select picker. The bound is ours, not the platform's — images ride the prompt
+    // inline, so an unbounded pick is an unbounded prompt (gh #51).
     val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? -> uri?.let { readImage(ctx, it)?.let(attachments::add) } }
+        ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris: List<Uri> ->
+        uris.forEach { uri -> readImage(ctx, uri)?.let(attachments::add) }
+    }
 
     // Camera capture (the "camera square" in the + sheet). The system camera writes a
     // full-size JPEG through a FileProvider into our cache. TakePicturePreview — the old
@@ -648,8 +653,20 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
         // Sending is the reader asking to see the reply: follow it even if they had scrolled
         // up to re-read something first. (The desktop pins on send for the same reason.)
         follow = true
-        cm.send(input.trim(), attachments.toList(), cm.draftFiles.toList())
-        input = ""; attachments.clear(); cm.draftFiles.clear()
+        // Snapshot the draft, then CLEAR it BEFORE handing it over. `cm.send` ends up
+        // synchronously decoding/resizing every image (the core's image policy), so on a
+        // image-carrying send it blocks this frame: whatever runs after it cannot paint until
+        // the rescale is done, and a second tap on an unchanged Send button got there first
+        // (gh #53 — it read Stop and stopped the turn that had just started). Clearing first
+        // means the composer is already empty when the frame is drawn, so the button becomes
+        // Stop (and its press becomes Stop) whether or not the send returns quickly.
+        val text = input.trim()
+        val imgs = attachments.toList()
+        val files = cm.draftFiles.toList()
+        input = ""
+        attachments.clear()
+        cm.draftFiles.clear()
+        cm.send(text, imgs, files)
     }
     fun doSend() {
         if (input.isBlank() && attachments.isEmpty() && cm.draftFiles.isEmpty()) return
@@ -840,6 +857,7 @@ internal fun QueuedSendCard(
                         // when there is no wire — that turn can never finish — which is how a
                         // user came to believe their stop messages had been delivered.
                         val note = when {
+                            q.steering -> "steering this turn…"
                             offline -> "not connected — sends when it reconnects"
                             q.attachments > 0 -> "with attachment — sends when this turn ends"
                             else -> "sends when this turn ends"
@@ -853,14 +871,37 @@ internal fun QueuedSendCard(
                         )
                     }
                 }
-                TextButton(
-                    onClick = onSteer,
-                    enabled = canSteer,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text("Steer", style = MaterialTheme.typography.labelLarge)
+                // A steer in flight keeps the card: the row is only cleared when the core
+                // echoes its text into the transcript (or the turn ends and it reverts to
+                // queued). Removing it on the tap hid whether the steer was even pending, and
+                // a failed one took the text with it (gh #54) — so the card stays, says
+                // "steering…", and takes no further taps until it resolves either way.
+                if (q.steering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        "steering…",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                } else {
+                    TextButton(
+                        onClick = onSteer,
+                        enabled = canSteer,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text("Steer", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-                IconButton(onClick = onCancel, modifier = Modifier.size(34.dp)) {
+                IconButton(
+                    onClick = onCancel,
+                    enabled = !q.steering,
+                    modifier = Modifier.size(34.dp),
+                ) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "discard queued message",

@@ -103,62 +103,20 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 
-/** Model picker: a READ-ONLY dropdown. Pick from goose's featured models + ones seen before for the
- *  CURRENT provider (provider-scoped, so LocalAI and OpenRouter never mix, and now also live-fetched
- *  from the provider's actual backend -- see ConnectionManager/onSupportedModels), or
- *  pick "Custom model…" to type any model id in a dialog. Free text is needed for OpenRouter slugs
- *  goose doesn't "feature" (e.g. poolside/laguna-s-2.1) and any local model id not yet in the list. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Free-text model id, for OpenRouter slugs goose doesn't "feature" (e.g.
+ *  poolside/laguna-s-2.1) and any local model id not in the current list. The model sheet's
+ *  last row lands here and commits through the SAME `onPick("model", …)` every row uses —
+ *  no separate protocol.
+ *
+ *  There is deliberately NO "Provider default" entry anywhere: it used to commit the literal
+ *  string "current", which goose forwards verbatim to the backend, and LocalAI answers
+ *   404  model "current" not found
+ *  so selecting it killed the chat until another model was picked. It is also conceptually
+ *  empty — setConfigOption("model", X) makes goose WRITE X into its config.yaml, so whatever
+ *  the picker last chose IS the provider default. `opt.currentValue == "current"` is still
+ *  read defensively (legacy configs), but never produced. */
 @Composable
-fun ModelDropdown(opt: ConfigOption, knownModels: Set<String>, onPick: (String, String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    var showCustomDialog by remember { mutableStateOf(false) }
-    val featured = opt.choices.map { it.value }
-    val entries = (featured + knownModels.filter { it !in featured }).distinct()
-    fun labelFor(v: String) = if (v == "current") "Provider default"
-        else opt.choices.firstOrNull { it.value == v }?.label ?: v
-    fun commit(v: String) { expanded = false; onPick("model", v) }
-    val currentLabel = if (opt.currentValue.isBlank()) "Provider default" else labelFor(opt.currentValue)
-    ExposedDropdownMenuBox(
-        expanded = expanded, onExpandedChange = { expanded = it },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-    ) {
-        OutlinedTextField(
-            value = currentLabel,
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            label = { Text(stringResource(R.string.model)) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.menuAnchor().fillMaxWidth()
-        )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            // NO "Provider default" entry. It committed the literal string "current", which
-            // goose forwards verbatim to the backend, and LocalAI answers
-            //   404  model "current" not found. To see available models, call GET /v1/models
-            // so selecting it killed the chat until another model was picked. It was also
-            // conceptually empty: setConfigOption("model", X) makes goose WRITE X into its
-            // config.yaml, so whatever this picker last chose IS the provider default.
-            entries.forEach { v ->
-                DropdownMenuItem(text = { Text(labelFor(v)) }, onClick = { commit(v) })
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.custom_model_menu)) },
-                onClick = { expanded = false; showCustomDialog = true },
-            )
-        }
-    }
-    if (showCustomDialog) {
-        CustomModelDialog(
-            initial = opt.currentValue,
-            onConfirm = { v -> showCustomDialog = false; if (v.isNotBlank()) commit(v) },
-            onDismiss = { showCustomDialog = false },
-        )
-    }
-}
-
-@Composable
-private fun CustomModelDialog(initial: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun CustomModelDialog(initial: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(if (initial == "current") "" else initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
