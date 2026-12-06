@@ -36,6 +36,14 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
 - **Model is per SERVER**, not per client: `GROUSE_ADVISOR_PROVIDER` / `GROUSE_ADVISOR_MODEL`
   are read from the chat's own goose (`_goose/unstable/config/read`) and pinned on the hidden
   session (`provider` then `model`). Unset, the review runs on the server's default.
+  - **Both clients can now set it** (gh #49), and the editor writes the server's own config —
+    it is not an app preference. Settings → Dev pins Main; each Roam endpoint's page pins THAT
+    endpoint (`_goose/unstable/config/{read,upsert,remove}` addressed by peer label, `""` = Main).
+    Unset is a DELETED key, never an empty string. The pin is applied when the next review's
+    hidden session is minted, so a change needs no reconnect.
+  - A model pinned without its provider resolves against whatever the hidden session already
+    has; the picker sets both. A model the provider does not serve makes the pin fail loudly in
+    the core's log rather than silently disabling the advisor.
 - **The agent answers the notes immediately, in one follow-up turn** — no waiting for the
   user to type. When a review carries a `concern` or a `blocker` and the chat is idle, the core
   sends one `session/prompt` carrying the notes and the instruction to fix what is right, say in

@@ -54,6 +54,9 @@ Controls.Dialog {
         featuresBox.checked = Mgr.features
         assistantStackBox.checked = Mgr.assistantStack
         advisorBox.checked = Mgr.advisor
+        // The advisor's model lives on the server, so the row below is only
+        // truthful if these two keys are read every time the dialog opens.
+        refreshAdvisorConfig()
         dialog.testMessage = ""
     }
     onOpened: reload()
@@ -78,6 +81,73 @@ Controls.Dialog {
         Mgr.advisor = advisorBox.checked
     }
     onClosed: commit()
+
+    // --- advisor model (gh#49, server half) ------------------------------------
+    // The advisor's model is SERVER config, not a QSettings value: two config.yaml
+    // keys, GROUSE_ADVISOR_MODEL and the optional GROUSE_ADVISOR_PROVIDER. Unset
+    // means "the chat's own model", and that is spelled as an ABSENT key — an
+    // empty string is a different value, so absence is what the row reads.
+    // Both keys are non-secret, so a plain read is enough and the shared config
+    // map (`Mgr.gooseConfig`, NOTIFY serverConfigChanged) carries them.
+    readonly property string advisorModelValue: {
+        const rows = Mgr.gooseConfig
+        for (let i = 0; i < rows.length; ++i)
+            if (rows[i].key === "GROUSE_ADVISOR_MODEL") return rows[i].value
+        return ""
+    }
+    readonly property string advisorProviderValue: {
+        const rows = Mgr.gooseConfig
+        for (let i = 0; i < rows.length; ++i)
+            if (rows[i].key === "GROUSE_ADVISOR_PROVIDER") return rows[i].value
+        return ""
+    }
+    readonly property bool advisorModelSet: advisorModelValue.length > 0
+    // A provider is optional, so only show the separator when there is one on
+    // both sides of it.
+    readonly property string advisorDisplay: !advisorModelSet
+        ? qsTr("Chat's model")
+        : (advisorProviderValue.length > 0
+           ? advisorProviderValue + " · " + advisorModelValue
+           : advisorModelValue)
+
+    function refreshAdvisorConfig() {
+        // By name, not read-all: refreshGooseConfig() clears the shared map first,
+        // which would blank the Goose config editor's rows for no reason here.
+        Mgr.readGooseConfig("GROUSE_ADVISOR_MODEL", false)
+        Mgr.readGooseConfig("GROUSE_ADVISOR_PROVIDER", false)
+    }
+
+    function openAdvisorEditor() {
+        advisorProviderField.text = advisorProviderValue
+        advisorModelField.text = advisorModelValue
+        advisorDialog.open()
+    }
+
+    function saveAdvisor() {
+        const model = advisorModelField.text.trim()
+        if (!model.length)
+            return
+        Mgr.setGooseConfig("GROUSE_ADVISOR_MODEL", model, false)
+        const provider = advisorProviderField.text.trim()
+        // A blank provider is a DELETE, not an empty write: an empty string would
+        // pin the provider to nothing instead of letting the server pick one.
+        if (!provider.length)
+            Mgr.removeGooseConfig("GROUSE_ADVISOR_PROVIDER", false)
+        else
+            Mgr.setGooseConfig("GROUSE_ADVISOR_PROVIDER", provider, false)
+        // Confirm by re-reading both: the row above has to show the server's
+        // answer, not what was just typed.
+        refreshAdvisorConfig()
+        advisorDialog.close()
+    }
+
+    function clearAdvisor() {
+        // DELETE both keys — "server default" is the absence of the keys, and only
+        // a delete makes the advisor fall back to the chat's own model.
+        Mgr.removeGooseConfig("GROUSE_ADVISOR_MODEL", false)
+        Mgr.removeGooseConfig("GROUSE_ADVISOR_PROVIDER", false)
+        refreshAdvisorConfig()
+    }
 
     property bool testOk: false
     property string testMessage: ""
@@ -399,6 +469,33 @@ Controls.Dialog {
                     Kirigami.FormData.label: ""
                     text: qsTr("Runs one extra model call after each dev turn and posts a note above the composer.")
                 }
+                // Which model the advisor asks. Server-owned, so it stays editable
+                // even while this client's toggle is off: it is one setting shared
+                // by every client that talks to this server.
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    Kirigami.FormData.label: qsTr("Advisor model:")
+
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: dialog.advisorDisplay
+                    }
+                    Controls.Button {
+                        text: qsTr("Change…")
+                        onClicked: dialog.openAdvisorEditor()
+                    }
+                    Controls.Button {
+                        // Only offered when there is something to clear: the
+                        // unset state is already "Chat's model". A stray provider
+                        // with no model counts — it is inert server-side, and this
+                        // is the only place that can delete it.
+                        visible: dialog.advisorModelSet || dialog.advisorProviderValue.length > 0
+                        text: qsTr("Clear")
+                        onClicked: dialog.clearAdvisor()
+                    }
+                }
 
                 Kirigami.Separator {
                     Layout.fillWidth: true
@@ -429,6 +526,51 @@ Controls.Dialog {
                     Kirigami.FormData.label: ""
                     onClicked: { dialog.close(); dialog.openGooseConfig() }
                 }
+            }
+        }
+    }
+
+    // Two fields, nothing else: the provider is optional (blank = whatever
+    // provider serves the chat's model) and the model is required — "no model"
+    // is the Clear button's job, not an empty field's.
+    Controls.Dialog {
+        id: advisorDialog
+        title: qsTr("Advisor model")
+        modal: true
+        closePolicy: Controls.Popup.CloseOnEscape
+        // A Popup is not an Item, so `Window.window` on it is invalid (see the
+        // note on maxDialogHeight). The attached property goes on the parent
+        // Item instead — this dialog's parent is the SettingsDialog popup, whose
+        // own parent is the window's contentItem.
+        width: Math.min(Kirigami.Units.gridUnit * 30,
+                        dialog.parent && dialog.parent.Window.window
+                            ? dialog.parent.Window.window.width * 0.9
+                            : Kirigami.Units.gridUnit * 30)
+
+        Kirigami.FormLayout {
+            Controls.TextField {
+                id: advisorProviderField
+                placeholderText: qsTr("Optional — same provider as the chat")
+                Kirigami.FormData.label: qsTr("Provider:")
+            }
+            Controls.TextField {
+                id: advisorModelField
+                placeholderText: qsTr("Model name")
+                Kirigami.FormData.label: qsTr("Model:")
+            }
+        }
+
+        footer: RowLayout {
+            spacing: Kirigami.Units.smallSpacing
+            Item { Layout.fillWidth: true }
+            Controls.Button {
+                text: qsTr("Cancel")
+                onClicked: advisorDialog.close()
+            }
+            Controls.Button {
+                text: qsTr("Save")
+                enabled: advisorModelField.text.trim().length > 0
+                onClicked: dialog.saveAdvisor()
             }
         }
     }

@@ -252,6 +252,11 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
         Column(Modifier.padding(pad).padding(horizontal = 16.dp).fillMaxSize()
             .verticalScroll(rememberScrollState())) {
 
+            // Server-side settings (the Dev section's advisor pin among them) are values the
+            // box holds; read them on open so those rows report truth before anything is
+            // tapped. Nothing here needs a chat open — a failed read just leaves them blank.
+            LaunchedEffect(Unit) { cm.loadServerConfig() }
+
             // Status header: connection + current model at a glance.
             Spacer(Modifier.height(4.dp))
             run {
@@ -411,6 +416,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
             // chat "dev" is a mode tag, and its features (plan mode today, an advisor and a
             // changes panel next) are per-chat toggles that will want defaults. Empty on
             // purpose — the section exists so those land here rather than in the chat.
+            var advisorSheet by remember { mutableStateOf(false) }
             SettingsSection("Dev") {
                 // GLOBAL, not per chat: "my dev chats get a second opinion" is how you
                 // work, not a property of one conversation. Off until asked for, because
@@ -419,14 +425,235 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                 SettingsSwitchRow("Review each dev turn with an advisor", advisorOn) { on ->
                     advisorOn = on; cm.setAdvisor(on)
                 }
-                SettingCaption("After every turn in a dev chat, a second model call reviews " +
-                    "what the turn changed and posts a short note above the composer. The " +
-                    "review is about the turn, not part of it — it never joins the " +
-                    "conversation. Plan mode is a per-chat toggle in the composer.")
+                SettingCaption("After every dev turn, a second model call reviews it and " +
+                    "posts a note above the composer.")
+                // The pin is SERVER config (two keys read by the core when it mints the
+                // review's hidden session), so this row reports what the box holds rather
+                // than an app-side preference. Blank means the chat's own model.
+                SettingsNavRow(
+                    label = "Advisor model",
+                    subtitle = advisorModelLabel(cm.advisorProvider.value, cm.advisorModel.value),
+                ) { advisorSheet = true }
+                SettingCaption("Which model writes the review. This row is for every endpoint " +
+                    "at once; each Roam endpoint can pin its own under its endpoint page.")
             }
+            if (advisorSheet) AdvisorModelSheet(cm, peer = null) { advisorSheet = false }
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+// ---- Advisor model (gh #49) --------------------------------------------------
+
+/** "provider · model", or the unset state in words. Shared by the global row and the
+ *  per-endpoint one so both scopes describe the same two server keys the same way. */
+internal fun advisorModelLabel(provider: String, model: String): String = buildList {
+    if (provider.isNotBlank()) add(provider)
+    if (model.isNotBlank()) add(model)
+}.joinToString(" · ").ifBlank { "Chat's model" }
+
+/** The advisor's model is SERVER config, not an app preference: the core reads
+ *  `GROUSE_ADVISOR_MODEL`/`GROUSE_ADVISOR_PROVIDER` from the config of the endpoint that
+ *  owns the chat, at the moment it mints the review's hidden session. So the pin takes
+ *  effect on the next review with no reconnect, and unset (a DELETED key, never "") means
+ *  "the chat's own model".
+ *
+ *  [peer] null = the main server (Settings → Dev), whose provider inventory we do fetch,
+ *  so that scope can offer the catalog as chips. A roam endpoint's inventory is NOT fetched
+ *  here — there is no provider-list call addressed to a peer — so its scope is two text
+ *  fields, seeded from the peer's own keys. A write needs the endpoint live: config/upsert
+ *  routed to an offline peer answers on_error and writes nothing, so the fields stay
+ *  disabled rather than letting Save appear to work.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AdvisorModelSheet(cm: ConnectionManager, peer: String?, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        if (peer == null) AdvisorModelGlobal(cm, onDismiss)
+        else AdvisorModelEndpoint(cm, peer, onDismiss)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AdvisorModelGlobal(cm: ConnectionManager, onDismiss: () -> Unit) {
+    LaunchedEffect(Unit) { cm.refreshProviders() }
+    var showCustom by remember { mutableStateOf(false) }
+    // Start from the advisor's own provider pin; with none, fall back to the chat's provider
+    // so a fresh box shows its models instead of an empty list behind an "All" chip.
+    val chatProvider = cm.config.value.firstOrNull { it.id == "provider" }?.currentValue.orEmpty()
+    var selectedProvider by remember {
+        mutableStateOf(cm.advisorProvider.value.ifBlank { chatProvider })
+    }
+    val pinned = cm.advisorModel.value
+    val models = cm.modelsFor(selectedProvider).distinct()
+
+    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        Text("Advisor model", style = MaterialTheme.typography.titleLarge)
+        Text(
+            advisorModelLabel(cm.advisorProvider.value, cm.advisorModel.value),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+
+        // "Server default" is a DELETE, not a value, so it is its own row rather than a chip
+        // or a blank model id (an empty model id is a name no provider has).
+        Row(
+            Modifier.fillMaxWidth().clickable {
+                cm.clearAdvisorModel(); onDismiss()
+            }.padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Delete, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text("Server default", style = MaterialTheme.typography.bodyLarge)
+                Text("Use the chat's own model",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+
+        if (cm.providers.value.isEmpty()) {
+            Text("Reading providers…", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline)
+        } else {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                cm.providers.value.forEach { p ->
+                    FilterChip(
+                        selected = p.id == selectedProvider,
+                        onClick = { selectedProvider = p.id },
+                        label = { Text(p.name) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                items(models, key = { it }) { m ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            cm.setAdvisorModel(selectedProvider, m); onDismiss()
+                        }.padding(vertical = 10.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(m, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (m == pinned) Icon(Icons.Filled.Check, contentDescription = "current",
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                if (models.isEmpty()) item(key = "empty") {
+                    Text(
+                        if (selectedProvider.isBlank()) "Pick a provider to see its models"
+                        else "No models reported for this provider",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                }
+                // The escape hatch, same shape as the chat model picker's: an id the
+                // inventory does not carry (a model this endpoint has but goose has not
+                // listed yet) still has to be pinnable.
+                item(key = "custom") {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { showCustom = true }
+                            .padding(vertical = 10.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Custom model…", style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCustom) CustomModelDialog(
+        initial = pinned,
+        onConfirm = { v ->
+            showCustom = false
+            if (v.isNotBlank()) { cm.setAdvisorModel(selectedProvider, v); onDismiss() }
+        },
+        onDismiss = { showCustom = false },
+    )
+}
+
+@Composable
+private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss: () -> Unit) {
+    val ready = cm.roamStatus[peer] == "ready"
+    // Read the endpoint's own keys as the sheet opens (and again if it connects while the
+    // sheet is up), so the fields show what the box holds rather than what we remember.
+    LaunchedEffect(peer, ready) { if (ready) cm.readAdvisorFor(peer) }
+
+    var provider by remember(peer) { mutableStateOf(cm.advisorFor(peer).first) }
+    var model by remember(peer) { mutableStateOf(cm.advisorFor(peer).second) }
+    var typed by remember(peer) { mutableStateOf(false) }
+    val landed = cm.advisorFor(peer)
+    // The read lands after the sheet opens; adopt it — but only while nothing has been
+    // typed, or a slow endpoint would wipe an edit mid-word.
+    LaunchedEffect(landed) {
+        if (!typed) { provider = landed.first; model = landed.second }
+    }
+
+    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+        Text("Advisor model", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "$peer · ${advisorModelLabel(landed.first, landed.second)}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        if (!ready) {
+            Text("Connect to this endpoint to change its advisor model — the pin is written " +
+                "to the endpoint itself, not to this phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(bottom = 8.dp))
+        }
+        OutlinedTextField(
+            value = provider, onValueChange = { provider = it; typed = true },
+            enabled = ready, singleLine = true,
+            label = { Text("Provider (optional)") },
+            placeholder = { Text("e.g. openai") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = model, onValueChange = { model = it; typed = true },
+            enabled = ready, singleLine = true,
+            label = { Text("Model") },
+            placeholder = { Text("e.g. gpt-5") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(
+                onClick = { cm.clearAdvisorFor(peer); onDismiss() },
+                enabled = ready,
+            ) { Text("Server default") }
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = { cm.setAdvisorFor(peer, provider.trim(), model.trim()); onDismiss() },
+                enabled = ready,
+            ) { Text("Save") }
+        }
+        // Both empty is the same DELETE as "Server default": say so rather than letting a
+        // blank Save look like a no-op.
+        SettingCaption("Leave both empty to use this endpoint's chat model.")
     }
 }
 

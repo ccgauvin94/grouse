@@ -597,6 +597,7 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
     var actionsFor by remember { mutableStateOf<SessionInfo?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     var badLabel by remember { mutableStateOf<String?>(null) }
+    var advisorSheet by remember { mutableStateOf(false) }
     actionsFor?.let { s -> SessionActionsDialog(cm, s) { actionsFor = null } }
     if (confirmRemove) AlertDialog(
         onDismissRequest = { confirmRemove = false },
@@ -620,6 +621,11 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
     }
     val sessions = cm.sessions.value
         .filter { ConnectionManager.roamPeer(it.sessionId) == label }
+
+    // The advisor pin lives on the ENDPOINT's config, so this page reads it rather than
+    // trusting a value from the main server. Only a live endpoint can answer.
+    LaunchedEffect(label, ready) { if (ready) cm.readAdvisorFor(label) }
+    if (advisorSheet) AdvisorModelSheet(cm, peer = label) { advisorSheet = false }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -659,6 +665,14 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(vertical = 4.dp))
                     }
+                    // Same row shape as Settings → Dev: one line saying provider · model,
+                    // or "Chat's model" when this endpoint holds no pin. Opening it reads
+                    // the endpoint's own keys again.
+                    val (advProvider, advModel) = cm.advisorFor(label)
+                    SettingsNavRow(
+                        label = "Advisor model",
+                        subtitle = advisorModelLabel(advProvider, advModel),
+                    ) { advisorSheet = true }
                 }
             }
             item {

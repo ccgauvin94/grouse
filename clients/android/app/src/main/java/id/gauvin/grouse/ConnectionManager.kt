@@ -2487,6 +2487,30 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
      *  server settings channel (schedule times, etc.). Left as-is for the provider pickers. */
     val serverConfig = mutableStateMapOf<String, String>()
 
+    /** The advisor's pin as the SERVER holds it (Settings → Dev, and per endpoint). Both
+     *  blank = "the chat's own model", which is the unset state — not a value the app invents.
+     *  Filled from onConfigValue, so every path (load, optimistic write, confirming read)
+     *  funnels through one place. */
+    val advisorModel = mutableStateOf("")
+    val advisorProvider = mutableStateOf("")
+
+    /** Each endpoint's advisor pin, keyed by roam label. Separate from [serverConfig] on
+     *  purpose: a peer's reply arrives on the same callback as the main server's, and filing
+     *  it globally would repaint the main row with another box's value. */
+    private val peerConfig = mutableStateMapOf<String, MutableMap<String, String>>()
+
+    /** The endpoint a config read in flight belongs to. The callback carries no peer identity
+     *  (the core asks one endpoint at a time by contract), so this marker is the only thing
+     *  telling onConfigValue where to file the reply. */
+    private var pendingPeerConfigRead: String? = null
+
+    /** Keys still expected for [pendingPeerConfigRead]. readAdvisorFor issues TWO reads, so
+     *  the marker has to survive the first reply; it clears when the second lands. Matched on
+     *  the key rather than counted, because a stray reply for any other key must not be filed
+     *  as the peer's — and every config call runs on the single-threaded `io` executor, so
+     *  replies arrive in issue order and cannot interleave with a later global read. */
+    private val pendingPeerConfigKeys = mutableSetOf<String>()
+
     // --- Goose config settings (global config.yaml + secrets), edited from Settings ---
     /** Full key/value mirror backing the Goose config list. Secret keys carry the app-side
      *  `secret:` prefix so an ordinary key and a secret of the same name stay distinct;
@@ -2531,6 +2555,11 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
         io {
             unstable.configRead("GOOSE_CONTEXT_LIMIT")
             unstable.configRead("GOOSE_FAST_MODEL")
+            // The advisor pin is server config like the rest, but it is read from the
+            // endpoint that owns the chat at mint time — reading it here is only so the
+            // settings row can say what it is before the user opens the sheet.
+            unstable.configRead(ADVISOR_MODEL_KEY)
+            unstable.configRead(ADVISOR_PROVIDER_KEY)
         }
     }
 
@@ -2544,6 +2573,88 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
             unstable.configUpsert(key, value)
             unstable.configRead(key)
         }
+    }
+
+    // --- Advisor model (gh #49): server config, global and per roam endpoint) ---
+
+    /** Pin the advisor's model. [provider] blank means "whatever provider serves that model"
+     *  — the model id alone is often enough, and a wrong provider pin is worse than none. The
+     *  pin is applied when the next review's hidden session is minted, so nothing needs a
+     *  reconnect; the reads below are only confirmation. */
+    fun setAdvisorModel(provider: String, model: String) {
+        advisorProvider.value = provider   // optimistic, like setServerConfig
+        advisorModel.value = model
+        io {
+            unstable.configUpsert(ADVISOR_MODEL_KEY, model)
+            if (provider.isBlank()) unstable.configRemove(ADVISOR_PROVIDER_KEY, false)
+            else unstable.configUpsert(ADVISOR_PROVIDER_KEY, provider)
+            unstable.configRead(ADVISOR_MODEL_KEY)
+            unstable.configRead(ADVISOR_PROVIDER_KEY)
+        }
+    }
+
+    /** Back to "the chat's own model". Both keys are DELETED: an empty string is a model id
+     *  no provider has, not an absent pin. The confirming reads report "" for a removed key,
+     *  which is exactly the blank state. */
+    fun clearAdvisorModel() {
+        advisorProvider.value = ""
+        advisorModel.value = ""
+        io {
+            unstable.configRemove(ADVISOR_MODEL_KEY, false)
+            unstable.configRemove(ADVISOR_PROVIDER_KEY, false)
+            unstable.configRead(ADVISOR_MODEL_KEY)
+            unstable.configRead(ADVISOR_PROVIDER_KEY)
+        }
+    }
+
+    /** Read one endpoint's advisor pin into [peerConfig]. The marker is armed BEFORE the
+     *  calls so an offline endpoint (which answers on_error, not a value) cannot leave a
+     *  reply unattributed — the keys simply never arrive and the next read re-arms it. */
+    fun readAdvisorFor(peer: String) {
+        if (peer.isBlank()) return
+        pendingPeerConfigRead = peer
+        pendingPeerConfigKeys.clear()
+        pendingPeerConfigKeys.add(ADVISOR_MODEL_KEY)
+        pendingPeerConfigKeys.add(ADVISOR_PROVIDER_KEY)
+        io {
+            unstable.configReadFor(peer, ADVISOR_MODEL_KEY, false)
+            unstable.configReadFor(peer, ADVISOR_PROVIDER_KEY, false)
+        }
+    }
+
+    /** One endpoint's pin as last read: (provider, model). Blank pair = unset (its chat's
+     *  own model), or "not read yet" — the sheet reads on open, so the difference is one
+     *  round trip, not a claim the app can make up. */
+    fun advisorFor(peer: String): Pair<String, String> {
+        val row = peerConfig[peer] ?: return "" to ""
+        return row[ADVISOR_PROVIDER_KEY].orEmpty() to row[ADVISOR_MODEL_KEY].orEmpty()
+    }
+
+    /** Pin one endpoint's advisor model. A blank field is the same DELETE "server default"
+     *  is everywhere else, so clearing either half is expressible from the same Save. */
+    fun setAdvisorFor(peer: String, provider: String, model: String) {
+        if (peer.isBlank()) return
+        val row = peerConfig.getOrPut(peer) { mutableStateMapOf() }
+        row[ADVISOR_PROVIDER_KEY] = provider   // optimistic, same as the global row
+        row[ADVISOR_MODEL_KEY] = model
+        io {
+            if (model.isBlank()) unstable.configRemoveFor(peer, ADVISOR_MODEL_KEY, false)
+            else unstable.configUpsertFor(peer, ADVISOR_MODEL_KEY, model, false)
+            if (provider.isBlank()) unstable.configRemoveFor(peer, ADVISOR_PROVIDER_KEY, false)
+            else unstable.configUpsertFor(peer, ADVISOR_PROVIDER_KEY, provider, false)
+        }
+        readAdvisorFor(peer)   // queued after the writes on the same executor: the read IS the confirm
+    }
+
+    /** Back to the endpoint's chat's own model — both keys deleted there, never blanked. */
+    fun clearAdvisorFor(peer: String) {
+        if (peer.isBlank()) return
+        peerConfig.getOrPut(peer) { mutableStateMapOf() }.clear()
+        io {
+            unstable.configRemoveFor(peer, ADVISOR_MODEL_KEY, false)
+            unstable.configRemoveFor(peer, ADVISOR_PROVIDER_KEY, false)
+        }
+        readAdvisorFor(peer)
     }
 
     /** Reload the whole config surface. Clear first so a key removed from another client does
@@ -4412,6 +4523,16 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
         // A failed config RPC leaves the screen spinner spinning forever — including the
         // confirm/read after a write — even though the failure is already reported below.
         if (method.startsWith("_goose/unstable/config")) configBusy.value = false
+        // A peer-addressed config call that failed never replies with a value, so the
+        // pending-peer marker would stay armed and file the NEXT read under that endpoint.
+        // Abandon the whole batch rather than leave it armed: the realistic failure is both
+        // reads dying together (an offline endpoint answers `peer:<label>` before either
+        // call is made), and a half-answer is not worth filing anywhere.
+        if (pendingPeerConfigRead != null &&
+            (method == "peer:$pendingPeerConfigRead" || method.startsWith("_goose/unstable/config/read"))) {
+            pendingPeerConfigRead = null
+            pendingPeerConfigKeys.clear()
+        }
         // Automatic probes (fired at connect / on screen open) are background traffic —
         // only user-initiated calls; a dead probe (e.g. supported-models against a
         // provider the box can't reach) must not greet the user with an alarm at login.
@@ -4518,15 +4639,6 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
     }
 
     private fun onConfigValue(key: String, value: String) {
-        when (key) {
-            "GOOSE_CONTEXT_LIMIT" -> serverContextLimit.value = value
-            "GOOSE_FAST_MODEL" -> serverFastModel.value = value
-        }
-        // Don't let an empty/absent server read clobber an optimistic value the user just
-        // picked — goose's read for a key it doesn't recognize returns "". Without this,
-        // a just-selected provider would flash back to a blank row on the confirming read.
-        if (value.isNotBlank() || serverConfig[key].isNullOrBlank()) serverConfig[key] = value
-
         // The explicit read_ex variants namespace their key (`config:` / `secret:`) because
         // the callback has no is_secret flag. read-all replies are bare and ordinary — a
         // fallback "is this a known secret?" would misclassify an ordinary key that shares a
@@ -4538,6 +4650,35 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
                 key.removePrefix(GOOSE_PLAIN_KEY_PREFIX).trim() to false
             else -> key.trim() to false
         }
+
+        // A peer's reply arrives on this same callback, so file it before anything global
+        // sees it: an endpoint's pin is not the main server's, and letting it through would
+        // repaint the global row with another box's value. The marker clears after the
+        // second expected key, so a global read queued later cannot be swallowed.
+        val peer = pendingPeerConfigRead
+        if (peer != null && bare in pendingPeerConfigKeys) {
+            pendingPeerConfigKeys.remove(bare)
+            peerConfig.getOrPut(peer) { mutableStateMapOf() }[bare] = value
+            if (pendingPeerConfigKeys.isEmpty()) pendingPeerConfigRead = null
+            return
+        }
+
+        when (key) {
+            "GOOSE_CONTEXT_LIMIT" -> serverContextLimit.value = value
+            "GOOSE_FAST_MODEL" -> serverFastModel.value = value
+        }
+        // An absent pin reads back as "": that IS the unset state, so it is assigned rather
+        // than skipped — the advisor row must be able to go back to "Chat's model" without a
+        // restart. (The serverConfig guard below still protects a just-picked value there.)
+        when (bare) {
+            ADVISOR_MODEL_KEY -> advisorModel.value = value
+            ADVISOR_PROVIDER_KEY -> advisorProvider.value = value
+        }
+        // Don't let an empty/absent server read clobber an optimistic value the user just
+        // picked — goose's read for a key it doesn't recognize returns "". Without this,
+        // a just-selected provider would flash back to a blank row on the confirming read.
+        if (value.isNotBlank() || serverConfig[key].isNullOrBlank()) serverConfig[key] = value
+
         if (isSecret) knownSecretConfigKeys.add(bare)
         gooseConfig[gooseConfigEntryKey(bare, isSecret)] = value
         configBusy.value = false
@@ -5027,6 +5168,14 @@ private fun decisionFrom(meta: kotlinx.serialization.json.JsonElement?): Decisio
 
         /** Longest status text that fits beside an endpoint name on one line. */
         const val ROAM_STATUS_MAX = 20
+
+        /** The server config keys the advisor's model comes from. The CORE reads them off
+         *  whichever endpoint owns the chat when it mints a review's hidden session, so the
+         *  value belongs to the server — the app only edits it. Unset means "the chat's own
+         *  model", which is a DELETE, never an empty string (an empty pin would be a model
+         *  id no provider has). Names mirror the core's ADVISOR_MODEL_KEY/PROVIDER_KEY. */
+        const val ADVISOR_MODEL_KEY = "GROUSE_ADVISOR_MODEL"
+        const val ADVISOR_PROVIDER_KEY = "GROUSE_ADVISOR_PROVIDER"
 
         private fun shortLabel(status: String?): String = when {
             status.isNullOrBlank() -> "offline"
