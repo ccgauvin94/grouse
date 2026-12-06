@@ -6,6 +6,42 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a server-global question is asked of the server, not the chat
+
+- **Projects no longer vanish from the drawer when a roam chat is open.** The catalog RPCs
+  (projects, skills, recipes, schedules, providers, operator config) resolved the *displayed*
+  session's connection, so a peer answered them; the drawer then painted the peer's list. They
+  ask Main now, falling back to a peer only when there is no main wire at all.
+- **Skills and Recipes stop failing with a server error** for the same reason: they were asking
+  the peer that happened to be on screen.
+- **Background-work lanes are named for the work.** A delegate lane read `delegate` above a
+  clipped JSON blob; it now takes the run's phase label, or the same "Delegating …" register the
+  transcript chip uses.
+- **The drawer's project chevron pointed the wrong way** in both states, and **a chat whose
+  project is no longer in the list rendered nowhere** — it now shows under CHATS instead.
+- **Sending a photo no longer freezes the composer.** The draft clears immediately and the
+  image rescale runs off the UI thread, so the send button reads Stop in the same frame instead
+  of a beat later — the cause of the second tap that stopped the turn.
+- **A steered message keeps its card, labelled "steering…",** until the text lands in the
+  transcript or the turn ends; a steer that does not land returns to the queue instead of
+  taking your text with it.
+
+### Changed
+
+- **Settings helper text is one factual line.** The long paragraphs under the boundary, the
+  advisor and the assistant stack restated the control and argued for it; the facts stay (what
+  turns off, which server is required, the TLS warning) and the rhetoric does not.
+- **Draft images are thumbnails.** Attach several at once (multi-select) and see the photos, not
+  "image 1 · image/jpeg · 84 kB".
+- **The model sheet is list-first:** current selection in the header, search, provider chips,
+  model rows with a check, effort as a segmented control.
+
+### Added
+
+- **New chat is one row with a Dev switch**, replacing the two-item dropdown that made a binary
+  choice cost two taps.
+
+
 ### Added — decisions with one-tap answers
 
 - **A question can now carry its answers.** `state_ask` puts a card on My Day with two or three
