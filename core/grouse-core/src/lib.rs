@@ -2929,7 +2929,9 @@ impl Core {
                     let background = is_background_work(store.tool_name_of(&item.id).as_deref())
                         || !item.steps.is_empty();
                     let running = running_now(&item.status, item.seq, background);
-                    if let Some(lane) = work_lane(&item.id, &item.text, &item.detail,
+                    // Named for the WORK, not the tool that does it (gh #46).
+                    let title = lane_title(&item.summary, &item.text, &item.detail);
+                    if let Some(lane) = work_lane(&item.id, &title, &item.detail,
                                                   &item.status, &item.steps, running,
                                                   background) {
                         lanes.push(lane);
@@ -2940,7 +2942,10 @@ impl Core {
                         let background = is_background_work(store.tool_name_of(&call.id).as_deref())
                             || !call.steps.is_empty();
                         let running = running_now(&call.status, call.seq, background);
-                        if let Some(lane) = work_lane(&call.id, &call.title, &call.detail,
+                        // A group child has no summary of its own — the group's
+                        // describes the whole run — so its call names it.
+                        let title = lane_title("", &call.title, &call.detail);
+                        if let Some(lane) = work_lane(&call.id, &title, &call.detail,
                                                       &call.status, &call.steps, running,
                                                       background) {
                             lanes.push(lane);
@@ -5180,6 +5185,29 @@ pub(crate) fn is_background_work(tool_name: Option<&str>) -> bool {
     matches!(name.rsplit("__").next(), Some("delegate"))
 }
 
+/// A lane's TITLE: what the agent is doing, not the name of the tool doing it.
+///
+/// The panel used to print the raw call title, so a delegate lane read `delegate`
+/// above a clipped JSON arguments blob — the tool's name instead of its work
+/// (gh #46). The run's own summary is the phase label the transcript chip already
+/// shows, so prefer it; with none (a cache paint, a replay without the model's
+/// narration) fall back to the same [`crate::transcript::tool_label`] the chip
+/// falls back to, which says "Delegating audit the sleep race". The bare title
+/// survives only when that has nothing either, and the client's blank guard is
+/// the last resort.
+fn lane_title(summary: &str, title: &str, detail: &str) -> String {
+    let summary = summary.trim();
+    if !summary.is_empty() {
+        return summary.to_string();
+    }
+    let labelled = crate::transcript::tool_label(title, detail);
+    if labelled.trim().is_empty() {
+        title.trim().to_string()
+    } else {
+        labelled
+    }
+}
+
 /// One transcript tool call as a work lane, or `None` when it is not background work
 /// (see [`is_background_work`]): a step of this turn, however long it runs, is the
 /// transcript's business, not the panel's.
@@ -5731,6 +5759,66 @@ mod tests {
         // Nothing displayed → nothing to report (no panic on a cold core).
         core.inner.hub.display("other");
         let _ = core.activity();
+    }
+
+    #[test]
+    fn a_lane_is_named_for_its_work_not_its_tool() {
+        // gh #46: the panel printed the raw call title, so a delegate lane read
+        // "delegate" above a clipped JSON arguments blob and three subagents were three
+        // identical rows. The run's own summary is the phase label the transcript chip
+        // already shows; with none, the lane falls back to the same "Delegating …" /
+        // "Running …" register the chip uses. The bare tool name is never an answer.
+        let (core, _) = core();
+        let store = core.inner.hub.display("roam:Phaethon:s4");
+
+        // Two consecutive calls collapse into ONE phase, and a group child has no
+        // summary of its own (the group's describes the whole run): its call names it.
+        store.tool_call("delegate", "audit the sleep race", "call-g1", crate::ToolCallKind::Plain);
+        store.tool_name("call-g1", "delegate");
+        store.tool_update("call-g1", "in_progress", "", true);
+        store.tool_call("delegate", "check the mail", "call-g2", crate::ToolCallKind::Plain);
+        store.tool_name("call-g2", "delegate");
+        store.tool_update("call-g2", "in_progress", "", true);
+
+        // A call on its own, with no summary yet (the window before the rewrite, or a
+        // replayed history): its own name and detail still have to read as an action.
+        store.echo_prompt("and the other thing", 0, vec![], vec![]);
+        store.tool_call("delegate", "audit the sleep race", "call-plain", crate::ToolCallKind::Plain);
+        store.tool_name("call-plain", "delegate");
+        store.tool_update("call-plain", "in_progress", "", true);
+
+        // The run's phase label, as the summary rewrite fills it — and its detail is a
+        // JSON arguments blob, exactly the shape the panel used to print.
+        store.echo_prompt("and one more", 0, vec![], vec![]);
+        store.tool_call("delegate", "{\"instructions\":\"check the charger\"}", "call-summed",
+                        crate::ToolCallKind::Plain);
+        store.tool_name("call-summed", "delegate");
+        store.set_run_summary("call-summed", "Checking the charging issue");
+        store.tool_update("call-summed", "in_progress", "", true);
+
+        let lanes = core.activity();
+        let lane = |id: &str| lanes.iter().find(|l| l.id == id).cloned().expect(id);
+        assert_eq!(
+            lane("call-summed").title,
+            "Checking the charging issue",
+            "the run's phase label names the lane, not its tool"
+        );
+        assert!(
+            lane("call-plain").title.starts_with("Delegating"),
+            "'delegate' plus a brief reads as an action: {:?}",
+            lane("call-plain").title
+        );
+        assert!(
+            lane("call-g1").title.starts_with("Delegating")
+                && lane("call-g2").title.starts_with("Delegating"),
+            "a group child is named by its own call: {:?} / {:?}",
+            lane("call-g1").title,
+            lane("call-g2").title
+        );
+        assert!(
+            lanes.iter().all(|l| l.title != "delegate" && !l.title.is_empty()),
+            "never the bare tool name, never blank: {lanes:?}"
+        );
     }
 
     #[test]

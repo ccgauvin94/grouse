@@ -184,7 +184,10 @@ fn summarize(thought: &str) -> String {
 /// detail, in the register of an action ("Running git push origin main"). A
 /// phase that follows narration can have no thinking at all, and a bare `shell`
 /// chip says less than this does.
-fn tool_label(title: &str, detail: &str) -> String {
+///
+/// `pub(crate)` because the background-work panel names its lanes with it too:
+/// a delegate lane must read "Delegating …", not the raw tool title (gh #46).
+pub(crate) fn tool_label(title: &str, detail: &str) -> String {
     // ACP titles usually embed the detail ("shell · git push"); the core also
     // derives one, so prefer what the title says and fall back to the field.
     let (name, embedded) = match title.split_once(" · ") {
