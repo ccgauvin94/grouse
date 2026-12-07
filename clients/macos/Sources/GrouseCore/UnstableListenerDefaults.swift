@@ -37,6 +37,11 @@ public extension GrouseUnstableListener {
     func onConfigValue(key: String, value: String) {}
     func onSupportedModels(provider: String, models: String) {}
     func onProviders(providers: String) {}
+    // One endpoint's inventory, for the per-endpoint advisor picker (grouse#49):
+    // a separate event from onProviders so a peer's catalog cannot repaint the
+    // shared pickers. The macOS app renders neither yet; the default is what keeps
+    // a future conformance from having to stub a surface it does not use.
+    func onPeerProviders(peer: String, providers: String) {}
     func onSessionProbe(sessionId: String, updatedAt: String, messageCount: Int64) {}
     func onContextReport(sessionId: String, report: String) {}
     func onToolResult(text: String, isError: Bool) {}
