@@ -728,8 +728,9 @@ mod tests {
     fn a_suppression_downgraded_by_verification_merges_the_paint() {
         // Paint-then-verify used to call `replace_rich` (no merge gate), then
         // downgrade to a merge: `end_merge()` returned false and the overlap
-        // was APPENDED — the newest turn appeared twice. Verify before painting
-        // so the rows are armed as a merge base from the start.
+        // was APPENDED — the newest turn appeared twice. A downgrade now returns
+        // through `apply_paint_decision` as `replace_rich_for_merge`, which
+        // re-arms the rows already painted as the merge base.
         let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
         let painted = seed_painted(&store);
         let host = TestHost::new(store.clone());
@@ -772,6 +773,102 @@ mod tests {
                 ),
             ],
             "the overlap replaces the painted suffix; the other client's row is new"
+        );
+    }
+
+    /// A fresh-cache open PAINTS BEFORE IT PROBES.
+    ///
+    /// `load_with_plan` used to verify the cache against `session/info` before it
+    /// painted anything, and a FRESH cache is exactly the case that gets
+    /// verified. So every up-to-date open waited one round trip — up to the 30 s
+    /// control-call timeout when a peer was slow to wake — in front of a screen
+    /// the client had already cleared: the roam chat that "occasionally reloaded
+    /// from scratch" was usually just blank until the probe answered. The cache
+    /// is this client's own copy; the probe decides whether the replay may be
+    /// suppressed, not whether the rows are worth showing.
+    #[test]
+    fn a_fresh_cache_open_paints_before_it_probes() {
+        struct Server {
+            store: Arc<crate::transcript::TranscriptStore>,
+            rows_at_probe: StdMutex<Option<usize>>,
+            tails: StdMutex<Vec<Option<u64>>>,
+        }
+        impl ChatEndpoint for Server {
+            fn request(
+                &self,
+                method: &str,
+                params: Value,
+            ) -> BoxFuture<'static, Result<Value, AcpError>> {
+                if method == "_goose/unstable/session/info" {
+                    // What the client can see the instant the probe is ISSUED:
+                    // it must already be the cache paint.
+                    *self.rows_at_probe.lock().unwrap() =
+                        Some(self.store.rich_transcript().len());
+                    return Box::pin(async {
+                        Ok(json!({ "session": { "updatedAt": "listed@t1" } }))
+                    });
+                }
+                assert_eq!(method, "session/load");
+                self.tails.lock().unwrap().push(
+                    params
+                        .pointer("/_meta/replayTail")
+                        .and_then(Value::as_u64),
+                );
+                Box::pin(async { Ok(json!({ "ok": true })) })
+            }
+            fn notify(&self, _method: &str, _params: Value) -> Result<(), AcpError> {
+                Ok(())
+            }
+            fn wire_id(&self, display: &str) -> String {
+                display.to_string()
+            }
+            fn accepts_prompt(&self) -> bool {
+                true
+            }
+            fn label(&self) -> Option<String> {
+                None
+            }
+        }
+
+        // The cached rows come from the cache file; the display store starts
+        // EMPTY, which is what the screen the client cleared holds.
+        let cache = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let painted = seed_painted(&cache);
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        store.set_session("s1");
+        let host = TestHost::new(store.clone());
+        let server = Server {
+            store: store.clone(),
+            rows_at_probe: StdMutex::new(None),
+            tails: StdMutex::new(Vec::new()),
+        };
+        let plan = PaintPlan {
+            suppress: true, // settled and current: the common case
+            merge: false,
+            keep: false,
+            tail: 1,
+            items: Some(painted.clone()),
+            complete: true,
+        };
+
+        crate::roam::runtime()
+            .block_on(load_with_plan(&server, host.as_ref(), &store, "s1", "/w", &plan))
+            .expect("the load answered");
+
+        assert_eq!(
+            *server.rows_at_probe.lock().unwrap(),
+            Some(painted.len()),
+            "the cache must be on screen BEFORE the freshness probe is sent"
+        );
+        assert_eq!(
+            shape(&store.rich_transcript()),
+            shape(&painted),
+            "and it must survive the confirmed suppression unchanged"
+        );
+        assert_eq!(
+            server.tails.lock().unwrap().as_slice(),
+            [Some(1)],
+            "a confirmed suppression still asks only to bind"
         );
     }
 

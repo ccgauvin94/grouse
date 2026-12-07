@@ -287,14 +287,16 @@ pub(crate) async fn load_with_plan(
     plan: &PaintPlan,
 ) -> Result<Value, AcpError> {
     let _load = store.begin_load().await;
-    // A suppression is verified against the server before it is honoured: a
-    // stale freshness baseline would otherwise discard the replay (see
-    // [`verified_ask`]). VERIFY BEFORE PAINTING — a downgrade has to arm the
-    // painted rows as a merge base, which `replace_rich` cannot do after the
-    // fact (the replay tail would append a second copy of the newest turn).
-    // A bind-only plan is NOT verified: verification exists to turn a wrong
-    // "the cache is current" into a merge, and a merge would anchor on the live
-    // rows this plan exists to protect — truncating the reply being streamed.
+    // PAINT FIRST, VERIFY SECOND. The plan's items are this client's own copy of
+    // the chat and there is nothing to wait for; the probe decides whether the
+    // REPLAY may be suppressed, not whether the rows are worth showing. Verifying
+    // first put one `session/info` round trip — up to the 30 s control-call
+    // timeout when a peer is slow to wake — in front of every FRESH-cache open,
+    // which is the common case. That is the roam chat that sat blank on tap and
+    // then "loaded from scratch", while the main wire (which paints before it
+    // dials) came up instantly. A turn in flight (`keep`) paints nothing and is
+    // never probed, exactly as before.
+    apply_paint(store, plan);
     let ask = if plan.keep {
         ReplayAsk::bind_only()
     } else {
@@ -310,7 +312,13 @@ pub(crate) async fn load_with_plan(
         )
         .await
     };
-    apply_paint_decision(store, plan, ask.suppress, ask.merge);
+    // Only a verdict that MOVED owes a second paint: a downgrade has to re-arm
+    // the rows already on screen as a MERGE base, which `replace_rich_for_merge`
+    // does and the earlier plain paint did not. An unchanged verdict is already
+    // painted, and re-painting it would flash the client for nothing.
+    if ask.suppress != plan.suppress || ask.merge != plan.merge {
+        apply_paint_decision(store, plan, ask.suppress, ask.merge);
+    }
     replay_held(endpoint, host, store, key, cwd, ask).await
 }
 

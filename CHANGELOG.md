@@ -6,6 +6,24 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — the roam open paints before it probes the peer
+
+- **A roam chat no longer waits on a freshness probe before it shows anything.**
+  The peer transport verified the cache against `session/info` *before* it
+  painted, and a fresh cache is exactly the case that gets verified — so every
+  up-to-date open sat blank for one round trip (up to the 30 s control-call
+  timeout on a peer slow to wake) and then filled in, which is what read as
+  "it reloaded from scratch". It paints from the cache first now and re-paints
+  only when the probe finds the chat has moved; the downgrade re-arms the same
+  rows as a merge base, so the overlap cannot double the newest turn. The main
+  wire already worked this way, which is why local chats felt instant while roam
+  occasionally did not.
+- **The merge-gap rebuild still exists, and is still a whole-session load.** A
+  chat that gained more than the 100-message merge tail since it was cached
+  cannot be spliced, so the core clears and rebuilds it — correct, but it is the
+  other way an open can look like a cold start. Escalating the tail before that
+  fallback is the next step, not part of this fix.
+
 ### Fixed — a turn that is still working no longer looks idle
 
 - **The desktop's "working…" footer comes back between tool calls.** It was hidden
