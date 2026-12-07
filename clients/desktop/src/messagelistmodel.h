@@ -126,7 +126,13 @@ public:
      *  only while it is BOTH labelled and running. Hiding the footer on the label
      *  alone made a turn that was waiting on the model look finished — which is also
      *  why a chat adopted mid-turn (grouse#62) read as idle the moment its chip got
-     *  a name. */
+     *  a name.
+     *
+     *  A row status is a SNAPSHOT. A dropped turn can leave one reading `in_progress`
+     *  forever — the hazard `buildActivityLanes` dodges by trusting the core's own
+     *  `running` — so the footer is also gated on `Mgr.prompting`. This property may
+     *  suppress the footer only while the client still believes a turn is running;
+     *  it is never the sole liveness test. */
     bool lastLive() const;
 
     /** The row's item id, or "" for an out-of-range index (see idAt). */

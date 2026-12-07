@@ -15,7 +15,9 @@ All notable changes to Grouse are recorded here. The format is based on
   (grouse#62) read as a finished chat the moment its chip got a name. The chip now
   stands in for the footer only while it is BOTH labelled and still `in_progress`
   (`MessageListModel::lastLive` plus `lastSummary`); the unit test keeps the two facts
-  apart, so a kept label can no longer stand in for a live call.
+  apart, so a kept label can no longer stand in for a live call. The incremental paint
+  path re-emits both tail properties now as well, so a reload cannot strand the footer
+  on the previous chat's state.
 - **The phone says "Grouse is working", not "Grouse is thinking".** Same indicator,
   honest word: it marks a turn in progress — including one adopted from another client
   — and says nothing about what the model is doing internally. Both clients now use

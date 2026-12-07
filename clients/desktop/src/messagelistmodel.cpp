@@ -128,6 +128,10 @@ void MessageListModel::replaceAll(const QList<QVariantMap> &rows)
 
 void MessageListModel::applyRows(const QList<QVariantMap> &rows)
 {
+    // The paint can move the tail (rows trimmed or appended), so the two tail
+    // properties have to be re-emitted here like every other mutator. They were not,
+    // and a reload could leave QML holding the previous chat's lastLive/lastSummary.
+    const QString before = lastSummary();
     const int oldCount = m_rows.size();
     const int newCount = rows.size();
     if (oldCount > newCount) {
@@ -154,6 +158,7 @@ void MessageListModel::applyRows(const QList<QVariantMap> &rows)
     if (!m_rows.isEmpty())
         emit dataChanged(index(0, 0), index(m_rows.size() - 1, 0));
     emit countChanged();
+    notifyTailChanged(before);
 }
 
 void MessageListModel::append(const QVariantMap &message)

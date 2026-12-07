@@ -284,6 +284,22 @@ void TstMessageListModel::lastLiveFollowsTheNewestCall()
     model.append(message(2, QStringLiteral("agent"), QStringLiteral("thinking")));
     QVERIFY(!model.lastLive());
     QCOMPARE(live.count(), 2);
+
+    // A paint (reload/merge) replaces the tail wholesale, and applyRows used to skip
+    // the tail notification entirely — a reload would leave QML bound to the previous
+    // chat's lastLive/lastSummary with no signal.
+    int heard = live.count();
+    QVariantMap painted;
+    painted.insert(QStringLiteral("id"), 4);
+    painted.insert(QStringLiteral("role"), QStringLiteral("toolgroup"));
+    painted.insert(QStringLiteral("summary"), QStringLiteral("running a test"));
+    painted.insert(QStringLiteral("status"), QStringLiteral("in_progress"));
+    painted.insert(QStringLiteral("calls"),
+                   QVariantList{QVariantMap{{"status", "in_progress"}}});
+    model.applyRows(QList<QVariantMap>{message(3, QStringLiteral("agent"), QStringLiteral("older")),
+                                       painted});
+    QVERIFY2(model.lastLive(), "the painted tail is live");
+    QCOMPARE(live.count(), heard + 1);
 }
 
 QTEST_MAIN(TstMessageListModel)
