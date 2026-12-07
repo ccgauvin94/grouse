@@ -5119,6 +5119,11 @@ impl crate::session::DispatchHost for Core {
     fn cache_session(&self, key: &str) {
         self.save_cache_for(key);
     }
+    fn note(&self, line: String) {
+        // Disambiguate: `Core::note` is the inherent turn-log writer. A bare
+        // `self.note(line)` here would recurse into THIS method.
+        Core::note(self, line);
+    }
     fn is_incomplete(&self, key: &str) -> bool {
         self.inner.state.lock().incomplete.contains(key)
     }

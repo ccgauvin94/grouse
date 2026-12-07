@@ -63,6 +63,11 @@ pub(crate) trait DispatchHost: Send + Sync {
     fn background(&self, key: &str);
     /// A connection reached ready; queued intents may flush.
     fn endpoint_ready(&self, label: Option<&str>);
+    /// One line in the user-visible turn log (CONTRACT §7). The shared load
+    /// lifecycle records its paint verdict and any merge gap here, so "it reloaded
+    /// from scratch" can be told apart from "it waited on a probe" from the app,
+    /// without a debugger. Default: nowhere to put it (test hosts).
+    fn note(&self, _line: String) {}
     /// Persist a session's store with the core's freshness/incomplete rule.
     fn cache_session(&self, key: &str);
     /// Record a listed session's `updatedAt` (the cache-freshness baseline)
@@ -250,6 +255,15 @@ impl DispatchHost for PrefixHost {
     fn endpoint_ready(&self, _label: Option<&str>) {
         if let Some(host) = self.host() {
             host.endpoint_ready(Some(&self.label));
+        }
+    }
+    /// FORWARDED like the stamp accessors above: the trait's default is a no-op,
+    /// so without this every paint verdict and merge gap on a PEER would be
+    /// invisible in the turn log — the one transport where an open is slow enough
+    /// to need the record.
+    fn note(&self, line: String) {
+        if let Some(host) = self.host() {
+            host.note(line);
         }
     }
     fn cache_session(&self, key: &str) {

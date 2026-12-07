@@ -21,8 +21,13 @@ All notable changes to Grouse are recorded here. The format is based on
 - **The merge-gap rebuild still exists, and is still a whole-session load.** A
   chat that gained more than the 100-message merge tail since it was cached
   cannot be spliced, so the core clears and rebuilds it — correct, but it is the
-  other way an open can look like a cold start. Escalating the tail before that
-  fallback is the next step, not part of this fix.
+  other way an open can look like a cold start.
+- **The turn log now records the paint verdict.** Every shared open writes one
+  line — whether a cache was found (`hit`/`miss`), what the plan believed, and
+  what verification decided — and a merge-gap rebuild writes its own. "It
+  reloaded from scratch" is answerable from the app (Developer diagnostics →
+  Turn log) instead of by guesswork, and a `cache=miss` points at the save path
+  rather than at the paint.
 
 ### Fixed — a turn that is still working no longer looks idle
 

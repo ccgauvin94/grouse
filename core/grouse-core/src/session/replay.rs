@@ -312,6 +312,22 @@ pub(crate) async fn load_with_plan(
         )
         .await
     };
+    // The record an "it reloaded" report needs: was there a cache at all, what did
+    // the plan believe, and what survived verification. A `cache=miss` is a cold
+    // open (the replay is the only source), `plan(merge)` plus a gap note below is
+    // a rebuild, and a `plan(suppress)` that stayed suppressed is the instant path.
+    host.note(format!(
+        "open {key}: cache={} plan(suppress={}, merge={}, keep={}, tail={}) \
+         -> ask(suppress={}, merge={}, tail={})",
+        if plan.items.is_some() { "hit" } else { "miss" },
+        plan.suppress,
+        plan.merge,
+        plan.keep,
+        plan.tail,
+        ask.suppress,
+        ask.merge,
+        ask.tail
+    ));
     // Only a verdict that MOVED owes a second paint: a downgrade has to re-arm
     // the rows already on screen as a MERGE base, which `replace_rich_for_merge`
     // does and the earlier plain paint did not. An unchanged verdict is already
@@ -413,6 +429,11 @@ impl Drop for ReplayGuard<'_> {
                 self.store.replace_rich(painted, false);
             }
             self.host.mark_incomplete(self.key);
+            self.host.note(format!(
+                "open {}: gap rebuild did not finish — the painted rows are back \
+                 and the session is marked incomplete",
+                self.key
+            ));
         }
         if self.merge {
             // Every exit owes `end_merge()`: leaving the store armed lets a
@@ -515,6 +536,12 @@ async fn replay_held(
     let gap = merge && store.end_merge();
     guard.merge = false;
     if gap {
+        // The one path that literally reloads the chat: log it, so "it reloaded
+        // from scratch" can be told from "it waited on a probe" without a debugger.
+        host.note(format!(
+            "open {key}: merge gap — the replayed tail did not meet the cached \
+             prefix, rebuilding the whole session"
+        ));
         guard.rebuilding = true;
         store.clear();
         if let Ok(full_reply) = load_request(endpoint, key, cwd, None).await {
