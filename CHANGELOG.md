@@ -6,6 +6,22 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a turn that is still working no longer looks idle
+
+- **The desktop's "working…" footer comes back between tool calls.** It was hidden
+  whenever the newest row was a labelled tool chip, and a chip keeps its label after
+  the call it names completes — so a turn whose last call had finished and whose model
+  was still thinking showed nothing at all. Opening a chat that was running elsewhere
+  (grouse#62) read as a finished chat the moment its chip got a name. The chip now
+  stands in for the footer only while it is BOTH labelled and still `in_progress`
+  (`MessageListModel::lastLive` plus `lastSummary`); the unit test keeps the two facts
+  apart, so a kept label can no longer stand in for a live call.
+- **The phone says "Grouse is working", not "Grouse is thinking".** Same indicator,
+  honest word: it marks a turn in progress — including one adopted from another client
+  — and says nothing about what the model is doing internally. Both clients now use
+  the phrase. (Android already kept its newest tool chip pulsing for the whole run;
+  the desktop was the client that went quiet.)
+
 ### Added — a chat running on another device is a chat you can steer
 
 - **Adopting a turn in flight (grouse#62).** `session/info` now reports the live

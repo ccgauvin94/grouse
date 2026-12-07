@@ -23,6 +23,7 @@ private slots:
     void expandedFollowsTheMessageAcrossPrepend();
     void expandedFollowsTheMessageAcrossInsertAndRemove();
     void applyRowsNeverResets();
+    void lastLiveFollowsTheNewestCall();
 };
 
 QVariantMap message(int id, const QString &role, const QString &text)
@@ -253,6 +254,36 @@ void TstMessageListModel::applyRowsNeverResets()
     QCOMPARE(model.count(), 4);
     QCOMPARE(model.row(3).value("text").toString(), QStringLiteral("four"));
     QCOMPARE(resetSpy.count(), 0);
+}
+
+void TstMessageListModel::lastLiveFollowsTheNewestCall()
+{
+    MessageListModel model;
+    QSignalSpy live(&model, &MessageListModel::lastLiveChanged);
+    QVERIFY2(!model.lastLive(), "an empty model is not live");
+
+    // The label and the liveness are different facts: this run is named AND running.
+    model.append({{"id", 1}, {"role", "toolgroup"}, {"summary", "reading files"},
+                  {"status", "in_progress"},
+                  {"calls", QVariantList{QVariantMap{{"status", "in_progress"}}}}});
+    QVERIFY2(model.lastLive(), "a call still in_progress is live");
+    QCOMPARE(live.count(), 1);
+
+    // The call completes and the run keeps its label. The footer must come back,
+    // or a turn that is waiting on the model looks finished (grouse#62's adopted
+    // turns made this visible: no local send, just a named chip that had stopped).
+    model.update(0, {{"id", 1}, {"role", "toolgroup"}, {"summary", "reading files"},
+                     {"status", "completed"},
+                     {"calls", QVariantList{QVariantMap{{"status", "completed"}}}}});
+    QVERIFY2(!model.lastLive(), "a completed call under a kept label is not live");
+    QCOMPARE(model.lastSummary(), QStringLiteral("reading files"));
+    QCOMPARE(live.count(), 2);
+
+    // A row with no status (the model thinking in text) is not "live" either: the
+    // footer is the indicator there, which is the only thing this property gates.
+    model.append(message(2, QStringLiteral("agent"), QStringLiteral("thinking")));
+    QVERIFY(!model.lastLive());
+    QCOMPARE(live.count(), 2);
 }
 
 QTEST_MAIN(TstMessageListModel)

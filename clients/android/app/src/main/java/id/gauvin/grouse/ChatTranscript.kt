@@ -387,7 +387,7 @@ internal fun ColumnScope.ChatTranscript(
                         val grouped = chatRows.asReversed()
                         // The newest row, when it is a tool chip that already carries a label, IS
                         // the progress line: the core names the open phase while the turn runs, so
-                        // showing "Grouse is thinking" underneath it says the same thing twice.
+                        // showing "Grouse is working" underneath it says the same thing twice.
                         val liveSummary = grouped.firstOrNull()?.let { item ->
                             when (item) {
                                 is ChatItem.Tools -> item.items.firstOrNull()?.summary.orEmpty()

@@ -104,7 +104,7 @@ void MessageListModel::clear()
     m_deferTimer->stop();
     endResetModel();
     emit countChanged();
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
 }
 
 void MessageListModel::replaceAll(const QList<QVariantMap> &rows)
@@ -123,7 +123,7 @@ void MessageListModel::replaceAll(const QList<QVariantMap> &rows)
     reindex();
     endResetModel();
     emit countChanged();
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
 }
 
 void MessageListModel::applyRows(const QList<QVariantMap> &rows)
@@ -168,7 +168,7 @@ void MessageListModel::append(const QVariantMap &message)
         m_rowById.insert(id, at);
     endInsertRows();
     emit countChanged();
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
 }
 
 void MessageListModel::prepend(const QList<QVariantMap> &messages)
@@ -186,13 +186,20 @@ void MessageListModel::prepend(const QList<QVariantMap> &messages)
     endInsertRows();
     reindex();   // every existing row shifted right
     emit countChanged();
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
 }
 
-void MessageListModel::notifySummaryChanged(const QString &before)
+void MessageListModel::notifyTailChanged(const QString &before)
 {
     if (lastSummary() != before)
         emit lastSummaryChanged();
+    // Liveness is not the label: a grouped run keeps its summary once its last call
+    // completes, and the footer has to come back while the model is still working.
+    const bool live = lastLive();
+    if (live != m_lastLive) {
+        m_lastLive = live;
+        emit lastLiveChanged();
+    }
 }
 
 void MessageListModel::reindex()
@@ -219,7 +226,7 @@ void MessageListModel::upsert(const QString &id, const QVariantMap &row)
     const int existing = indexForId(id);
     if (existing >= 0 && existing < m_rows.size()) {
         updateDeferred(existing, row);
-        notifySummaryChanged(before);
+        notifyTailChanged(before);
         return;
     }
     // Position comes from the core's `seq`, never from arrival: a prompt echo can
@@ -247,7 +254,7 @@ void MessageListModel::upsert(const QString &id, const QVariantMap &row)
     endInsertRows();
     reindex();   // every row after the insertion point shifted right
     emit countChanged();
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
 }
 
 void MessageListModel::removeById(const QString &id)
@@ -262,7 +269,7 @@ void MessageListModel::removeById(const QString &id)
     endRemoveRows();
     reindex();
     emit countChanged();
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
 }
 
 void MessageListModel::appendText(const QString &id, const QString &chunk)
@@ -345,6 +352,23 @@ QString MessageListModel::lastSummary() const
     return m_rows.last().value(QStringLiteral("summary")).toString();
 }
 
+bool MessageListModel::lastLive() const
+{
+    if (m_rows.isEmpty())
+        return false;
+    const QVariantMap row = m_rows.last();
+    if (row.value(QStringLiteral("status")).toString() == QLatin1String("in_progress"))
+        return true;
+    // A grouped run keeps its label after the call it is named for finished; the
+    // run is only over when no call in it still reports in_progress.
+    const QVariantList calls = row.value(QStringLiteral("calls")).toList();
+    for (const QVariant &call : calls) {
+        if (call.toMap().value(QStringLiteral("status")).toString() == QLatin1String("in_progress"))
+            return true;
+    }
+    return false;
+}
+
 void MessageListModel::update(int index, const QVariantMap &message)
 {
     if (index < 0 || index >= m_rows.size())
@@ -353,7 +377,7 @@ void MessageListModel::update(int index, const QVariantMap &message)
     m_rows[index] = message;
     const QModelIndex mi = createIndex(index, 0);
     emit dataChanged(mi, mi);
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
 }
 
 void MessageListModel::updateDeferred(int index, const QVariantMap &message)
@@ -365,7 +389,7 @@ void MessageListModel::updateDeferred(int index, const QVariantMap &message)
     // The row's DATA is deferred (a streamed delta must not re-polish on every
     // chunk), but the label decides whether the "working…" footer is drawn, so
     // it answers now rather than 120 ms later.
-    notifySummaryChanged(before);
+    notifyTailChanged(before);
     if (!m_dirtyRows.contains(index))
         m_dirtyRows << index;
     if (!m_deferTimer->isActive())

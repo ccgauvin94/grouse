@@ -147,7 +147,7 @@
     <!-- Bubbles -->
     <string name="copy_text">Copy text</string>
     <string name="thinking">Thinking</string>
-    <string name="grouse_is_thinking">Grouse is thinking…</string>
+    <string name="grouse_is_working">Grouse is working</string>
 
     <!-- RecipeScreens -->
     <string name="cron_expression">Cron expression</string>

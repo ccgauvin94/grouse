@@ -977,12 +977,12 @@ private fun ErrorBubble(text: String) {
 @Composable
 internal fun TypingIndicator(diag: String = "") {
     // Text-only: the spinner read as a stuck progress bar and the user wanted
-    // the thinking message alone while a turn runs. The loading indicator is
+    // the working message alone while a turn runs. The loading indicator is
     // reserved for opening a session and waiting for its replay.
     // Shown only until the newest tool chip has a label — from then on the chip's
     // own pulse is the progress indicator (see ChatTranscript's liveSummary).
     // `diag` is the stuck-turn readout: empty while the turn is ticking along.
-    Text(stringResource(R.string.grouse_is_thinking) + liveDots(true) + diag,
+    Text(stringResource(R.string.grouse_is_working) + liveDots(true) + diag,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.outline,
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))

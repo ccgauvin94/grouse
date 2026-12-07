@@ -1314,14 +1314,17 @@ Kirigami.Page {
                     // bubble together and neither is ever covered. (The advisor's notes are
                     // ordinary ROWS in the stream, not a card down here — docs/ADVISOR.md.)
                     //
-                    // While a turn runs, the newest row IS the progress line whenever it is
-                    // a labelled tool chip: `summary` is the model's own one-line framing of
-                    // the run, so the chip already says what is happening and a second
-                    // "Grouse is working…" bubble below it only repeats the chip a beat
-                    // later. The footer is therefore for the gaps — the wait before the
-                    // first chip has a name, and turns that answer in text only.
+                    // A tool chip is the progress line only while it is still BOTH labelled
+                    // and running: `summary` is the model's one-line framing of the run, but
+                    // it stays on the chip after the call completes, so a label alone cannot
+                    // stand in for liveness. Either half alone leaves the footer to say the
+                    // turn is alive — the wait before the first chip has a name, the model
+                    // thinking between calls, turns that answer in text only, and an adopted
+                    // turn (grouse#62) whose chip has a name while its run is still going.
                     footer: Rectangle {
-                                visible: Mgr.prompting && Mgr.messageModel.lastSummary.length === 0
+                                visible: Mgr.prompting &&
+                                         !(Mgr.messageModel.lastLive &&
+                                           Mgr.messageModel.lastSummary.length > 0)
                                 width: ListView.view ? ListView.view.width : 0
                                 height: visible ? waitRow.implicitHeight + Kirigami.Units.smallSpacing : 0
                                 color: "transparent"

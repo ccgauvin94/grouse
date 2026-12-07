@@ -20,6 +20,7 @@ class MessageListModel : public QAbstractListModel
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(QString lastSummary READ lastSummary NOTIFY lastSummaryChanged)
+    Q_PROPERTY(bool lastLive READ lastLive NOTIFY lastLiveChanged)
 public:
     enum Role {
         IdRole = Qt::UserRole + 1,
@@ -115,9 +116,18 @@ public:
 
     /** The newest row's tool-run label, or "" when it is not a labelled tool
      *  chip (an assistant reply, an unlabelled call, an empty list). The chat
-     *  view hides its "working…" footer while this is non-empty: the chip
-     *  already says what is happening. */
+     *  view's chip is the progress line only while this is non-empty AND the
+     *  run behind it is still live (see lastLive) — a label outlives its call. */
     QString lastSummary() const;
+
+    /** True while the newest row is ITSELF in progress: a call still `in_progress`,
+     *  whether on the row or inside a grouped run. Together with lastSummary this
+     *  decides the chat view's "working…" footer: the chip stands in for the footer
+     *  only while it is BOTH labelled and running. Hiding the footer on the label
+     *  alone made a turn that was waiting on the model look finished — which is also
+     *  why a chat adopted mid-turn (grouse#62) read as idle the moment its chip got
+     *  a name. */
+    bool lastLive() const;
 
     /** The row's item id, or "" for an out-of-range index (see idAt). */
     QString rowIdAt(int row) const;
@@ -140,14 +150,17 @@ public:
 signals:
     void countChanged();
     void lastSummaryChanged();
+    void lastLiveChanged();
 
 private:
     void commitDeferred();
 
     void reindex();
 
-    /** Notify QML when the newest row's tool-run label changed (see lastSummary). */
-    void notifySummaryChanged(const QString &before);
+    /** Re-emit the tail-derived properties (lastSummary, lastLive) after a mutation.
+     *  `before` is the previous lastSummary, so the label signal only fires on a change;
+     *  liveness is compared with m_lastLive for the same reason. */
+    void notifyTailChanged(const QString &before);
 
     /** Stable identity of a row, or 0 when the index is out of range. */
     quint64 uidAt(int row) const
@@ -164,5 +177,8 @@ private:
     QHash<QString, int> m_rowById;   // item id -> row index (non-empty ids only)
     QList<int> m_dirtyRows;
     QHash<quint64, bool> m_expanded;   // row uid -> user-expanded (thinking bubble)
+    /// The last value emitted on lastLiveChanged(), so the notification fires on a
+    /// flip rather than on every delta while a call streams its output.
+    bool m_lastLive = false;
     QTimer *m_deferTimer = nullptr;
 };
