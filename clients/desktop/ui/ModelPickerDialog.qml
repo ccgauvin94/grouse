@@ -140,7 +140,7 @@ Controls.Dialog {
             Layout.preferredHeight: Kirigami.Units.gridUnit * 14
             visible: dialog.modelsReady && dialog.modelChoices.length > 0
             clip: true
-            ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
+            Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
             model: dialog.modelChoices
             // The model list is flat and short enough that a delegate per row is
             // cheaper than a second filtered model: the search hides rows instead.
