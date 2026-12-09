@@ -24,6 +24,11 @@ struct GrouseApp: App {
                     .keyboardShortcut("r", modifiers: .command)
             }
         }
+
+        Settings {
+            SettingsView()
+                .environmentObject(bridge)
+        }
     }
 }
 
@@ -34,9 +39,11 @@ struct RootView: View {
         if !bridge.connected {
             ConnectView()
                 .task {
-                    // Debug hook (see CoreBridge.openLaunchSessionIfRequested): with
-                    // GROUSE_OPEN_SESSION set, connect with the saved settings at launch.
-                    if ProcessInfo.processInfo.environment["GROUSE_OPEN_SESSION"] != nil {
+                    // Auto-connect (Settings), or the GROUSE_OPEN_SESSION debug hook (see
+                    // CoreBridge.openLaunchSessionIfRequested): connect with saved settings.
+                    let debugOpen = ProcessInfo.processInfo.environment["GROUSE_OPEN_SESSION"] != nil
+                    if (bridge.autoConnect || debugOpen), !bridge.host.isEmpty, !bridge.secretKey.isEmpty,
+                       !bridge.isConnecting {
                         bridge.connect()
                     }
                 }
@@ -132,182 +139,6 @@ struct ConnectView: View {
                 .frame(maxWidth: 460)
         }
         .padding(40)
-    }
-}
-
-struct SidebarView: View {
-    @EnvironmentObject private var bridge: CoreBridge
-    @State private var showPeerSheet = false
-
-    var body: some View {
-        List(selection: Binding(
-            get: { bridge.currentSessionId },
-            set: { id in if let id, id != bridge.currentSessionId { bridge.open(sessionId: id) } }
-        )) {
-            Section("Chats") {
-                ForEach(bridge.sessions) { session in
-                    SessionRow(session: session)
-                        .tag(session.id)
-                }
-            }
-            if !bridge.roamPeers.isEmpty {
-                Section("Peers") {
-                    ForEach(bridge.roamPeers) { peer in
-                        PeerRow(peer: peer)
-                    }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .sheet(isPresented: $showPeerSheet) {
-            PeerConnectSheet()
-        }
-        .overlay {
-            if bridge.sessions.isEmpty {
-                ContentUnavailableView(
-                    "No chats yet",
-                    systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Start one with ⌘N, or ⌘⇧N for a dev chat.")
-                )
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("New Chat") { bridge.newChat() }
-                    Button("New Dev Chat") { bridge.newChat(mode: "dev") }
-                    Divider()
-                    Button("Reload") { bridge.listSessions() }
-                    Divider()
-                    Button("Add Roam Peer…") { showPeerSheet = true }
-                    Button("Disconnect") { bridge.disconnect() }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
-        }
-    }
-}
-
-struct SessionRow: View {
-    let session: SessionSummary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                // "</>" marks a dev session — a readout, not a toggle: the mode is a tag
-                // written at creation and the server cannot change one afterwards.
-                if session.mode == "dev" {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.caption2)
-                        .foregroundStyle(.tint)
-                        .help("Dev session")
-                }
-                Text(session.title.isEmpty ? "Untitled chat" : session.title)
-                    .lineLimit(1)
-            }
-            Text(session.lastMessageSnippet?.isEmpty == false
-                 ? session.lastMessageSnippet!
-                 : "\(session.messageCount) msgs")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .padding(.vertical, 2)
-        .opacity(session.archived ? 0.5 : 1)
-    }
-}
-
-/// A peer observed through `on_roam_peer_status` / `on_roam_sessions`. Its chats are in
-/// the Chats section above (the core's `all_sessions()` already carries the `roam:` ids);
-/// this row is the connection itself — status, a new chat, and a way to close it.
-struct PeerRow: View {
-    @EnvironmentObject private var bridge: CoreBridge
-    let peer: PeerState
-    @State private var showPinConfirm = false
-
-    private var pin: String { bridge.cardPin(for: peer.label) }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(peer.status.hasPrefix("ready") ? Color.green
-                      : peer.status.hasPrefix("error") ? Color.red : Color.secondary)
-                .frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(peer.label).lineLimit(1)
-                Text("\(peer.status) · \(peer.sessionCount) chats")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if !pin.isEmpty {
-                    // A fingerprint readout, not a secret: the core pins the card on every
-                    // dial and refuses a changed one until it is explicitly cleared here.
-                    Text("card pin \(pin.prefix(12))…")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .contextMenu {
-            Button("New Chat Here") { bridge.newChat(peer: peer.label) }
-            Button("Clear Card Pin…") { showPinConfirm = true }
-                .disabled(pin.isEmpty)
-            Button("Disconnect Peer") { bridge.disconnectPeer(label: peer.label) }
-        }
-        .confirmationDialog("Forget the pinned card for \(peer.label)?", isPresented: $showPinConfirm) {
-            Button("Clear Pin", role: .destructive) {
-                bridge.clearPeerPin(label: peer.label)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("The next dial re-enrolls the card you paste. Verify the new card with the peer out of band first.")
-        }
-    }
-}
-
-/// A connection card is a capability: paste it here, give the peer a label, and let the
-/// core own the card and the iroh identity from then on.
-struct PeerConnectSheet: View {
-    @EnvironmentObject private var bridge: CoreBridge
-    @Environment(\.dismiss) private var dismiss
-    @State private var label = ""
-    @State private var card = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Connect to a roam peer").font(.headline)
-            TextField("Peer label (e.g. home)", text: $label)
-            if !label.isEmpty && !CoreBridge.validPeerLabel(label) {
-                Text("A label cannot be padded, blank, or contain ':' — roam ids are roam:<label>:<id>.")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-            Text("Connection card from `goose serve --roam`")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextEditor(text: $card)
-                .font(.caption.monospaced())
-                .frame(height: 110)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
-            if bridge.status.contains("peer") {
-                Text(bridge.status).font(.caption).foregroundStyle(.secondary)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                Button("Connect") {
-                    bridge.connectPeer(label: label, card: card)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!CoreBridge.validPeerLabel(label)
-                          || card.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-        .padding(18)
-        .frame(width: 440)
     }
 }
 

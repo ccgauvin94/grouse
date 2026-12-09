@@ -58,6 +58,11 @@ final class UnstableListener: GrouseUnstableListener, @unchecked Sendable {
         onMain { $0.handleProviders(json: providers) }
     }
 
+    /// Project sources, raw JSON (`sources/list` for type "project").
+    func onProjects(projects: String) {
+        onMain { $0.handleProjectsJSON(projects) }
+    }
+
     /// The server's context breakdown, raw JSON, for one session.
     func onContextReport(sessionId: String, report: String) {
         onMain { $0.handleContextReport(sessionId: sessionId, json: report) }
