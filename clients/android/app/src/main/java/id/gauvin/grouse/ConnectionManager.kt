@@ -1495,10 +1495,46 @@ class ConnectionManager private constructor(context: Context) {
         main.removeCallbacks(replayShow)
         main.postDelayed(replayShow, REPLAY_SHOW_DELAY_MS)
     }
+    /** An explicit Reload shows at once: the user asked for it. Any armed show is
+     *  cancelled so a queued runnable cannot re-raise the bar after its watchdog. */
+    private fun showReplayBarNow() {
+        replayArmed = false
+        main.removeCallbacks(replayShow)
+        replayActive.value = true
+    }
     private fun disarmReplayBar() {
         replayArmed = false
         main.removeCallbacks(replayShow)
         replayActive.value = false
+    }
+
+    /** Opening a chat does NOT blank the transcript up front.
+     *
+     *  The core paints the cached rows in milliseconds, and the blank frame between the
+     *  tap and that paint was one of the redraws that made a cached open feel like a
+     *  reload. The old chat's rows stay until the new session's paint replaces them in
+     *  ONE Reset; this timer is the fallback for the cases where no paint is coming (a
+     *  dead wire, a peer that will not dial), where a stale screen would be a lie. */
+    private var openBlankFor: String? = null
+    private val openBlank = Runnable {
+        if (openBlankFor != null) {
+            openBlankFor = null
+            messages.clear()
+            coreKeyToAppId.clear()
+            olderPending.clear()
+        }
+    }
+    private fun armOpenBlank(sessionId: String) {
+        openBlankFor = sessionId
+        main.removeCallbacks(openBlank)
+        main.postDelayed(openBlank, OPEN_BLANK_DELAY_MS)
+    }
+    /** The first op for the new chat (or its open answer) makes the blank unnecessary. */
+    private fun cancelOpenBlank(sessionId: String?) {
+        if (sessionId == null || openBlankFor == sessionId) {
+            openBlankFor = null
+            main.removeCallbacks(openBlank)
+        }
     }
     val replayDoneTick = mutableStateOf(0)
     // Replayed source messages counted so far — feeds the "Loading… N" title while a big
@@ -1935,7 +1971,11 @@ class ConnectionManager private constructor(context: Context) {
         // Switching chats re-points the turn state at the chat being opened; a
         // turn still running in the chat you left is neither steered nor cleared.
         resetTurnRouting(sessionId)
-        messages.clear(); lastSessionId = sessionId; currentSession.value = sessionId
+        // Do NOT blank here: the core's paint replaces the list in one Reset, usually
+        // before a frame is drawn. `armOpenBlank` is the fallback for an open that never
+        // answers, so a dead wire cannot leave the previous chat under the new title.
+        armOpenBlank(sessionId)
+        lastSessionId = sessionId; currentSession.value = sessionId
 
         voiceChatChanged()
         resetContextUsage()
@@ -2006,7 +2046,7 @@ class ConnectionManager private constructor(context: Context) {
         // seem to be actually grabbing the latest messages"). The 8s timer below
         // is only a STUCK-UI guard: it releases the handle and says the core has
         // not answered yet. It never decides whether the open succeeded.
-        replayActive.value = true
+        showReplayBarNow()
         replayProgress.value = 0
         replayTotal.value = 0
         openFailed.value = null
@@ -2027,7 +2067,7 @@ class ConnectionManager private constructor(context: Context) {
         val seq = ++reloadSeq
         main.postDelayed({
             if (seq != reloadSeq || !replayActive.value) return@postDelayed
-            replayActive.value = false
+            disarmReplayBar()
             replayProgress.value = 0
             replayTotal.value = 0
             drainingHistory = false
@@ -2407,8 +2447,11 @@ class ConnectionManager private constructor(context: Context) {
         replayTotal.value = total
         // Armed, not shown: a bounded tail that lands in 100 ms is not a "reload".
         if (done) {
+            val wasLoading = replayArmed || replayActive.value
             disarmReplayBar()
-            replayDoneTick.value++   // the typed end of a full replay
+            // One settle per open: the open answer and a replay's `done` both land on a
+            // normal open, and two ticks meant two snaps to the bottom.
+            if (wasLoading) replayDoneTick.value++
         } else {
             armReplayBar()
         }
@@ -3954,6 +3997,9 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             noteApp("app: dropped ${op.javaClass.simpleName} owner=$owner shown=$shown")
             return
         }
+        // Any op for the chat we are opening means its paint is arriving; the old rows
+        // are about to be replaced by the core, not by a blank frame.
+        cancelOpenBlank(owner ?: (op as? TranscriptOp.Reset)?.sessionId)
         when (op) {
             is TranscriptOp.Reset -> {
                 noteCoreEvent()
@@ -4077,6 +4123,12 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // the server has actually said this one does not exist.
         if (sessionId == store.assistantSessionId) store.assistantSessionId = null
         if (!isShownSession(sessionId)) return  // a background tap that lost the race
+        // The open never produced a paint: drop the old chat's rows rather than leave
+        // them under a title that failed to load, and show the failure instead.
+        cancelOpenBlank(sessionId)
+        messages.clear()
+        coreKeyToAppId.clear()
+        olderPending.clear()
         disarmReplayBar()
         replayProgress.value = 0
         setLoadingOlder(false)
@@ -4094,9 +4146,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         if (!isShownSession(sessionId)) return
         openFailed.value = null
         if (!drainingHistory) {
+            val wasLoading = replayArmed || replayActive.value
             disarmReplayBar()
             replayProgress.value = 0
-            replayDoneTick.value++   // content has settled — snap to bottom
+            if (wasLoading) replayDoneTick.value++   // content has settled — snap to bottom
         }
         // A FULL replay keeps its bar; onReplayProgress(done) ends it and snaps.
     }
@@ -5134,6 +5187,9 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
          *  open is a cache paint or a short merge, and a bar would be a flash of
          *  "Loading…" over a transcript that never left the screen. */
         private const val REPLAY_SHOW_DELAY_MS = 300L
+        /** How long an open may take before its old rows are replaced by a blank while
+         *  we wait for the paint. A paint that lands sooner swaps the list in one go. */
+        private const val OPEN_BLANK_DELAY_MS = 150L
 
         /** Retries for a refused foreground-service start, and the gap between them. Two
          *  re-arms cover the visible→background race that is the usual cause; a policy
