@@ -221,6 +221,11 @@ class ConnectionManager private constructor(context: Context) {
     @Volatile private var announcedTurnAtMs: Long = 0L
     @Volatile private var announcedRunId: String? = null
     private var serviceRunning = false
+    /** Bounded re-arms for a foreground-service start the OS refused (see [startService]). */
+    private var serviceStartAttempts = 0
+    private val serviceRetry = Runnable {
+        if (!appForeground && hasWorkToProtect()) startService()
+    }
     // Sends that must wait for (re)connect or for the running turn to end — a queue, not one
     // slot, so a second reply while still connecting can't clobber the first. The user bubble is
     // added when queued (in send()).
@@ -2751,8 +2756,12 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         }
         busy.value = true
         lastMessageUsage.value = null   // stale stats from the previous turn shouldn't linger
-        startService()   // keep the socket alive if the user backgrounds mid-turn
         dispatch(text, images, files)
+        // AFTER dispatch: that is what puts the turn in `inFlight` (or the prompt in the
+        // queue), which is the predicate. Starting one here for a visible app would put a
+        // notification over the chat being read; leaving mid-turn is what arms it, through
+        // setForeground(false).
+        syncService()
     }
 
     private fun dispatch(text: String, images: List<ImageBlock>, files: List<FileBlock> = emptyList()) {
@@ -2995,7 +3004,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             linkFailed.value = false   // ... including out of a red dot
             autoReconnectMain()
             redialFallenRoamPeers()
-            if (!store.persistentConnection && !busy.value) stopService()
+            // Visible again: drop the foreground service (and its notification) even if a
+            // turn is still streaming — a visible process is foreground-priority and cannot
+            // be frozen, so the service has nothing left to protect. Backgrounding re-arms it.
+            syncService()
         } else {
             // The microphone and spoken replies must never outlive the visible app.
             main.post { if (voiceState.value != VoiceState.IDLE) stopVoice("background") }
@@ -3005,19 +3017,14 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             // or switches — a chat simply left open was never written at all,
             // which is why roam transcripts looked uncached after a restart.
             io { core.flushCaches() }
-            // Hold the process up for ANY live wire, not just the explicit
-            // persistent option: a peer mid-reconnect-dial dies without it, and
-            // "persistent connection" (now specialUse, past the dataSync cap)
-            // holds it across idle stretches too.
-            if (store.persistentConnection || live || connectionHeld()) startService()
+            // Hold the process only while there is WORK to lose: a turn on the wire, or a
+            // prompt already sent and still queued. An idle socket is not held — that was a
+            // foreground-service notification for as long as the app was backgrounded, which
+            // no chat client should carry. A sleeping app is what UnifiedPush is for, and a
+            // dropped idle wire reconnects on the next foreground return.
+            syncService()
         }
     }
-
-    /** Any wire worth holding the process for: a live main connection or a
-     *  roam peer that is connected or being (re-)dialed. */
-    private fun roamHeld(): Boolean =
-        roamStatus.values.any { it == "ready" || it.startsWith("connecting") }
-    private fun connectionHeld(): Boolean = live || roamHeld()
 
     // --- the app's own auto reconnect ----------------------------------------
     // The core supervises reconnect while the PROCESS runs, so a socket that dies with the
@@ -3153,13 +3160,37 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         }
     }
 
-    fun setPersistent(on: Boolean) {
-        store.persistentConnection = on
-        if (on) startService()
-        else if (!busy.value && !live && !connectionHeld() && appForeground) stopService()
-    }
+    /**
+     * Is there work in flight that a frozen process would lose?
+     *
+     * A turn is bound to THIS socket — goose cancels the run once its pongs stop — so a
+     * backgrounded freeze mid-answer is a lost reply, not a pause. A queued prompt is a
+     * message the user already sent. Those are the only two reasons to hold a foreground
+     * service; an idle connection is not one (docs/NOTIFICATIONS.md).
+     */
+    private fun hasWorkToProtect(): Boolean =
+        inFlight.isNotEmpty() || pendingSends.any { it.sessionId != null }
 
-    val persistent: Boolean get() = store.persistentConnection
+    /**
+     * The ONE rule for the foreground service, so no call site can leave it (and its
+     * notification) up for a reason another site would disagree with.
+     *
+     * Visible app → never: a visible process is foreground-priority and cannot be frozen,
+     * and an FGS notification over the open chat is the permanent one this replaced.
+     * Backgrounded WITH work → yes: that is the only case where the OS would freeze the
+     * socket mid-answer.
+     */
+    private fun syncService() {
+        if (!appForeground && hasWorkToProtect()) {
+            startService()
+            return
+        }
+        // Nothing to hold, or the app is visible: drop the service and any pending re-arm.
+        // Resetting the budget HERE is what gives a later turn its own attempts.
+        serviceStartAttempts = 0
+        main.removeCallbacks(serviceRetry)
+        stopService()
+    }
 
     /** Whether the app is currently in the foreground (for push dedup). */
     val isForeground: Boolean get() = appForeground
@@ -3167,7 +3198,25 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     private fun startService() {
         if (serviceRunning) return
         serviceRunning = true
-        appContext.startForegroundService(Intent(appContext, ConnectionService::class.java))
+        runCatching { appContext.startForegroundService(Intent(appContext, ConnectionService::class.java)) }
+            .onSuccess { serviceStartAttempts = 0 }
+            .onFailure {
+                // A refusal must never crash the app, and it must not silently abandon the
+                // hold either: the usual cause is the edge of the visible→background window
+                // (setForeground(false) runs from a delayed onStop), while the turn's own
+                // traffic is still arriving. Re-arm a couple of times so a race does not cost
+                // a streaming answer; a POLICY refusal simply gets refused again, so the
+                // attempts are bounded and the turn log carries the reason.
+                serviceRunning = false
+                val exhausted = serviceStartAttempts >= SERVICE_START_RETRIES
+                noteApp("app: foreground service refused (${it.javaClass.simpleName})" +
+                    if (exhausted) " — giving up" else " — retrying")
+                if (!exhausted) {
+                    serviceStartAttempts++
+                    main.removeCallbacks(serviceRetry)
+                    main.postDelayed(serviceRetry, SERVICE_START_RETRY_MS)
+                }
+            }
     }
 
     private fun stopService() {
@@ -4291,13 +4340,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 }
             }
         }
-        if (store.persistentConnection || (!appForeground && connectionHeld())) {
-            // Backgrounded with a wire still live (or being re-dialed): the hold
-            // setForeground(false) established stays — releasing it here is what
-            // dropped idle background connections. In the foreground the process
-            // is safe anyway, so only the explicit persistent option holds.
-            startService()
-        } else stopService()
+        // A prompt still queued in any chat keeps the hold; an idle backgrounded app does
+        // not. (The old rule also held the service for a merely-live wire, which is what
+        // made the notification permanent; it now exists only while work is in flight.)
+        syncService()
     }
 
     private fun onCoreConfig(options: List<CoreConfigOption>) {
@@ -5063,6 +5109,12 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     companion object {
+        /** Retries for a refused foreground-service start, and the gap between them. Two
+         *  re-arms cover the visible→background race that is the usual cause; a policy
+         *  refusal is not made allowed by waiting, which is why the count is bounded. */
+        private const val SERVICE_START_RETRIES = 2
+        private const val SERVICE_START_RETRY_MS = 2_000L
+
         /** Server-side name of the persistent assistant thread (see docker/llm/goose-recipes).
          *  Renamed from "goose-assistant" 2026-07-28 -- coordinated with sessions.db, since
          *  resolution on all sides is an exact title match. */

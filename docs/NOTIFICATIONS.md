@@ -23,6 +23,21 @@ gated by **Settings → Notifications**, firing only when the app is not the
 active window. Android uses `Notifier.kt` with two channels (`Connection`,
 `Replies`) and inline Reply / Mark-as-read actions.
 
+Android's process hold is not a notification feature. A foreground service is the
+only way the OS will keep a socket alive, and it always carries a notification, so
+`ConnectionService` runs only while there is work a freeze would lose — a turn still
+on the wire, or a prompt already sent and still queued — **and** only while the app
+is not visible (`ConnectionManager.syncService()` is the single gate). Coming back to
+the app stops it even mid-turn: a visible process cannot be frozen. There is no
+"stay connected" option and no idle hold, which is what used to make the notification
+permanent; an idle backgrounded app sleeps and UnifiedPush is the path that wakes it.
+The battery-optimization exemption is still worth granting — starting the service the
+moment you leave mid-turn is one of Android's documented exemptions from the
+background-start restriction. If the start is refused anyway it is re-armed twice, two
+seconds apart, before giving up: the refusal is usually a race at the
+visible→background edge rather than policy, and the answer is still streaming. Each try
+is a turn-log line ("foreground service refused"), never a crash.
+
 ## Where the policy lives
 
 `core/grouse-core/src/notify.rs` — one implementation, exposed on the contract:

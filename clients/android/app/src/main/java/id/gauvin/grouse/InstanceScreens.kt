@@ -110,7 +110,6 @@ fun InstanceScreen(cm: ConnectionManager, nav: NavController) {
     var host by rememberSaveable { mutableStateOf(cm.store.host) }
     var port by rememberSaveable { mutableStateOf(cm.store.port) }
     var newKey by rememberSaveable { mutableStateOf("") }
-    var persistent by remember { mutableStateOf(cm.persistent) }
     val ctx = LocalContext.current
     Scaffold(topBar = {
         TopAppBar(
@@ -145,13 +144,13 @@ fun InstanceScreen(cm: ConnectionManager, nav: NavController) {
                 }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Test Connection") }
             }
             SettingsSection("Notifications & background") {
-                SettingsSwitchRow("Keep Connection Alive", persistent) { persistent = it; cm.setPersistent(it) }
-                SettingCaption("Stay connected in the background. Shows a persistent notification.")
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                // The no-notification middle ground: a battery-optimization exemption keeps the
-                // process (and its socket) unfrozen in the background WITHOUT a foreground
+                // The no-notification middle ground: a battery-optimization exemption keeps
+                // the process (and its socket) unfrozen in the background WITHOUT a foreground
                 // service. OS-granted, OS-revocable, OEM-dependent in how much it helps — but
-                // it directly extends how long a background blip stays a non-event.
+                // it directly extends how long a background blip stays a non-event, and it is
+                // one of the documented exemptions from the background rule that forbids
+                // starting a foreground service once the app is no longer visible (the case a
+                // turn you backgrounded mid-answer depends on).
                 val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE)
                     as android.os.PowerManager
                 var exempt by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }

@@ -173,11 +173,6 @@ class SecureStore(context: Context) {
         get() = cfg.getBoolean("biometric_lock", false)
         set(v) = cfg.edit().putBoolean("biometric_lock", v).apply()
 
-    /** Keep a foreground connection alive even when idle (opt-in; costs battery). */
-    var persistentConnection: Boolean
-        get() = cfg.getBoolean("persistent_conn", false)
-        set(v) = cfg.edit().putBoolean("persistent_conn", v).apply()
-
     /** Show goose's full provider catalog vs. just the configured ones. */
     var showAllProviders: Boolean
         get() = cfg.getBoolean("show_all_providers", false)

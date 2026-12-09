@@ -36,8 +36,8 @@ internal fun wakeOwnerHasKind(key: String, kind: String): Boolean {
  * enough to miss a WebSocket pong or a streamed tool/thinking frame. Goose then
  * sees the ACP connection die and cancels the run. This lock is deliberately
  * narrow — acquired on send / live-run adoption, released on run end or wire
- * loss — so we do not hold a CPU lock merely because "persistent connection" is
- * enabled. A short release grace covers the reconnect that follows a lost wire.
+ * loss — so it covers exactly the turn it was taken for, never an idle
+ * connection. A short release grace covers the reconnect that follows a lost wire.
  */
 internal class TurnWakeLock(
     context: Context,

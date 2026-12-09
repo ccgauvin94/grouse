@@ -6,6 +6,27 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — the phone no longer carries a permanent notification
+
+- **Android's ongoing "connected" notification is gone.** It came from a foreground
+  service held for any live wire, so it appeared whenever the app was backgrounded and
+  lasted as long as the connection did — the shape no other chat client has. The
+  service is now gated by one rule (`ConnectionManager.syncService()`): it runs only
+  while there is work a freeze would lose — a turn still on the wire, or a prompt
+  already sent and still queued — **and** only while the app is not visible. Returning
+  to the app stops it even mid-turn, because a visible process cannot be frozen. The
+  notification it carries is retitled "Finishing your reply…" for the one case that
+  actually shows it: you left the app with an answer still streaming.
+- **"Keep Connection Alive" is removed with it** (Settings → Instance). It only ever
+  bought a permanent notification, and an idle socket in the background is not
+  something a phone should be asked to pay for: a dropped idle wire reconnects on the
+  next foreground return, and UnifiedPush is the path that wakes a sleeping app. The
+  battery-optimization row stays — starting the service as you leave mid-turn is one
+  of Android's documented exemptions from the background-start restriction. If the OS
+  refuses that start anyway, it is retried twice (2 s apart) before giving up: the usual
+  cause is a race at the visible→background edge, and abandoning the hold there would
+  freeze a reply that is still streaming. A refusal is a turn-log line, never a crash.
+
 ### Fixed — the roam open paints before it probes the peer
 
 - **A roam chat no longer waits on a freshness probe before it shows anything.**

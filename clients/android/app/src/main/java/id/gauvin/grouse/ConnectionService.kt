@@ -10,12 +10,20 @@ import android.os.IBinder
 
 /**
  * Foreground service whose only job is to keep the process (and thus the ACP socket) alive
- * while a turn is running, a connection is live under the persistent option, or a roam peer
- * is being re-dialed. ConnectionManager — the process singleton — owns the actual socket;
- * this just holds the process up.
+ * while there is WORK to lose: a turn still on the wire, or a prompt already sent and still
+ * queued. `ConnectionManager.syncService()` is the single gate — it starts this only when the
+ * app is backgrounded AND `hasWorkToProtect()`, and stops it the moment either stops being
+ * true. ConnectionManager — the process singleton — owns the actual socket; this just holds
+ * the process up.
+ *
+ * It is deliberately NOT held for an idle connection. An app in the background is supposed to
+ * sleep, and a foreground service is the only way Android will keep a socket alive — at the
+ * price of a notification for as long as it runs. Holding one for "the app is open in the
+ * background" meant a permanent notification; UnifiedPush is the path that wakes a sleeping
+ * phone (docs/NOTIFICATIONS.md).
  *
  * Type is `specialUse`, not `dataSync`: Android 14+ caps dataSync FGS runs at ~10 minutes,
- * which would itself drop the "persistent connection" it exists to hold.
+ * which would itself drop the turn it exists to protect.
  *
  * START_STICKY + a null intent means a process the system reclaimed restarts the service on
  * its own — onStartCommand then re-pokes the connection through ConnectionManager.
@@ -24,7 +32,7 @@ class ConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val n = Notifier(this).ongoing("Connected to your agent")
+        val n = Notifier(this).ongoing("Finishing your reply…")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(Notifier.ID_ONGOING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
