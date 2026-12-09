@@ -336,6 +336,7 @@ struct PeerRow: View {
     @EnvironmentObject private var bridge: CoreBridge
     let peer: PeerState
     @State private var showPinConfirm = false
+    @State private var showForgetConfirm = false
 
     private var pin: String { bridge.cardPin(for: peer.label) }
 
@@ -363,9 +364,21 @@ struct PeerRow: View {
         }
         .contextMenu {
             Button("New Chat Here") { bridge.newChat(peer: peer.label) }
+                .disabled(!peer.status.hasPrefix("ready"))
+            if bridge.savedPeers[peer.label] != nil {
+                Button("Reconnect") { bridge.redialPeer(label: peer.label) }
+            }
+            Button("Disconnect Peer") { bridge.disconnectPeer(label: peer.label) }
+            Divider()
             Button("Clear Card Pin…") { showPinConfirm = true }
                 .disabled(pin.isEmpty)
-            Button("Disconnect Peer") { bridge.disconnectPeer(label: peer.label) }
+            Button("Forget Peer…", role: .destructive) { showForgetConfirm = true }
+        }
+        .confirmationDialog("Forget \(peer.label)?", isPresented: $showForgetConfirm) {
+            Button("Forget", role: .destructive) { bridge.forgetPeer(label: peer.label) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Disconnects and removes the saved card. Its chats stay on the host; add the card again to reach them.")
         }
         .confirmationDialog("Forget the pinned card for \(peer.label)?", isPresented: $showPinConfirm) {
             Button("Clear Pin", role: .destructive) {
@@ -378,46 +391,80 @@ struct PeerRow: View {
     }
 }
 
-/// A connection card is a capability: paste it here, give the peer a label, and let the
-/// core own the card and the iroh identity from then on.
+/// Add a roam peer: paste the HOST's card and give it a label. The host must already
+/// have accepted THIS device's card (shown here to copy), or the dial is refused.
 struct PeerConnectSheet: View {
     @EnvironmentObject private var bridge: CoreBridge
     @Environment(\.dismiss) private var dismiss
     @State private var label = ""
     @State private var card = ""
+    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Connect to a roam peer").font(.headline)
+            DeviceCardBox()
+            Divider()
             TextField("Peer label (e.g. home)", text: $label)
             if !label.isEmpty && !CoreBridge.validPeerLabel(label) {
                 Text("A label cannot be padded, blank, or contain ':' — roam ids are roam:<label>:<id>.")
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            Text("Connection card from `goose serve --roam`")
+            Text("The host's connection card (goose+roam://…)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextEditor(text: $card)
                 .font(.caption.monospaced())
-                .frame(height: 110)
+                .frame(height: 90)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
-            if bridge.status.contains("peer") {
-                Text(bridge.status).font(.caption).foregroundStyle(.secondary)
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
             }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Connect") {
-                    bridge.connectPeer(label: label, card: card)
-                    dismiss()
+                    error = bridge.connectPeer(label: label, card: card)
+                    if error == nil { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!CoreBridge.validPeerLabel(label)
-                          || card.trimmingCharacters(in: .whitespaces).isEmpty)
+                          || card.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(18)
-        .frame(width: 440)
+        .frame(width: 460)
+    }
+}
+
+/// This device's roam card with a copy button: what the host pastes into
+/// `roam peers accept` before this device can dial it.
+struct DeviceCardBox: View {
+    @State private var card: String?
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("This device's card — the host must accept it first (`roam peers accept`):")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(card ?? "Unavailable — the identity file could not be read or created.")
+                    .font(.caption.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(copied ? "Copied" : "Copy") {
+                    guard let card else { return }
+                    copyToPasteboard(card)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                }
+                .disabled(card == nil)
+            }
+        }
+        .onAppear { card = RoamIdentity.deviceCard() }
     }
 }

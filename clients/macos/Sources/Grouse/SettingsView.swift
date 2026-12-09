@@ -17,6 +17,8 @@ struct SettingsView: View {
                 .tabItem { Label("Connection", systemImage: "network") }
             ChatSettings(store: bridge.configStore)
                 .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
+            RoamSettings()
+                .tabItem { Label("Roam", systemImage: "point.3.connected.trianglepath.dotted") }
         }
         .frame(width: 520)
         .padding(.vertical, 8)
@@ -99,5 +101,56 @@ private struct ChatSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct RoamSettings: View {
+    @EnvironmentObject private var bridge: CoreBridge
+    @State private var showAdd = false
+    @State private var publicKey: String?
+
+    var body: some View {
+        Form {
+            Section("This device") {
+                DeviceCardBox()
+                if let publicKey {
+                    LabeledContent("Public key") {
+                        Text(publicKey)
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+            Section("Peers") {
+                if bridge.savedPeers.isEmpty {
+                    Text("No saved peers.").foregroundStyle(.secondary)
+                }
+                ForEach(bridge.savedPeers.keys.sorted(), id: \.self) { label in
+                    HStack {
+                        Text(label)
+                        Text(bridge.roamPeers.first { $0.label == label }?.status ?? "not dialed")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Reconnect") { bridge.redialPeer(label: label) }
+                            .disabled(!bridge.hasCore)
+                        Button("Forget", role: .destructive) { bridge.forgetPeer(label: label) }
+                    }
+                }
+                Button("Add Peer…") { showAdd = true }
+                    .disabled(!bridge.hasCore)
+                if !bridge.hasCore {
+                    Text("Connect to the server first: the core that dials peers starts with it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $showAdd) { PeerConnectSheet() }
+        .onAppear { publicKey = RoamIdentity.publicKey() }
     }
 }

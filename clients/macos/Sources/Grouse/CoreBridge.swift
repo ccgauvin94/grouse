@@ -33,9 +33,11 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     private var pendingProjectFiling: String?
     @Published var currentSessionId: String = ""
 
-    /// Peers are observed, not stored: the core emits status/sessions/new-session for
-    /// each one, and there is no client-side copy of a connection card or identity.
+    /// Live peer state is observed from the core (status/sessions/new-session). The
+    /// host CARDS are saved (RoamPeerStore) so peers re-dial at launch; the device
+    /// identity stays the core's own file (Roam.swift).
     @Published var roamPeers: [PeerState] = []
+    @Published private(set) var savedPeers: [String: String] = RoamPeerStore.load()
 
     // The conversation on screen
     let chat = ChatModel()
@@ -184,6 +186,9 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         self.unstableListener = unstableListener
         unstable = GrouseUnstable(listener: unstableListener)
         refreshPins()
+        // Roam rides its own iroh links, independent of the main wire: dial saved peers
+        // now rather than waiting for the main Ready (a down server must not hide them).
+        restoreRoamPeers()
         let advisorOn = advisorEnabled
         let config = ServerConfig(
             host: host,
@@ -350,6 +355,10 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     // MARK: - Sidebar actions
 
+    /// A core exists (connect() was called): peers can be dialed even if the main wire
+    /// is down.
+    var hasCore: Bool { core != nil }
+
     func isUnread(_ session: SessionSummary) -> Bool {
         session.id != currentSessionId && (session.hasNew || unreadIds.contains(session.id))
     }
@@ -486,19 +495,60 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     // MARK: - Roam intents
 
-    func connectPeer(label: String, card: String) {
+    /// Validate, save and dial a peer. Returns nil on success, else why nothing happened
+    /// (the sheet shows it and stays open).
+    @discardableResult
+    func connectPeer(label: String, card: String) -> String? {
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let card = card.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty, !card.isEmpty else {
-            status = "a peer label and a connection card are required"
-            return
+            return "A peer label and a connection card are required."
         }
         guard Self.validPeerLabel(label) else {
-            status = "a peer label cannot be blank, padded, or contain ':'"
-            return
+            return "A peer label cannot be blank, padded, or contain ':'."
         }
+        if let reason = RoamCard.problem(card) {
+            return "That is not a roam card: \(reason)"
+        }
+        guard core != nil else {
+            return "Connect to the server first — the core that dials peers starts with it."
+        }
+        savedPeers[label] = card
+        RoamPeerStore.save(savedPeers)
+        dialPeer(label: label, card: card)
+        return nil
+    }
+
+    /// Dial a saved peer again (after an error or an explicit disconnect).
+    func redialPeer(label: String) {
+        guard let card = savedPeers[label] else { return }
+        dialPeer(label: label, card: card)
+    }
+
+    /// Disconnect and forget the saved card. The core's identity is untouched.
+    func forgetPeer(label: String) {
+        disconnectPeer(label: label)
+        savedPeers.removeValue(forKey: label)
+        RoamPeerStore.save(savedPeers)
+        roamPeers.removeAll { $0.label == label }
+        sessions.removeAll { $0.id.hasPrefix("roam:\(label):") }
+        NSLog("grouse.roam: forgot peer %@", label)
+    }
+
+    private func restoreRoamPeers() {
+        for label in savedPeers.keys.sorted() {
+            if let card = savedPeers[label] { dialPeer(label: label, card: card) }
+        }
+    }
+
+    private func dialPeer(label: String, card: String) {
+        guard let core else { return }
+        // The pairing screen and the dial must present ONE key: make sure the core's
+        // identity file exists before it is read (Roam.swift).
+        _ = RoamIdentity.ensureSecret()
+        NSLog("grouse.roam: dial peer=%@", label)
         upsertPeer(label, status: "connecting: dialing")
-        core?.roamConnect(card: card, label: label)
+        core.roamConnect(card: card, label: label)
         refreshSessions()
     }
 
@@ -928,6 +978,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     }
 
     func handleRoamStatus(label: String, status: String) {
+        NSLog("grouse.roam: status peer=%@ %@", label, status)
         upsertPeer(label, status: status)
         // The first successful dial of a label enrolls its card in the core; show the
         // fingerprint as soon as the peer reports ready.
