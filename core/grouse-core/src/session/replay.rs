@@ -504,6 +504,11 @@ async fn replay_held(
         tail.max(store.len() + OPEN_TAIL)
     };
     let tail = if asked == 0 { None } else { Some(asked) };
+    // Only an open with nothing on screen reports progress: a suppressed load
+    // is silent already, and a merge runs behind the cache paint.
+    if merge {
+        host.quiet_replay(key);
+    }
     host.begin_replay(key, suppress);
     store.hold_emissions(true);
     // What the client is looking at while this replay runs. Kept only for a MERGE,

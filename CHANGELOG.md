@@ -6,6 +6,26 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — opening a chat paints once, and catching up sends only what changed
+
+- **A chat is painted the moment it is opened, every time.** Switching back to a
+  chat the core already held painted NOTHING until the load finished (1.5 s on a
+  small chat): the core skipped the paint as "identical to what is shown", but
+  the client had been showing another chat. The skip now only applies while the
+  chat stays on screen.
+- **The catch-up behind the paint ends in a delta, not a repaint.** A replay
+  used to end with `Reset` + the newest 60 rows — twice after a merge — so the
+  list cleared and redrew the same rows on every open. It now sends only the
+  rows that are new, changed or gone, and nothing when nothing changed. Tool
+  rows keep their ids through a replay (goose renumbers them on every load), so
+  an unchanged tool call is not sent again under a new id.
+- **No loading bar for a chat that is already on screen.** Progress events are
+  only sent when the client has nothing to show yet; a cached chat's bind or
+  catch-up reports nothing. Measured on goose.gauvin.id with grouse-spike: every
+  open is now one paint (0 ms for a small chat, 24 ms for a 2,110-message one)
+  and no progress events, against Reset + rows up to three times plus a stream
+  of progress ticks before.
+
 ### Fixed — switching back to an unchanged chat no longer re-fetches it
 
 - **The cache is judged current by message count, not `updatedAt`.** The server

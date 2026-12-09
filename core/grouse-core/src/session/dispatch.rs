@@ -40,6 +40,12 @@ pub(crate) trait DispatchHost: Send + Sync {
     /// it land would append a second copy of the last turn (measured on the
     /// peer, which had no such gate: +64 rows on every fresh-cache open).
     fn begin_replay(&self, key: &str, suppress: bool);
+    /// The replay about to begin for `key` runs BEHIND rows already on screen (a
+    /// merge catch-up): it must report no progress. A loading bar belongs to an
+    /// open that has nothing to show yet, not to one that is quietly checking
+    /// for new messages. Call it before [`DispatchHost::begin_replay`]; it lasts
+    /// until [`DispatchHost::end_replay`]. Default: no progress to silence.
+    fn quiet_replay(&self, _key: &str) {}
     /// A live turn started for `key` (a replay is over).
     fn end_replay(&self, key: &str);
     fn replaying(&self, key: &str) -> bool;
@@ -215,6 +221,11 @@ impl DispatchHost for PrefixHost {
     fn begin_replay(&self, key: &str, suppress: bool) {
         if let Some(host) = self.host() {
             host.begin_replay(key, suppress);
+        }
+    }
+    fn quiet_replay(&self, key: &str) {
+        if let Some(host) = self.host() {
+            host.quiet_replay(key);
         }
     }
     fn replay_tick(&self, key: &str, message_id: &str) {

@@ -1094,6 +1094,9 @@ struct CoreState {
     /// it on its connection (and the peer had none, so the peer's fresh-cache
     /// opens appended the last turn again).
     suppressing: HashSet<String>,
+    /// Sessions whose replay runs behind rows already on screen (a merge
+    /// catch-up): no progress events (see `DispatchHost::quiet_replay`).
+    quiet_replays: HashSet<String>,
     /// Message ids the replay in flight has ingested, per session — the
     /// numerator of the reload bar. Cleared when that replay ends.
     replay_seen: HashMap<String, HashSet<String>>,
@@ -5019,8 +5022,11 @@ impl crate::session::DispatchHost for Core {
             self.inner.listener.on_permission_request(request);
         }
     }
+    fn quiet_replay(&self, key: &str) {
+        self.inner.state.lock().quiet_replays.insert(key.to_string());
+    }
     fn begin_replay(&self, key: &str, suppress: bool) {
-        let total = {
+        let (total, quiet) = {
             let mut state = self.inner.state.lock();
             state.replaying.insert(key.to_string());
             state.replay_seen.remove(key);
@@ -5029,14 +5035,18 @@ impl crate::session::DispatchHost for Core {
             } else {
                 state.suppressing.remove(key);
             }
-            state.message_counts.get(key).copied().unwrap_or(0)
+            (
+                state.message_counts.get(key).copied().unwrap_or(0),
+                state.quiet_replays.contains(key),
+            )
         };
         // A SUPPRESSED load replays its rows only to throw them away: the cache it was
         // planned from is already current. There is no progress to report, and emitting
         // "0 of N" made every cached open flash the client's loading bar for a replay
         // that never painted a row — the bar that appeared even though the transcript
         // was already on screen.
-        if !suppress {
+        // A QUIET one (a merge) runs behind the cache paint: same rule.
+        if !suppress && !quiet {
             self.inner
                 .listener
                 .on_replay_progress(key.to_string(), 0, total, false);
@@ -5046,7 +5056,7 @@ impl crate::session::DispatchHost for Core {
         let (loaded, total, suppressed) = {
             let mut state = self.inner.state.lock();
             state.replaying.remove(key);
-            let suppressed = state.suppressing.remove(key);
+            let suppressed = state.suppressing.remove(key) | state.quiet_replays.remove(key);
             let loaded = state
                 .replay_seen
                 .remove(key)
@@ -5063,7 +5073,12 @@ impl crate::session::DispatchHost for Core {
     fn replay_tick(&self, key: &str, message_id: &str) {
         let (loaded, total, emit) = {
             let mut state = self.inner.state.lock();
-            if !state.replaying.contains(key) {
+            // Ticks belong to a load the client is waiting on. A suppressed or
+            // quiet one already has its rows on screen.
+            if !state.replaying.contains(key)
+                || state.suppressing.contains(key)
+                || state.quiet_replays.contains(key)
+            {
                 return;
             }
             let total = state.message_counts.get(key).copied().unwrap_or(0);

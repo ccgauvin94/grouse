@@ -282,6 +282,22 @@ Rules:
   them; they appear if the window grows.
 - **Reset** happens only on a session switch or a cache miss that forces a full
   reload.
+- **One paint per open.** Putting a chat on screen paints it once from what the
+  core already holds (its in-memory store, else its cache), before any wire
+  round trip. The "identical paint is a no-op" rule holds only while the chat
+  has stayed on screen (`TranscriptStore::client_painted`, cleared by
+  `SessionHub::display` when the displayed chat changes). The replay behind it
+  is held, and its release sends the DIFFERENCE from what the client showed
+  when the hold began (`TranscriptStore::paint_changes`): a `Remove` per row
+  that is gone, an `Upsert` per row that is new or changed, a `Window` only if
+  the cursor moved. A catch-up that found nothing sends nothing. It falls back
+  to `Reset` + window when the client showed nothing, or when its oldest row is
+  no longer in the store.
+- **A merged replay keeps the client's ids.** goose renumbers tool-call ids from
+  `call_0` on every replay, so the replayed copy of an unchanged tool row has a
+  new id. `end_merge` puts back every cached row the replay re-supplied
+  unchanged (`same_content`: equal apart from ids, positions and the run
+  label), so the delta does not churn rows that did not change.
 
 ### Speaking (the TTS stream)
 

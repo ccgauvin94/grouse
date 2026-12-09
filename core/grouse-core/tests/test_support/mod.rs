@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 // worth the churn for a test-only type.
 #[allow(clippy::large_enum_variant)]
 #[allow(dead_code)] // full listener surface; tests match a subset
+#[derive(Debug)]
 pub(crate) enum Ev {
     Status(ConnectionStatus),
     Sessions(Vec<SessionSummary>),
@@ -47,6 +48,8 @@ pub(crate) enum Ev {
     Commands(Vec<String>),
     /// An open/resume failed; nothing was substituted (grouse#19).
     OpenFailed(String, String),
+    /// `on_replay_progress(session, loaded, total, done)`: the client's loading bar.
+    Progress(String, i64, i64, bool),
     Tasks(String),
 }
 
@@ -68,7 +71,9 @@ impl CoreListener for RecordingListener {
     fn on_thread_timeline(&self, _label: String, _rows: Vec<grouse_core::TimelineRow>) {}
     fn on_thread_ready(&self, _: String, _: String) {}
     fn on_file(&self, _: grouse_core::FileEvent) {}
-    fn on_replay_progress(&self, _: String, _: i64, _: i64, _: bool) {}
+    fn on_replay_progress(&self, session: String, loaded: i64, total: i64, done: bool) {
+        let _ = self.tx.send(Ev::Progress(session, loaded, total, done));
+    }
 
     fn on_status(&self, status: ConnectionStatus) {
         let _ = self.tx.send(Ev::Status(status));

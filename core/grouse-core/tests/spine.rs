@@ -1422,9 +1422,22 @@ fn reopening_an_unchanged_cached_session_only_binds() {
     core.open_session("sess-b".to_string());
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "B ready");
 
+    std::thread::sleep(Duration::from_millis(300));
+    while ev_rx.try_recv().is_ok() {}
     let before = server.frames_for("session/load").len();
+    // Hold the load's answer, so "painted at once" and "painted when the load
+    // ended" cannot look alike.
+    server.gate_load.store(true, std::sync::atomic::Ordering::SeqCst);
     core.open_session("sess-a".to_string());
-    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "A again ready");
+    let while_loading = events_until_quiet(&ev_rx, Duration::from_millis(400));
+    assert!(
+        while_loading.iter().any(|ev| matches!(ev, Ev::Item(TranscriptOp::Reset { .. }))),
+        "the cache must be on screen while the load is still out: {while_loading:?}"
+    );
+    server.gate_load.store(false, std::sync::atomic::Ordering::SeqCst);
+    server.release_load.notify_one();
+    let mut seen = while_loading;
+    seen.extend(events_until_quiet(&ev_rx, Duration::from_millis(1500)));
 
     let load = reopen_load(&server, "sess-a", before);
     assert_eq!(
@@ -1432,6 +1445,18 @@ fn reopening_an_unchanged_cached_session_only_binds() {
         Some(1),
         "an unchanged reopen only binds: {load:?}"
     );
+    // ONE paint, straight from the cache, and no loading bar. Before phase 2
+    // the switch back painted nothing until the load ended, then Reset and
+    // repainted the same rows (twice on a merge), with progress ticks for a
+    // replay whose rows were thrown away.
+    let resets = seen.iter().filter(|ev| matches!(ev, Ev::Item(TranscriptOp::Reset { .. }))).count();
+    let progress: Vec<&Ev> = seen.iter().filter(|ev| matches!(ev, Ev::Progress(..))).collect();
+    assert_eq!(resets, 1, "one paint for the switch back: {seen:?}");
+    assert!(
+        matches!(seen.iter().find(|ev| matches!(ev, Ev::Item(_))), Some(Ev::Item(TranscriptOp::Reset { .. }))),
+        "the cache paint comes first, before the wire answers: {seen:?}"
+    );
+    assert!(progress.is_empty(), "no loading bar for a cached chat: {progress:?}");
     let text: String = core
         .rich_transcript()
         .iter()
@@ -1468,9 +1493,11 @@ fn reopening_a_session_another_client_wrote_to_merges_a_tail() {
     // Another client writes to A: the server now holds one more message.
     *server.info_count.lock() = 4;
 
+    std::thread::sleep(Duration::from_millis(300));
+    while ev_rx.try_recv().is_ok() {}
     let before = server.frames_for("session/load").len();
     core.open_session("sess-a".to_string());
-    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "A again ready");
+    let seen = events_until_quiet(&ev_rx, Duration::from_millis(1500));
 
     let load = reopen_load(&server, "sess-a", before);
     assert_eq!(
@@ -1478,8 +1505,26 @@ fn reopening_a_session_another_client_wrote_to_merges_a_tail() {
         Some(100),
         "a moved count must merge the bounded tail, never trust the cache: {load:?}"
     );
+    // The catch-up runs behind the cache paint: it ends in a delta (here the
+    // fake replays the same rows, so none), never a second Reset, and it shows
+    // no loading bar.
+    let resets = seen.iter().filter(|ev| matches!(ev, Ev::Item(TranscriptOp::Reset { .. }))).count();
+    assert_eq!(resets, 1, "the cache paint is the only Reset: {seen:?}");
+    assert!(
+        !seen.iter().any(|ev| matches!(ev, Ev::Progress(..))),
+        "a catch-up behind the cache shows no loading bar: {seen:?}"
+    );
 
     core.disconnect();
+}
+
+/// Every event until none has arrived for `quiet`.
+fn events_until_quiet(rx: &std::sync::mpsc::Receiver<Ev>, quiet: Duration) -> Vec<Ev> {
+    let mut seen = Vec::new();
+    while let Ok(ev) = rx.recv_timeout(quiet) {
+        seen.push(ev);
+    }
+    seen
 }
 
 /// List sess-a and sess-b with the message count the fake's `session/info`

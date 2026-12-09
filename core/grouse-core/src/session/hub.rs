@@ -97,10 +97,17 @@ impl SessionHub {
         self.stores.lock().contains_key(key)
     }
 
-    /// Make `key` the session the UI shows. Does not paint by itself.
+    /// Make `key` the session the UI shows. Does not paint by itself, but when
+    /// the key CHANGES the client was showing another chat, so the store's next
+    /// paint must be a full one ([`crate::transcript::TranscriptStore::mark_unpainted`]).
+    /// Re-displaying the same key (the cold-start paint followed by the open's
+    /// own) keeps the identical-paint no-op.
     pub(crate) fn display(&self, key: &str) -> Arc<crate::transcript::TranscriptStore> {
         let store = self.store(key);
-        *self.displayed.write() = Some(key.to_string());
+        let previous = self.displayed.write().replace(key.to_string());
+        if previous.as_deref() != Some(key) {
+            store.mark_unpainted();
+        }
         self.has_new.lock().remove(key);
         store
     }
