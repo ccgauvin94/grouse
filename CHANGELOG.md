@@ -6,6 +6,22 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — Android: tapping a chat shows it, with no spinner or jump
+
+- **No spinner on a cached chat.** Every tap showed "Loading conversation" until
+  the core's paint arrived, and the top bar read "Loading… N" until the chat
+  reported open, up to seconds after its messages were on screen. A tap now
+  shows nothing for up to 300 ms; the spinner appears only if nothing has
+  painted by then (an uncached chat), and the top bar only when the core
+  reports replay progress.
+- **No jump after the chat appears.** The open answer used to scroll the list
+  back to where you left it, even if you had started scrolling since the
+  paint. Your place is restored once, when the chat paints.
+- **A repaint keeps your place.** A repaint of the chat on screen (a catch-up
+  that fell back to a full repaint, a merge gap) kept the same messages but
+  gave every row a new list key, so the list rebuilt and lost its position.
+  Rows keep their keys, and the repaint lands in one frame.
+
 ### Fixed — a chat that moved on a lot shows its newest messages, not a reload
 
 - **A merge gap no longer reloads the whole chat.** When a chat gained more than

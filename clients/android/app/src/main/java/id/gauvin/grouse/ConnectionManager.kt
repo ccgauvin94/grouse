@@ -56,6 +56,14 @@ import uniffi.grouse_roam_core.identityPublicKey
  *  emits one batch + a Window per call. */
 private const val HISTORY_DRAIN_BATCH = 400
 
+/** How long a tapped chat may show nothing before it shows a spinner. The core
+ *  paints a cached chat within milliseconds, so only an uncached open lasts this long. */
+private const val OPEN_SPINNER_DELAY_MS = 300L
+
+/** Upper bound on holding a repaint's rows for its closing Window. The core sends
+ *  Reset, rows, Window back to back; this only covers a Window that never comes. */
+private const val REPAINT_FLUSH_MS = 250L
+
 /** The three drawer session categories. See ConnectionManager.sessionKind(). */
 enum class SessionKind { ASSISTANT, CHAT, CODE }
 
@@ -1478,64 +1486,12 @@ class ConnectionManager private constructor(context: Context) {
     private var live = false
     private var connecting = false
     private var lastSessionId: String? = null
-    // Replay scroll-pinning + the "Loading…" bar: armed on an open, closed by the
-    // core's typed open answer (or replay-progress done / open failure) — NEVER
-    // inferred from a Reset, a Window or a status change.
+    // The "Loading…" bar and its counts: armed by the core's replay progress (it
+    // reports progress only when nothing is on screen), by an explicit reload and by a
+    // resync; closed by the core's typed open answer (or replay-progress done / open
+    // failure) — NEVER inferred from a Reset, a Window or a status change. A TAP does
+    // not arm it: see [openPending].
     val replayActive = mutableStateOf(false)
-    /** A load's bar is ARMED, not shown: a cached open that settles in a few hundred
-     *  milliseconds must not flash "Loading…" over a transcript that never left the
-     *  screen. Every path that used to set `replayActive` at open time arms this
-     *  instead; the core's open answer, a replay's `done`, or a failure disarms it. */
-    private var replayArmed = false
-    private val replayShow = Runnable {
-        if (replayArmed) replayActive.value = true
-    }
-    private fun armReplayBar() {
-        replayArmed = true
-        main.removeCallbacks(replayShow)
-        main.postDelayed(replayShow, REPLAY_SHOW_DELAY_MS)
-    }
-    /** An explicit Reload shows at once: the user asked for it. Any armed show is
-     *  cancelled so a queued runnable cannot re-raise the bar after its watchdog. */
-    private fun showReplayBarNow() {
-        replayArmed = false
-        main.removeCallbacks(replayShow)
-        replayActive.value = true
-    }
-    private fun disarmReplayBar() {
-        replayArmed = false
-        main.removeCallbacks(replayShow)
-        replayActive.value = false
-    }
-
-    /** Opening a chat does NOT blank the transcript up front.
-     *
-     *  The core paints the cached rows in milliseconds, and the blank frame between the
-     *  tap and that paint was one of the redraws that made a cached open feel like a
-     *  reload. The old chat's rows stay until the new session's paint replaces them in
-     *  ONE Reset; this timer is the fallback for the cases where no paint is coming (a
-     *  dead wire, a peer that will not dial), where a stale screen would be a lie. */
-    private var openBlankFor: String? = null
-    private val openBlank = Runnable {
-        if (openBlankFor != null) {
-            openBlankFor = null
-            messages.clear()
-            coreKeyToAppId.clear()
-            olderPending.clear()
-        }
-    }
-    private fun armOpenBlank(sessionId: String) {
-        openBlankFor = sessionId
-        main.removeCallbacks(openBlank)
-        main.postDelayed(openBlank, OPEN_BLANK_DELAY_MS)
-    }
-    /** The first op for the new chat (or its open answer) makes the blank unnecessary. */
-    private fun cancelOpenBlank(sessionId: String?) {
-        if (sessionId == null || openBlankFor == sessionId) {
-            openBlankFor = null
-            main.removeCallbacks(openBlank)
-        }
-    }
     val replayDoneTick = mutableStateOf(0)
     // Replayed source messages counted so far — feeds the "Loading… N" title while a big
     // history streams in. Without it a long replay sat on a static "Connecting…" and looked
@@ -1545,6 +1501,30 @@ class ConnectionManager private constructor(context: Context) {
      *  0 while unknown. The reload bar's denominator: "412 / 4215" instead of a
      *  bare count that cannot say how much is left. */
     val replayTotal = mutableStateOf(0)
+
+    /** A tapped chat has neither painted nor answered yet. It hides the "empty chat"
+     *  landing copy (the chat is not empty, it has not arrived) WITHOUT a spinner: the
+     *  core paints a cached chat within milliseconds, and a spinner on every tap was a
+     *  flash. Ended by the first paint with rows, the open answer, an open failure or a
+     *  lost wire. */
+    val openPending = mutableStateOf(false)
+    /** [openPending] outlived [OPEN_SPINNER_DELAY_MS]: nothing cached was painted, so
+     *  the chat shows its loading spinner. */
+    val openSlow = mutableStateOf(false)
+    private val openSlowRunnable = Runnable { if (openPending.value) openSlow.value = true }
+
+    private fun beginOpenWait() {
+        main.removeCallbacks(openSlowRunnable)
+        openPending.value = true
+        openSlow.value = false
+        main.postDelayed(openSlowRunnable, OPEN_SPINNER_DELAY_MS)
+    }
+
+    private fun endOpenWait() {
+        main.removeCallbacks(openSlowRunnable)
+        openPending.value = false
+        openSlow.value = false
+    }
 
     /** True while the chat's pinned-app dock is open. The shell suspends the main drawer's
      *  swipe gesture on it: scrolling the dock's nested WebView leaks its horizontal component
@@ -1711,6 +1691,7 @@ class ConnectionManager private constructor(context: Context) {
         core.roamDisconnect(peer)
         sessions.value = sessions.value.filterNot { peerOf(it.sessionId) == peer }
         if (peerOf(currentSession.value) == peer) {
+            discardRepaint(); endOpenWait()
             messages.clear(); currentSession.value = null
         }
         roamStatus[peer] = "disconnected"
@@ -1971,11 +1952,11 @@ class ConnectionManager private constructor(context: Context) {
         // Switching chats re-points the turn state at the chat being opened; a
         // turn still running in the chat you left is neither steered nor cleared.
         resetTurnRouting(sessionId)
-        // Do NOT blank here: the core's paint replaces the list in one Reset, usually
-        // before a frame is drawn. `armOpenBlank` is the fallback for an open that never
-        // answers, so a dead wire cannot leave the previous chat under the new title.
-        armOpenBlank(sessionId)
-        lastSessionId = sessionId; currentSession.value = sessionId
+        // Cleared, not kept: the chat being opened paints within milliseconds when it is
+        // cached (inside the same frame or the next), and a list still showing the chat you
+        // left would take a tap, a scroll position or a send meant for that one.
+        discardRepaint()
+        messages.clear(); lastSessionId = sessionId; currentSession.value = sessionId
 
         voiceChatChanged()
         resetContextUsage()
@@ -1990,12 +1971,11 @@ class ConnectionManager private constructor(context: Context) {
             // consumed later over a peer screen: binding a main session DISPLAYS it.
             pendingResumeAfterConnect = null
             currentRoamPeer = peer
-            // Loading indicator: armed, not shown — a peer whose cache paints instantly
-            // must not flash "Loading…" over the chat. It appears only if the open is
-            // still outstanding after the delay, and the core's progress/open answer
-            // disarms it.
-            armReplayBar()
+            // Same rule as a main open: the core paints the peer's cached snapshot at
+            // once, and reports replay progress itself when there is none to paint.
+            replayActive.value = false
             replayProgress.value = 0
+            beginOpenWait()
             core.roamOpenSession(peer, sessionId)
             return
         }
@@ -2046,7 +2026,7 @@ class ConnectionManager private constructor(context: Context) {
         // seem to be actually grabbing the latest messages"). The 8s timer below
         // is only a STUCK-UI guard: it releases the handle and says the core has
         // not answered yet. It never decides whether the open succeeded.
-        showReplayBarNow()
+        replayActive.value = true
         replayProgress.value = 0
         replayTotal.value = 0
         openFailed.value = null
@@ -2067,7 +2047,7 @@ class ConnectionManager private constructor(context: Context) {
         val seq = ++reloadSeq
         main.postDelayed({
             if (seq != reloadSeq || !replayActive.value) return@postDelayed
-            disarmReplayBar()
+            replayActive.value = false
             replayProgress.value = 0
             replayTotal.value = 0
             drainingHistory = false
@@ -2094,6 +2074,7 @@ class ConnectionManager private constructor(context: Context) {
         // A fresh chat starts with an empty composer (see freshChatSeq: the draft is local to
         // the chat screen, and that screen's slot is reused when this replaces a live chat).
         freshChatSeq.value += 1
+        discardRepaint(); endOpenWait()
         messages.clear(); lastSessionId = null; currentSession.value = null; config.value = emptyList()
         voiceChatChanged()
         resetContextUsage()
@@ -2445,16 +2426,8 @@ class ConnectionManager private constructor(context: Context) {
         reloadSeq++
         replayProgress.value = loaded
         replayTotal.value = total
-        // Armed, not shown: a bounded tail that lands in 100 ms is not a "reload".
-        if (done) {
-            val wasLoading = replayArmed || replayActive.value
-            disarmReplayBar()
-            // One settle per open: the open answer and a replay's `done` both land on a
-            // normal open, and two ticks meant two snaps to the bottom.
-            if (wasLoading) replayDoneTick.value++
-        } else {
-            armReplayBar()
-        }
+        replayActive.value = !done
+        if (done) replayDoneTick.value++   // the typed end of a full replay
     }
 
     private fun onCoreTasks(json: String) {
@@ -2824,9 +2797,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         lastMessageUsage.value = null   // stale stats from the previous turn shouldn't linger
         dispatch(text, images, files)
         // AFTER dispatch: that is what puts the turn in `inFlight` (or the prompt in the
-        // queue), which is the predicate. Starting one here for a visible app would put a
-        // notification over the chat being read; leaving mid-turn is what arms it, through
-        // setForeground(false).
+        // queue), which is the predicate. A visible process cannot be frozen, so no
+        // service is needed until the app is backgrounded (setForeground(false)).
         syncService()
     }
 
@@ -3070,10 +3042,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             linkFailed.value = false   // ... including out of a red dot
             autoReconnectMain()
             redialFallenRoamPeers()
-            // Visible again: drop the foreground service (and its notification) even if a
-            // turn is still streaming — a visible process is foreground-priority and cannot
-            // be frozen, so the service has nothing left to protect. Backgrounding re-arms it.
-            syncService()
+            syncService()   // visible: the process is foreground-priority, so no FGS
         } else {
             // The microphone and spoken replies must never outlive the visible app.
             main.post { if (voiceState.value != VoiceState.IDLE) stopVoice("background") }
@@ -3085,9 +3054,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             io { core.flushCaches() }
             // Hold the process only while there is WORK to lose: a turn on the wire, or a
             // prompt already sent and still queued. An idle socket is not held — that was a
-            // foreground-service notification for as long as the app was backgrounded, which
-            // no chat client should carry. A sleeping app is what UnifiedPush is for, and a
-            // dropped idle wire reconnects on the next foreground return.
+            // foreground-service notification for as long as the app was backgrounded.
             syncService()
         }
     }
@@ -3240,19 +3207,12 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /**
      * The ONE rule for the foreground service, so no call site can leave it (and its
      * notification) up for a reason another site would disagree with.
-     *
-     * Visible app → never: a visible process is foreground-priority and cannot be frozen,
-     * and an FGS notification over the open chat is the permanent one this replaced.
-     * Backgrounded WITH work → yes: that is the only case where the OS would freeze the
-     * socket mid-answer.
      */
     private fun syncService() {
         if (!appForeground && hasWorkToProtect()) {
             startService()
             return
         }
-        // Nothing to hold, or the app is visible: drop the service and any pending re-arm.
-        // Resetting the budget HERE is what gives a later turn its own attempts.
         serviceStartAttempts = 0
         main.removeCallbacks(serviceRetry)
         stopService()
@@ -3270,9 +3230,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 // A refusal must never crash the app, and it must not silently abandon the
                 // hold either: the usual cause is the edge of the visible→background window
                 // (setForeground(false) runs from a delayed onStop), while the turn's own
-                // traffic is still arriving. Re-arm a couple of times so a race does not cost
-                // a streaming answer; a POLICY refusal simply gets refused again, so the
-                // attempts are bounded and the turn log carries the reason.
+                // traffic is still arriving. Re-arm a couple of times; a POLICY refusal is
+                // simply refused again, so the attempts are bounded.
                 serviceRunning = false
                 val exhausted = serviceStartAttempts >= SERVICE_START_RETRIES
                 noteApp("app: foreground service refused (${it.javaClass.simpleName})" +
@@ -3611,15 +3570,18 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             ConnectionStatus.Syncing -> {
                 // A resync replay (the server changed the active session — another
                 // client, or auto-compaction): the core clears and re-streams the
-                // transcript in place, exactly like an open. Armed like one — a resync
-                // that lands in 100 ms must not flash a bar over the chat.
-                armReplayBar()
+                // transcript in place, exactly like an open. Mark it active so the
+                // transcript pins to the bottom while it rebuilds and snaps on the
+                // Ready that follows (replayDoneTick), instead of replaying the
+                // whole chat while the list sits wherever it was.
+                replayActive.value = true
                 replayProgress.value = 0
                 status.value = "loading session…"
             }
             ConnectionStatus.Disconnected -> {
                 live = false; connecting = false; online.value = false
-                disarmReplayBar()
+                replayActive.value = false
+                if (currentRoamPeer == null) endOpenWait()
                 status.value = "not connected"
                 if (voiceState.value != VoiceState.IDLE) stopVoice("wire-lost")
                 // The turn may belong to a chat the reader already switched away from;
@@ -3635,7 +3597,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             }
             is ConnectionStatus.Error -> {
                 live = false; connecting = false; online.value = false
-                disarmReplayBar()
+                replayActive.value = false
+                if (currentRoamPeer == null) endOpenWait()
                 status.value = friendlyConnectError(st.message)
                 if (voiceState.value != VoiceState.IDLE) stopVoice("wire-lost")
                 if (currentRoamPeer == null) {
@@ -3765,6 +3728,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             pendingClearOnReady?.let { target ->
                 pendingClearOnReady = null
                 if (target == sid) {
+                    discardRepaint()
                     messages.clear()          // the replay we just took is about to be void
                     core.sendPrompt(Prompt(listOf(PromptBlock.Text("/clear"))), SendExpect(sid))
                 }
@@ -3863,8 +3827,30 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  (a fresh cached transcript arrives as Clear + nothing else; a live replay arrives as
      *  Clear + chunks). The app's bubbles are per-message ids allocated here; the core's
      *  message ids correlate Updates to the right bubble. */
-    /** Core item id -> app bubble id (the LazyColumn key). */
+    /** Core item id -> app bubble id (the LazyColumn key). Kept across a Reset of the
+     *  SAME chat, so a repaint re-adds each row under the key it already had and the
+     *  list neither redraws nor loses the reader's place; another chat's Reset clears it. */
     private val coreKeyToAppId = HashMap<String, Long>()
+    /** The chat whose rows [coreKeyToAppId] maps (the last Reset's session). */
+    private var keyMapOwner: String? = null
+    /** A repaint's rows, collected from its Reset to its Window and applied in ONE main
+     *  message, so no frame ever shows the cleared list between them. Null when no
+     *  repaint is open. */
+    private var repaintRows: MutableList<Pair<String, ChatMessage>>? = null
+    private val repaintFlush = Runnable { flushRepaint() }
+
+    private fun flushRepaint() {
+        val rows = repaintRows ?: return
+        repaintRows = null
+        main.removeCallbacks(repaintFlush)
+        messages.clear()
+        rows.forEach { (key, bubble) -> upsertBubble(key, bubble) }
+    }
+
+    private fun discardRepaint() {
+        repaintRows = null
+        main.removeCallbacks(repaintFlush)
+    }
     /** Older items collected during a loadOlder, prepended as one batch on Window. */
     private val olderPending = mutableListOf<Pair<String, ChatMessage>>()
     private var loadingOlder = false
@@ -3997,14 +3983,18 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             noteApp("app: dropped ${op.javaClass.simpleName} owner=$owner shown=$shown")
             return
         }
-        // Any op for the chat we are opening means its paint is arriving; the old rows
-        // are about to be replaced by the core, not by a blank frame.
-        cancelOpenBlank(owner ?: (op as? TranscriptOp.Reset)?.sessionId)
+        // Only rows and the closing Window belong to an open repaint; anything else
+        // (a streamed chunk, a Remove) applies to the repainted list, so land it first.
+        if (repaintRows != null && op !is TranscriptOp.Upsert &&
+            op !is TranscriptOp.Window && op !is TranscriptOp.Reset) flushRepaint()
         when (op) {
             is TranscriptOp.Reset -> {
                 noteCoreEvent()
-                messages.clear()
-                coreKeyToAppId.clear()
+                if (op.sessionId != keyMapOwner) coreKeyToAppId.clear()
+                keyMapOwner = op.sessionId
+                repaintRows = mutableListOf()
+                main.removeCallbacks(repaintFlush)
+                main.postDelayed(repaintFlush, REPAINT_FLUSH_MS)
                 olderPending.clear()
                 streamingRowId.value = null
                 setLoadingOlder(false)
@@ -4037,7 +4027,9 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                     }
                 }
                 if (progress) noteCoreEvent()
-                if (loadingOlder) olderPending.addAll(rows)
+                val repaint = repaintRows
+                if (repaint != null) repaint.addAll(rows)
+                else if (loadingOlder) olderPending.addAll(rows)
                 else rows.forEach { (key, bubble) -> upsertBubble(key, bubble) }
                 if (progress && replayActive.value) replayProgress.value++
             }
@@ -4065,6 +4057,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 coreKeyToAppId.remove(op.id)
             }
             is TranscriptOp.Window -> {
+                flushRepaint()
+                // Rows on screen answer the tap's wait: the chat is showing. An empty sweep
+                // (a reload's clear) is not a paint, so it leaves the wait running.
+                if (messages.isNotEmpty()) endOpenWait()
                 // The chat is painted, so its work lanes are settled too: this is where an
                 // OPEN learns them (a delegate that finished before you opened the chat has
                 // no live row to nudge the refresh, and the header badge would stay empty).
@@ -4123,14 +4119,9 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // the server has actually said this one does not exist.
         if (sessionId == store.assistantSessionId) store.assistantSessionId = null
         if (!isShownSession(sessionId)) return  // a background tap that lost the race
-        // The open never produced a paint: drop the old chat's rows rather than leave
-        // them under a title that failed to load, and show the failure instead.
-        cancelOpenBlank(sessionId)
-        messages.clear()
-        coreKeyToAppId.clear()
-        olderPending.clear()
-        disarmReplayBar()
+        replayActive.value = false
         replayProgress.value = 0
+        endOpenWait()
         setLoadingOlder(false)
         olderPending.clear()
         val shown = currentSession.value
@@ -4141,15 +4132,18 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** The positive open answer: only this event, never a Reset/Window/Ready, is
      *  allowed to say the tap succeeded. The failure event above is the only
      *  negative answer; between them the honest state is "still loading". A full
-     *  replay keeps its own bar until `onReplayProgress(done)`. */
+     *  replay keeps its own bar until `onReplayProgress(done)`.
+     *
+     *  It does NOT move the list. The chat was painted (and the reader's place
+     *  restored) when its rows landed, often seconds before this answer; snapping
+     *  here yanked a reader who had already started scrolling. */
     private fun onCoreSessionOpened(sessionId: String) {
         if (!isShownSession(sessionId)) return
         openFailed.value = null
+        endOpenWait()
         if (!drainingHistory) {
-            val wasLoading = replayArmed || replayActive.value
-            disarmReplayBar()
+            replayActive.value = false
             replayProgress.value = 0
-            if (wasLoading) replayDoneTick.value++   // content has settled — snap to bottom
         }
         // A FULL replay keeps its bar; onReplayProgress(done) ends it and snaps.
     }
@@ -4529,11 +4523,13 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 if (currentRoamPeer == label) {
                     val owned = currentSession.value
                     currentRoamPeer = null
-                    disarmReplayBar()   // no wire = nothing more to load
+                    replayActive.value = false   // no wire = nothing more to load
+                    endOpenWait()
                     if (peerOf(owned) == label) {
                         // Release the turn BEFORE the session is dropped, or the queue
                         // below it stays parked behind a turn with no wire left to end it.
                         owned?.let { releaseTurnForLostWire(it) }
+                        discardRepaint()
                         messages.clear(); currentSession.value = null
                     }
                 }
@@ -4547,7 +4543,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 // (currentRoamPeer = null) is what let the next main Ready "repair" it by
                 // opening a roam id on the wrong wire — a different chat, or a failed open,
                 // for a peer that was about to come back on its own.
-                if (currentRoamPeer == label) disarmReplayBar()
+                if (currentRoamPeer == label) { replayActive.value = false; endOpenWait() }
                 // A settled dial failure is terminal for the turn it owned: nothing will
                 // ever end it on that wire. Use the recorded turn owner first — the reader
                 // may have switched to a different chat on the same peer (or away from it).
@@ -5038,17 +5034,21 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         core.setRunSummaries(store.runSummaries)
         core.setAdvisor(store.advisor)
         core.setImageRescale(store.rescaleImages)
-        // Resuming means content is on its way — show "Loading…" from the tap,
-        // not from whenever the core's first event happens to land. onCoreTranscript
-        // turns it straight back off if a cached snapshot paints (content on screen
-        // needs no spinner); a new chat is empty by definition and never loads.
+        // Resuming means content is on its way, but a cached chat paints within
+        // milliseconds: the tap only waits ([openPending]), and the spinner and the
+        // "Loading…" bar appear only if nothing painted in time or the core reports replay
+        // progress (which it does only when nothing is on screen). A new chat is empty by
+        // definition and never waits.
         //
         // Only when the chat being resumed IS the one on screen: the main wire also
         // reconnects in the background while a roam chat is displayed, and that must not
-        // put a "Loading…" strip over a conversation it has nothing to do with.
+        // touch the wait of a conversation it has nothing to do with.
         val resumesOnScreen = currentRoamPeer == null &&
             (currentSession.value == null || currentSession.value == resume)
-        replayActive.value = resume != null && resumesOnScreen
+        if (resumesOnScreen) {
+            replayActive.value = false
+            if (resume != null) beginOpenWait() else endOpenWait()
+        }
         replayProgress.value = 0
         // A fresh config (first connect of the process, or host/port/key/cwd changed) needs a
         // real `connect()` — the core's new/open intents reuse the LAST config only. connect()
@@ -5183,17 +5183,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     companion object {
-        /** How long a load may take before its bar is worth showing. Below this the
-         *  open is a cache paint or a short merge, and a bar would be a flash of
-         *  "Loading…" over a transcript that never left the screen. */
-        private const val REPLAY_SHOW_DELAY_MS = 300L
-        /** How long an open may take before its old rows are replaced by a blank while
-         *  we wait for the paint. A paint that lands sooner swaps the list in one go. */
-        private const val OPEN_BLANK_DELAY_MS = 150L
-
-        /** Retries for a refused foreground-service start, and the gap between them. Two
-         *  re-arms cover the visible→background race that is the usual cause; a policy
-         *  refusal is not made allowed by waiting, which is why the count is bounded. */
+        /** Retries for a refused foreground-service start, and the gap between them. */
         private const val SERVICE_START_RETRIES = 2
         private const val SERVICE_START_RETRY_MS = 2_000L
 
