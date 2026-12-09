@@ -287,6 +287,32 @@ let config = ServerConfig(
     initialProjectId: nil
 )
 
+// GROUSE_PREFETCH=<session id>: what Android does when a finished-turn push arrives —
+// resume that one chat on a fresh connection, wait for the stamped save, disconnect.
+// No session is created. The caller inspects the cache file before and after.
+if let target = ProcessInfo.processInfo.environment["GROUSE_PREFETCH"], !target.isEmpty {
+    let began = Date()
+    let quiet = env("GROUSE_PREFETCH_QUIET", "1")
+    if quiet.contains("f") || quiet == "1" { core.setFeatures(enabled: false) }
+    if quiet.contains("a") || quiet == "1" { core.setAssistantStack(enabled: false) }
+    if quiet.contains("r") || quiet == "1" { core.setRunSummaries(on: false) }
+    if quiet.contains("v") || quiet == "1" { core.setAdvisor(on: false) }
+    buffer.markPhase()
+    core.connectResume(config: config, sessionId: target)
+    let opened = waitFor("the open answer", seconds: 10, { buffer.opened })
+    say(String(format: "prefetch: opened=%@ after %.0f ms", String(opened), Date().timeIntervalSince(began) * 1000))
+    let settle = Double(env("GROUSE_SETTLE", "2.5")) ?? 2.5
+    Thread.sleep(forTimeInterval: settle)
+    core.disconnect()
+    say(String(format: "prefetch: done after %.0f ms", Date().timeIntervalSince(began) * 1000))
+    // A probe still in flight answers after the disconnect: give it time to land, so a
+    // save it should NOT make (into the cleared store) would show in the cache file.
+    Thread.sleep(forTimeInterval: 3)
+    for line in buffer.timeline.filter({ !$0.contains("upsert") }).prefix(40) { say("    \(line)") }
+    say(core.turnLog())
+    exit(opened ? 0 : 1)
+}
+
 say("\n1. connect")
 core.connect(config: config)
 guard waitFor("the wire to come up", seconds: 30, { buffer.status == "ready" }) else {

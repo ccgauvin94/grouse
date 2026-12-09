@@ -383,6 +383,28 @@ class ConnectionManager private constructor(context: Context) {
         }
     }
 
+    /** The last core log line already copied to logcat (see [mirrorCoreLog]). */
+    private var coreLogSeen: String? = null
+
+    /** Copy the core's new turn-log lines to logcat under `GrouseCore`.
+     *
+     *  The core's log holds the decisions a "why did it reload" report turns on — what an
+     *  open planned, what the server's count made of it, a merge gap, a resync — and it
+     *  was readable only in the in-app dialog, 80 lines deep. `adb logcat -s GrouseTurn
+     *  GrouseCore` now shows both sides in one timeline.
+     *
+     *  MAIN THREAD ONLY, and never from inside a core callback: `core.turnLog()` takes the
+     *  core's state lock. */
+    private fun mirrorCoreLog() {
+        val lines = runCatching { core.turnLog() }.getOrNull().orEmpty()
+            .lines().filter { it.isNotBlank() }
+        // The core's buffer is a ring: when the line we stopped at has rotated out,
+        // everything it holds is new.
+        val from = coreLogSeen?.let { lines.lastIndexOf(it) + 1 } ?: 0
+        for (line in lines.drop(from)) runCatching { android.util.Log.i("GrouseCore", line) }
+        lines.lastOrNull()?.let { coreLogSeen = it }
+    }
+
     /** Absolute path of the app-private turn log (pull with `adb shell run-as`). */
     fun turnLogPath(): String = java.io.File(appContext.filesDir, "turn.log").absolutePath
 
@@ -3624,6 +3646,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     private fun onCoreStatus(st: ConnectionStatus) {
         noteApp("app: status=$st live=$live online=${online.value} wake=${wake.snapshot()}")
+        mirrorCoreLog()
         if (st is ConnectionStatus.Alert) {
             // Advisory (failed control RPC, e.g. a roam provider pick the peer
             // refused): the connection is fine, so it must NOT land in the
@@ -4241,6 +4264,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  restored) when its rows landed, often seconds before this answer; snapping
      *  here yanked a reader who had already started scrolling. */
     private fun onCoreSessionOpened(sessionId: String) {
+        mirrorCoreLog()
         if (!isShownSession(sessionId)) return
         openFailed.value = null
         endOpenWait()
@@ -4587,6 +4611,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     private fun onRoamPeerStatus(label: String, st: String) {
+        noteApp("app: roam $label status=$st")
+        mirrorCoreLog()
         roamStatus[label] = st
         // A terminal event means the dial/pair settled; the timeout watchdog (if armed) is moot.
         // So is the core's supervised reconnect — the supervisor owns that retry window.
