@@ -214,12 +214,31 @@ private struct GroupHeader: View {
     let group: SidebarGroup
 
     var body: some View {
-        HStack {
+        Group {
             if case .project = group.kind {
-                Image(systemName: "folder")
+                // Projects are the sidebar's main structure, so their headers read as
+                // titles (headline, primary colour, filled accent folder) rather than the
+                // small grey section caption the Chats and peer groups keep.
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(.tint)
+                    Text(group.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    if !group.sessions.isEmpty {
+                        Text("\(group.sessions.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 6)
+            } else {
+                HStack {
+                    Text(group.title)
+                    Spacer()
+                }
             }
-            Text(group.title)
-            Spacer()
         }
         .contextMenu {
             switch group.kind {
