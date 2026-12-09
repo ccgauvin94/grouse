@@ -499,6 +499,29 @@ struct State {
     /// next repaint — which is what made the advisor's rows vanish while the model
     /// still answered them.
     client_rows: Vec<(String, Bubble)>,
+    /// The cached rows the merge anchor cut off, and the index the replayed rows
+    /// start at. [`TranscriptStore::end_merge`] walks the two side by side and puts
+    /// back every cached row the replay re-supplied unchanged, so a catch-up keeps
+    /// the ids and positions the client already shows (goose renumbers tool-call
+    /// ids from `call_0` on every replay, so a replayed tool row is "new" by id
+    /// even when nothing about it changed).
+    merge_dropped: Vec<Bubble>,
+    merge_at: usize,
+    /// How many rows the merge's cache paint had. On a GAP (no anchor) the
+    /// replayed rows were appended after them, so `bubbles[merge_base..]` is
+    /// exactly the newest tail the server just sent.
+    merge_base: usize,
+    /// The client is showing exactly this store's emitted rows: the last full
+    /// paint reached it and the store has stayed on screen since. False until
+    /// the first paint, and again whenever the store is put back on screen
+    /// ([`TranscriptStore::mark_unpainted`]) — the client was showing another
+    /// chat in between, so an "identical" paint is not a no-op any more.
+    client_painted: bool,
+    /// While emissions are held: the rows the client holds for this store (its
+    /// emitted window when the hold began, or the last full paint during it).
+    /// `None` = unknown, so the release repaints. The release sends the
+    /// DIFFERENCE between this and the store, not a `Reset`.
+    held_view: Option<Vec<Item>>,
     /// The session these rows belong to, stamped on `Reset` ops.
     session_id: String,
     /// Index of the OLDEST bubble the client currently holds. The store keeps
@@ -719,6 +742,8 @@ impl State {
         self.merging = false;
         self.merge_anchored = false;
         self.merge_overlap = false;
+        self.merge_dropped.clear();
+        self.merge_at = 0;
         self.speak.reset();
         self.pending_thought = None;
         self.pending_echo.clear();
@@ -881,7 +906,8 @@ impl State {
         }
         self.merge_anchored = true;
         if let Some(k) = self.bubbles.iter().position(|b| bubble_owns(b, id)) {
-            self.bubbles.truncate(k);
+            self.merge_dropped = self.bubbles.split_off(k);
+            self.merge_at = k;
             // The window's origin is an index into the bubbles; truncation can
             // move it past the end.
             self.emitted_from = self.emitted_from.min(self.bubbles.len());
@@ -908,7 +934,8 @@ impl State {
     /// prompt and everything after it, so the cached suffix behind it goes and
     /// the prefix stays.
     fn anchor_adopted(&mut self, idx: usize) {
-        self.bubbles.truncate(idx + 1);
+        self.merge_dropped = self.bubbles.split_off(idx + 1);
+        self.merge_at = idx + 1;
         self.emitted_from = self.emitted_from.min(self.bubbles.len());
         self.tool_by_id.clear();
         index_bubbles(&mut self.tool_by_id, &self.bubbles);
@@ -917,6 +944,75 @@ impl State {
         self.stream_msg_id.clear();
         self.merge_anchored = true;
         self.merge_overlap = true;
+    }
+
+    /// After a merged replay: put back each cached row the replay re-supplied
+    /// unchanged (see [`State::merge_dropped`]), in order, stopping at the first
+    /// row that differs — everything from there on is genuinely new or edited.
+    /// Returns how many rows were kept.
+    fn restore_merged_ids(&mut self) -> usize {
+        let dropped = std::mem::take(&mut self.merge_dropped);
+        let at = self.merge_at;
+        let mut kept = 0;
+        for (i, old) in dropped.into_iter().enumerate() {
+            match self.bubbles.get(at + i) {
+                Some(new) if same_content(&old, new) => {
+                    self.bubbles[at + i] = old;
+                    kept += 1;
+                }
+                _ => break,
+            }
+        }
+        if kept > 0 {
+            self.tool_by_id.clear();
+            index_bubbles(&mut self.tool_by_id, &self.bubbles);
+        }
+        kept
+    }
+
+    /// The rows the client holds for this store when everything emitted has
+    /// reached it: the emitted window.
+    fn emitted_items(&self) -> Vec<Item> {
+        self.bubbles[self.emitted_from.min(self.bubbles.len())..]
+            .iter()
+            .map(Bubble::item)
+            .collect()
+    }
+}
+
+/// A full paint (`Reset` + window) went out directly to the listener: the client
+/// now shows `window`. Under a replay hold it is also the new baseline the
+/// release diffs against — the snapshot taken when the hold began is stale.
+fn note_painted(st: &mut State, window: &[Item], held: bool) {
+    st.client_painted = true;
+    if held {
+        st.held_view = Some(window.to_vec());
+    }
+}
+
+/// Two bubbles that show the same thing, ignoring what a replay renumbers: the
+/// row ids (`uid`, `tool_call_id`), the transcript positions, and a run's
+/// model-written label (a replayed run has none until it is relabelled).
+fn same_content(a: &Bubble, b: &Bubble) -> bool {
+    fn strip_row(r: &ToolRow) -> ToolRow {
+        ToolRow {
+            tool_call_id: String::new(),
+            seq: 0,
+            ..r.clone()
+        }
+    }
+    match (a, b) {
+        (
+            Bubble::Text { id: ai, role: ar, text: at, detail: ad, thought: ath, attachments: aa, files: af, images: aim, created: ac, .. },
+            Bubble::Text { id: bi, role: br, text: bt, detail: bd, thought: bth, attachments: ba, files: bf, images: bim, created: bc, .. },
+        ) => ai == bi && ar == br && at == bt && ad == bd && ath == bth && aa == ba && af == bf && aim == bim && ac == bc,
+        (Bubble::Tool(ra, _), Bubble::Tool(rb, _))
+        | (Bubble::Chart(ra), Bubble::Chart(rb))
+        | (Bubble::McpApp(ra), Bubble::McpApp(rb)) => strip_row(ra) == strip_row(rb),
+        (Bubble::ToolGroup(ca, _), Bubble::ToolGroup(cb, _)) => {
+            ca.len() == cb.len() && ca.iter().zip(cb).all(|(x, y)| strip_row(x) == strip_row(y))
+        }
+        _ => false,
     }
 }
 
@@ -1209,6 +1305,11 @@ impl TranscriptStore {
                 merging: false,
                 merge_anchored: false,
                 merge_overlap: false,
+                merge_dropped: Vec::new(),
+                merge_at: 0,
+                merge_base: 0,
+                client_painted: false,
+                held_view: None,
                 session_id: String::new(),
                 emitted_from: 0,
                 has_older: false,
@@ -2179,6 +2280,8 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             st.reset();
             st.generation += 1;
+            // The Reset below reaches the client unless a replay holds it.
+            note_painted(&mut st, &[], self.hold.load(std::sync::atomic::Ordering::SeqCst));
             st.session_id.clone()
         };
         self.emit_ops(vec![
@@ -2562,7 +2665,25 @@ impl TranscriptStore {
     /// Hold (or drop) the per-mutation emissions for a replay (grouse#18). Held
     /// rows still land in the store, the cache and the window.
     pub fn hold_emissions(&self, hold: bool) {
+        let mut st = self.state.lock();
+        // What the client is looking at as the hold begins, so the release can
+        // send only what changed. Taken under the state lock with the flag flip,
+        // so no emission can slip between the snapshot and the hold.
+        st.held_view = if hold && st.client_painted {
+            Some(st.emitted_items())
+        } else {
+            None
+        };
         self.hold.store(hold, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The client stopped showing this store (it showed another chat), so its
+    /// next paint must be a full one even if the rows are the same. Called when
+    /// the store is put back on screen ([`crate::session::SessionHub::display`]).
+    pub(crate) fn mark_unpainted(&self) {
+        let mut st = self.state.lock();
+        st.client_painted = false;
+        st.held_view = None;
     }
 
     /// Whether emissions are currently held, i.e. a paint is owed. A caller that
@@ -2602,7 +2723,78 @@ impl TranscriptStore {
     /// `load_older`. A no-op when nothing was held.
     pub fn release_held_replay(&self) {
         if self.hold.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            self.repaint_window();
+            // Client-only rows (advisor notes) are in the store but can never be in a
+            // replay: put them back first, or `paint_changes` sends the client a
+            // Remove for a note it is still showing.
+            self.state.lock().reinstate_client_rows();
+            self.paint_changes();
+        }
+    }
+
+    /// Bring the client from what it showed when the hold began
+    /// ([`State::held_view`]) to the store's newest window with the FEWEST ops:
+    /// a `Remove` per row the store no longer has, an `Upsert` per row that is
+    /// new or changed, and a `Window` only if the cursor moved. A replay that
+    /// changed nothing emits nothing — the switch back to an unchanged chat that
+    /// used to Reset and repaint the same rows twice.
+    ///
+    /// Falls back to [`Self::repaint_window`] (`Reset` + window) when the client's
+    /// rows are unknown or empty, when its oldest row is gone (nothing left to anchor
+    /// the delta on), or when the rows from that anchor to the end are more
+    /// than a few windows (a delta that size is a repaint anyway).
+    fn paint_changes(&self) {
+        let ops = {
+            let mut st = self.state.lock();
+            let Some(old) = st.held_view.take() else {
+                drop(st);
+                self.repaint_window();
+                return;
+            };
+            // An empty screen (a cold open) gets the ordinary one-shot paint:
+            // it is one paint either way, and clients key their first scroll on
+            // the Reset.
+            let anchor = old
+                .first()
+                .and_then(|first| st.bubbles.iter().position(|b| bubble_uid(b) == first.id));
+            let Some(from) = anchor else {
+                drop(st);
+                self.repaint_window();
+                return;
+            };
+            if st.bubbles.len() - from > 3 * CLIENT_WINDOW {
+                drop(st);
+                self.repaint_window();
+                return;
+            }
+            st.emitted_from = from;
+            let has_older = from > 0 || st.server_more;
+            let new: Vec<Item> = st.bubbles[from..].iter().map(Bubble::item).collect();
+            let was: HashMap<&str, &Item> = old.iter().map(|i| (i.id.as_str(), i)).collect();
+            let now: std::collections::HashSet<&str> = new.iter().map(|i| i.id.as_str()).collect();
+            let mut ops: Vec<TranscriptOp> = old
+                .iter()
+                .filter(|i| !now.contains(i.id.as_str()))
+                .map(|i| TranscriptOp::Remove { id: i.id.clone() })
+                .collect();
+            ops.extend(
+                new.iter()
+                    .filter(|i| was.get(i.id.as_str()).is_none_or(|w| *w != *i))
+                    .map(|i| TranscriptOp::Upsert { item: i.clone() }),
+            );
+            let oldest = new.first().map(|i| i.id.clone()).unwrap_or_default();
+            let old_oldest = old.first().map(|i| i.id.clone()).unwrap_or_default();
+            if oldest != old_oldest || has_older != st.has_older {
+                ops.push(TranscriptOp::Window {
+                    oldest_id: oldest,
+                    has_older,
+                });
+            }
+            st.has_older = has_older;
+            st.client_painted = true;
+            ops
+        };
+        for op in ops {
+            self.listener.on_item(op);
         }
     }
 
@@ -2710,6 +2902,7 @@ impl TranscriptStore {
     pub fn replace_for_merge(&self, messages: Vec<Message>) {
         self.replace_inner(messages, false);
         let mut st = self.state.lock();
+        st.merge_base = st.bubbles.len();
         st.merging = true;
         st.merge_anchored = false;
         st.merge_overlap = false;
@@ -2720,15 +2913,54 @@ impl TranscriptStore {
     pub fn replace_rich_for_merge(&self, items: Vec<Item>) {
         self.replace_rich(items, false);
         let mut st = self.state.lock();
+        st.merge_base = st.bubbles.len();
         st.merging = true;
         st.merge_anchored = false;
         st.merge_overlap = false;
         st.provisional = false;
     }
 
+    /// After a merge GAP (`end_merge` returned true): keep only the tail the
+    /// replay just delivered and drop the cached rows in front of it. The tail
+    /// is the newest part of the chat and is correct on its own; what lies
+    /// between it and the cache is the server's backlog, which the background
+    /// fill pages in (`server_more`). Before 2026-12-09 a gap cleared the store
+    /// and reloaded the WHOLE session (4.4 s for 2,110 messages, a progress bar,
+    /// and a blank chat if it failed).
+    ///
+    /// Returns false, changing nothing, when the replay delivered no rows (a
+    /// failed or empty load): the cache paint is then the best thing to show.
+    pub fn keep_merge_tail(&self) -> bool {
+        let mut st = self.state.lock();
+        let base = st.merge_base.min(st.bubbles.len());
+        if base == 0 || base == st.bubbles.len() {
+            return false;
+        }
+        st.bubbles.drain(..base);
+        let st = &mut *st;
+        st.tool_by_id.clear();
+        index_bubbles(&mut st.tool_by_id, &st.bubbles);
+        st.stream_idx = None;
+        st.stream_role.clear();
+        st.stream_msg_id.clear();
+        st.rebuild_pending_echo();
+        // The cached rows in front of the tail are gone — including any note that
+        // followed one of them. Put the client-only rows back (after their anchor if
+        // it survived, else at the end) before the release computes its delta.
+        st.reinstate_client_rows();
+        st.emitted_from = st.bubbles.len().saturating_sub(CLIENT_WINDOW);
+        // The server holds everything before the tail; the load's own
+        // `replaySkipped` (`set_server_more`) confirms it right after.
+        st.server_more = true;
+        // A page opened against the old rows must not be spliced onto these.
+        st.generation += 1;
+        true
+    }
+
     /// End replay-merge once the replay has completed. Returns true when the
-    /// tail never overlapped the cache (a gap): the caller must clear and do a
-    /// full reload rather than leave a hole. Idempotent.
+    /// tail never overlapped the cache (a gap): the caller then keeps the tail
+    /// ([`Self::keep_merge_tail`]) and lets the background fill page in the
+    /// history behind it, never leaving a hole. Idempotent.
     ///
     /// On a successful merge the store now holds the painted PREFIX plus the
     /// replayed tail, but clients have been appending the tail on top of their
@@ -2741,6 +2973,10 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             let gap = st.merging && !st.merge_overlap;
             let merged = st.merging && st.merge_overlap;
+            if merged {
+                st.restore_merged_ids();
+            }
+            st.merge_dropped.clear();
             st.merging = false;
             st.merge_anchored = false;
             (
@@ -2753,16 +2989,17 @@ impl TranscriptStore {
                 },
             )
         };
+        // A note is a client-only row: the merge's anchor cut it with the rest of the
+        // painted suffix and no replay can re-supply it, so it goes back BEFORE the
+        // release computes its delta — a note missing from the store would be sent to
+        // the client as a Remove.
         if merged {
-            // The merge truncated the painted suffix AT the anchor — which is exactly
-            // where a client-only row (an advisor note) sat, because the server cannot
-            // re-supply it. Put those back before the repaint, or the note disappears
-            // the moment the follow-up turn's own resync lands.
             self.state.lock().reinstate_client_rows();
         }
-        if !merged_session.is_empty() {
-            // The store was reconciled in place: repaint the window, since a
-            // Reset alone would leave the client empty until some later event.
+        // The store was reconciled in place. Under a replay hold the release
+        // sends the difference (`paint_changes`); repainting here as well is what
+        // made every merged open paint the same rows twice.
+        if !merged_session.is_empty() && !self.hold.load(std::sync::atomic::Ordering::SeqCst) {
             self.repaint_window();
         }
         gap
@@ -2783,6 +3020,7 @@ impl TranscriptStore {
                 .map(Bubble::item)
                 .collect();
             let oldest = window.first().map(|i| i.id.clone()).unwrap_or_default();
+            note_painted(&mut st, &window, self.hold.load(std::sync::atomic::Ordering::SeqCst));
             (st.session_id.clone(), window, oldest, has_older)
         };
         self.listener.on_item(TranscriptOp::Reset { session_id });
@@ -2827,7 +3065,9 @@ impl TranscriptStore {
                     }
                     n += 1;
                 }
-                matches && n == items.len()
+                // Only a no-op while the client still shows this store: after
+                // a switch to another chat and back it shows nothing of it.
+                matches && n == items.len() && st.client_painted
             };
             cursor_changed = if same {
                 st.provisional = provisional;
@@ -2916,6 +3156,7 @@ impl TranscriptStore {
                 .map(Bubble::item)
                 .collect();
             let oldest = window.first().map(|i| i.id.clone()).unwrap_or_default();
+            note_painted(&mut *st, &window, self.hold.load(std::sync::atomic::Ordering::SeqCst));
             (st.session_id.clone(), window, oldest, has_older)
         };
         self.listener.on_item(TranscriptOp::Reset { session_id });
@@ -2952,7 +3193,7 @@ impl TranscriptStore {
                 }
                 matches && n == messages.len()
             };
-            if same {
+            if same && st.client_painted {
                 // Identical paint (the Kotlin cold-start paint followed by the
                 // core's own): nothing to repaint, but still adopt this call's
                 // provisional mode — a stale cache must stay armed, and a
@@ -3020,6 +3261,7 @@ impl TranscriptStore {
                 .map(Bubble::item)
                 .collect();
             let oldest = items.first().map(|i| i.id.clone()).unwrap_or_default();
+            note_painted(&mut st, &items, self.hold.load(std::sync::atomic::Ordering::SeqCst));
             (st.session_id.clone(), oldest, items, has_older)
         };
         self.listener.on_item(TranscriptOp::Reset { session_id });
@@ -4760,6 +5002,102 @@ mod tests {
             vec![("huh. I can use the remote".to_string(), "m_u1".to_string())],
             "the prompt must appear exactly once"
         );
+    }
+
+    /// One turn as goose replays it: a prompt, a finished tool call (under
+    /// whatever id this replay numbered it), and the reply.
+    fn replay_turn(store: &TranscriptStore, call_id: &str) {
+        store.append_chunk("user", "list the files", Some("m_u1"), false);
+        store.tool_call("Bash", "ls", call_id, ToolCallKind::Plain);
+        store.tool_update(call_id, "completed", "a.txt b.txt", false);
+        store.append_chunk("agent", "Two files.", Some("m_a1"), false);
+    }
+
+    /// The cached chat on screen, a merge armed on it, and emissions held — the
+    /// state a reopen's catch-up replay starts in.
+    fn painted_and_held(call_id: &str) -> (TranscriptStore, Arc<Mutex<Vec<String>>>, Vec<Item>) {
+        let (l, ops) = listener();
+        let store = TranscriptStore::new(l);
+        store.set_session("s1");
+        replay_turn(&store, call_id);
+        store.replace_rich_for_merge(store.rich_transcript());
+        // A paint re-stamps positions; the rows as painted are what the client has.
+        let painted = store.rich_transcript();
+        ops.lock().clear();
+        store.hold_emissions(true);
+        (store, ops, painted)
+    }
+
+    #[test]
+    fn a_catch_up_that_changed_nothing_emits_nothing() {
+        // The switch back to an unchanged chat used to end with Reset + the same
+        // 60 rows, twice (end_merge, then the release). goose also renumbers
+        // tool ids on every replay, so even a careful diff saw "new" rows.
+        let (store, ops, cached) = painted_and_held("call_7");
+        replay_turn(&store, "call_0");
+        assert!(!store.end_merge(), "the tail overlapped the cache");
+        store.release_held_replay();
+        assert_eq!(*ops.lock(), Vec::<String>::new(), "nothing changed, nothing to paint");
+        assert_eq!(
+            store.rich_transcript(),
+            cached,
+            "the replayed rows keep the ids and positions the client already shows"
+        );
+    }
+
+    #[test]
+    fn a_catch_up_with_one_new_reply_upserts_only_that_reply() {
+        let (store, ops, _) = painted_and_held("call_7");
+        replay_turn(&store, "call_0");
+        store.append_chunk("agent", "Written by another client.", Some("m_a2"), false);
+        assert!(!store.end_merge());
+        store.release_held_replay();
+        assert_eq!(
+            *ops.lock(),
+            vec!["upsert:m_a2:Agent:Written by another client.:".to_string()],
+            "only the new row reaches the client: no Reset, no repaint"
+        );
+    }
+
+    #[test]
+    fn a_catch_up_that_edited_a_row_removes_the_old_and_upserts_the_new() {
+        let (store, ops, _) = painted_and_held("call_7");
+        store.append_chunk("user", "list the files", Some("m_u1"), false);
+        store.tool_call("Bash", "ls", "call_0", ToolCallKind::Plain);
+        store.tool_update("call_0", "completed", "a.txt b.txt c.txt", false);
+        store.append_chunk("agent", "Three files.", Some("m_a1"), false);
+        assert!(!store.end_merge());
+        store.release_held_replay();
+        let got = ops.lock().clone();
+        assert!(!got.iter().any(|op| op == "reset"), "a delta, not a repaint: {got:?}");
+        assert!(got.contains(&"remove:call_7".to_string()), "{got:?}");
+        assert!(got.iter().any(|op| op.starts_with("upsert:call_0:")), "{got:?}");
+        assert!(got.iter().any(|op| op.starts_with("upsert:m_a1:Agent:Three files.")), "{got:?}");
+        assert!(
+            !got.iter().any(|op| op.starts_with("upsert:m_u1:")),
+            "the unchanged prompt is not re-sent: {got:?}"
+        );
+    }
+
+    #[test]
+    fn an_identical_paint_repaints_after_the_store_was_off_screen() {
+        // The skip exists for the cold-start paint followed by the open's own.
+        // After a switch to another chat and back the client shows nothing of
+        // this one, and skipping left it blank until the load finished (1.5 s).
+        let (l, ops) = listener();
+        let store = TranscriptStore::new(l);
+        store.set_session("s1");
+        replay_turn(&store, "call_7");
+        store.replace_rich(store.rich_transcript(), false);
+        let cached = store.rich_transcript();
+        ops.lock().clear();
+        store.replace_rich(cached.clone(), false);
+        assert_eq!(*ops.lock(), Vec::<String>::new(), "still on screen: a no-op");
+        store.mark_unpainted();
+        store.replace_rich(cached, false);
+        let got = ops.lock().clone();
+        assert_eq!(got.first().map(String::as_str), Some("reset"), "{got:?}");
+        assert_eq!(got.iter().filter(|op| op.starts_with("upsert:")).count(), 3, "{got:?}");
     }
 
     #[test]

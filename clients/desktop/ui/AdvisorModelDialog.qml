@@ -32,7 +32,7 @@ Controls.Dialog {
     /// Whether that endpoint is connected RIGHT NOW. The pin is written to the box,
     /// so an offline endpoint cannot be read or written — say so instead of offering
     /// a Save that would silently do nothing (Android's sheet does the same).
-    property bool endpointConnected: true""
+    property bool endpointConnected: true
     /// This endpoint's provider inventory: [{id, name, configured, hasCredentials,
     /// models:[...]}]. Filled by the host (Mgr.providerInventory or a peer answer).
     property var inventory: []

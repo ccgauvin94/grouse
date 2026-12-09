@@ -75,23 +75,23 @@ fn resume_replay_persists_the_fresh_cache() {
     core.open_session("sess-r".to_string());
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "resume ready");
 
-    // The probe (13:00) lands asynchronously after Ready; poll for it. It
-    // wins over the replay's own session_info_update (12:00): the stamp is
-    // deterministic and matches the session/list entry byte-for-byte, so the
-    // next open is fresh across restarts.
+    // The probe lands asynchronously after Ready; poll for it. The cache is
+    // stamped with the probe's MESSAGE COUNT, never an `updatedAt` (the
+    // replay's own session_info_update says 12:00, the probe 13:00 — both
+    // move on every load), so the next open is fresh across restarts.
     let (messages, updated_at, _complete) = {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut last: Option<(Vec<grouse_core::Item>, String, bool)> = None;
         while Instant::now() < deadline {
             if let Some(v) = cache.load_transcript("sess-r") {
                 last = Some(v.clone());
-                if v.1 == "2026-08-12T13:00:00.000Z" { break; }
+                if v.1 == "messages:3" { break; }
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         last.expect("cache written after the replay")
     };
-    assert_eq!(updated_at, "2026-08-12T13:00:00.000Z", "cache stamped from the session/info probe");
+    assert_eq!(updated_at, "messages:3", "cache stamped with the session/info message count");
     let text: String = messages.iter().map(|m| m.text.clone()).collect::<Vec<_>>().join("");
     assert!(text.contains("replayed line one and two"), "cache holds the replayed content: {text}");
 
@@ -410,9 +410,10 @@ fn open_plan_selection_is_table_driven_over_the_public_path() {
         BindOnlyReopen,
     }
 
-    // Byte-for-byte the stamp the fake's `session/list` hands out. The info
-    // probe must agree for the fresh path to keep its suppression.
-    const LIST_STAMP: &str = "2026-08-12T00:00:00.000Z";
+    // The freshness token for the message count the fake's `session/list` hands
+    // out for sess-e2e. The info probe must report the same count for the fresh
+    // path to keep its suppression.
+    const LIST_STAMP: &str = "messages:1";
 
     for (name, case, expected_tail) in [
         ("stale cache", PlanCase::StaleCache, 100u64),
@@ -455,7 +456,7 @@ fn open_plan_selection_is_table_driven_over_the_public_path() {
         // fresh case also needs the listed baseline (from session/list) first.
         if matches!(case, PlanCase::StaleCache | PlanCase::FreshCache) {
             let stamp = if matches!(case, PlanCase::FreshCache) {
-                *server.info_stamp.lock() = LIST_STAMP.to_string();
+                *server.info_count.lock() = 1;
                 LIST_STAMP
             } else {
                 "2026-01-01T00:00:00.000Z"
@@ -475,8 +476,10 @@ fn open_plan_selection_is_table_driven_over_the_public_path() {
             _ => core.open_session(sid.to_string()),
         }
 
+        // The FIRST load is the open's: a stale cache that does not meet the
+        // replayed tail rebuilds with a second, unbounded load right after.
         let frames = wait_for_frames(&server, "session/load", 1, "the open plan's load");
-        let load = frames.last().expect("a session/load");
+        let load = frames.first().expect("a session/load");
         assert_eq!(
             load.pointer("/params/_meta/replayTail").and_then(Value::as_u64),
             Some(expected_tail),
@@ -1381,8 +1384,24 @@ fn stale_cache_tail_merge_keeps_the_older_prefix() {
 // merge a bounded tail — re-streaming the whole chat from the top is the bug.
 // ---------------------------------------------------------------------------
 
+/// The load `open` sent for `session` after `before` loads were already on the
+/// wire (later loads are the background history fill or a rebuild).
+fn reopen_load(server: &FakeServer, session: &str, before: usize) -> Value {
+    server
+        .frames_for("session/load")
+        .into_iter()
+        .skip(before)
+        .find(|f| f.pointer("/params/sessionId").and_then(Value::as_str) == Some(session))
+        .unwrap_or_else(|| panic!("no session/load for {session} after frame {before}"))
+}
+
+/// Switching back to a chat nobody wrote to must not re-fetch it. Its cache is
+/// stamped with the server's message count, the count has not moved, so the
+/// reopen only binds (one row, thrown away). Before 2026-12-09 the cache was
+/// stamped from `session/info`'s `updatedAt`, which every load moves, so this
+/// reopen merged a 100-message tail and repainted the chat every time.
 #[test]
-fn reopening_a_cached_session_merges_a_tail_instead_of_full_replay() {
+fn reopening_an_unchanged_cached_session_only_binds() {
     let h = spine_harness();
 
     let (server, port) = h.server();
@@ -1391,44 +1410,161 @@ fn reopening_a_cached_session_merges_a_tail_instead_of_full_replay() {
     let core = h.core(ev_tx);
     core.connect(server_config(port));
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "transient ready");
+    list_chats_a_and_b(&core, &server, &ev_rx);
 
-    // Open A (no cache yet → the first load may be a full replay); its transcript
-    // is cached on Ready.
+    // Open A (no cache yet → a bounded first load); its cache is stamped with
+    // the listed count.
     core.open_session("sess-a".to_string());
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "A ready");
-    assert!(
-        h.cache_dir().join("sess-a.json").exists(),
-        "opening a session must persist its transcript for the next open"
-    );
+    wait_for_cache_stamp(&h, "sess-a", "messages:3");
 
     // Away to B, then back to A.
     core.open_session("sess-b".to_string());
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "B ready");
 
+    std::thread::sleep(Duration::from_millis(300));
+    while ev_rx.try_recv().is_ok() {}
+    let before = server.frames_for("session/load").len();
+    // Hold the load's answer, so "painted at once" and "painted when the load
+    // ended" cannot look alike.
+    server.gate_load.store(true, std::sync::atomic::Ordering::SeqCst);
     core.open_session("sess-a".to_string());
-    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "A again ready");
-
-    // The reopen asked for the bounded tail, NOT a full replay.
-    let last = server
-        .frames_for("session/load")
-        .last()
-        .cloned()
-        .expect("a session/load for the reopen");
-    assert_eq!(
-        last.pointer("/params/_meta/replayTail").and_then(Value::as_u64),
-        Some(100),
-        "reopening a cached session must merge a bounded tail, not replay from the top: {last:?}"
+    let while_loading = events_until_quiet(&ev_rx, Duration::from_millis(400));
+    assert!(
+        while_loading.iter().any(|ev| matches!(ev, Ev::Item(TranscriptOp::Reset { .. }))),
+        "the cache must be on screen while the load is still out: {while_loading:?}"
     );
-    // And it still shows the conversation.
+    server.gate_load.store(false, std::sync::atomic::Ordering::SeqCst);
+    server.release_load.notify_one();
+    let mut seen = while_loading;
+    seen.extend(events_until_quiet(&ev_rx, Duration::from_millis(1500)));
+
+    let load = reopen_load(&server, "sess-a", before);
+    assert_eq!(
+        load.pointer("/params/_meta/replayTail").and_then(Value::as_u64),
+        Some(1),
+        "an unchanged reopen only binds: {load:?}"
+    );
+    // ONE paint, straight from the cache, and no loading bar. Before phase 2
+    // the switch back painted nothing until the load ended, then Reset and
+    // repainted the same rows (twice on a merge), with progress ticks for a
+    // replay whose rows were thrown away.
+    let resets = seen.iter().filter(|ev| matches!(ev, Ev::Item(TranscriptOp::Reset { .. }))).count();
+    let progress: Vec<&Ev> = seen.iter().filter(|ev| matches!(ev, Ev::Progress(..))).collect();
+    assert_eq!(resets, 1, "one paint for the switch back: {seen:?}");
+    assert!(
+        matches!(seen.iter().find(|ev| matches!(ev, Ev::Item(_))), Some(Ev::Item(TranscriptOp::Reset { .. }))),
+        "the cache paint comes first, before the wire answers: {seen:?}"
+    );
+    assert!(progress.is_empty(), "no loading bar for a cached chat: {progress:?}");
     let text: String = core
         .rich_transcript()
         .iter()
         .map(|i| i.text.clone())
         .collect::<Vec<_>>()
         .join("");
-    assert!(text.contains("replayed line one and two"), "reopen shows content: {text}");
+    assert!(text.contains("replayed line one and two"), "reopen shows the cache: {text}");
 
     core.disconnect();
+}
+
+/// The other half: when another client added a message while we were away, the
+/// count moved, the open's `session/info` verification catches it, and the
+/// reopen merges the bounded tail instead of trusting the cache.
+#[test]
+fn reopening_a_session_another_client_wrote_to_merges_a_tail() {
+    let h = spine_harness();
+
+    let (server, port) = h.server();
+
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "transient ready");
+    list_chats_a_and_b(&core, &server, &ev_rx);
+
+    core.open_session("sess-a".to_string());
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "A ready");
+    wait_for_cache_stamp(&h, "sess-a", "messages:3");
+
+    core.open_session("sess-b".to_string());
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "B ready");
+
+    // Another client writes to A: the server now holds one more message.
+    *server.info_count.lock() = 4;
+
+    std::thread::sleep(Duration::from_millis(300));
+    while ev_rx.try_recv().is_ok() {}
+    let before = server.frames_for("session/load").len();
+    core.open_session("sess-a".to_string());
+    let seen = events_until_quiet(&ev_rx, Duration::from_millis(1500));
+
+    let load = reopen_load(&server, "sess-a", before);
+    assert_eq!(
+        load.pointer("/params/_meta/replayTail").and_then(Value::as_u64),
+        Some(100),
+        "a moved count must merge the bounded tail, never trust the cache: {load:?}"
+    );
+    // The catch-up runs behind the cache paint: it ends in a delta (here the
+    // fake replays the same rows, so none), never a second Reset, and it shows
+    // no loading bar.
+    let resets = seen.iter().filter(|ev| matches!(ev, Ev::Item(TranscriptOp::Reset { .. }))).count();
+    assert_eq!(resets, 1, "the cache paint is the only Reset: {seen:?}");
+    assert!(
+        !seen.iter().any(|ev| matches!(ev, Ev::Progress(..))),
+        "a catch-up behind the cache shows no loading bar: {seen:?}"
+    );
+
+    core.disconnect();
+}
+
+/// Every event until none has arrived for `quiet`.
+fn events_until_quiet(rx: &std::sync::mpsc::Receiver<Ev>, quiet: Duration) -> Vec<Ev> {
+    let mut seen = Vec::new();
+    while let Ok(ev) = rx.recv_timeout(quiet) {
+        seen.push(ev);
+    }
+    seen
+}
+
+/// List sess-a and sess-b with the message count the fake's `session/info`
+/// reports (3), as the real server does: both replies carry the same count.
+fn list_chats_a_and_b(
+    core: &grouse_core::Core,
+    server: &FakeServer,
+    ev_rx: &std::sync::mpsc::Receiver<Ev>,
+) {
+    *server.extra_list_rows.lock() = ["sess-a", "sess-b"]
+        .iter()
+        .map(|id| {
+            json!({
+                "sessionId": id,
+                "title": id,
+                "updatedAt": "2026-08-12T00:00:00Z",
+                "cwd": "/tmp",
+                "_meta": { "messageCount": 3 }
+            })
+        })
+        .collect();
+    core.list_sessions();
+    wait_for(ev_rx, |ev| matches!(ev, Ev::Sessions(s) if s.len() == 3), "the listed counts");
+}
+
+/// Poll until `session`'s cache file carries `stamp` (the save follows an
+/// asynchronous `session/info` probe).
+fn wait_for_cache_stamp(h: &SpineHarness, session: &str, stamp: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        if let Some((_, cached, _)) = h.cache_store().load_transcript(session) {
+            if cached == stamp {
+                return;
+            }
+            last = cached;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("{session}'s cache never got stamp {stamp:?} (last {last:?})");
 }
 
 // ---------------------------------------------------------------------------

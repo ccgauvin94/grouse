@@ -191,7 +191,8 @@ impl RoamPeer {
     }
 
 }
-/// The `updatedAt` a peer's paint plan compares a cached transcript against.
+/// The freshness token a peer's paint plan compares a cached transcript against
+/// (a message count — see `session::freshness_token`).
 ///
 /// It is the CORE's stamp — the very value `save_cache_for` wrote into the file —
 /// and only falls back to this peer's own session list for a session the core has
@@ -206,13 +207,13 @@ pub(crate) fn freshness_stamp(
     list: &[SessionSummary],
     key: &str,
 ) -> String {
-    let stamp = host.listed_stamp(key);
+    let stamp = host.freshness(key);
     if !stamp.is_empty() {
         return stamp;
     }
     list.iter()
         .find(|s| s.id == key)
-        .map(|s| s.updated_at.clone())
+        .map(|s| crate::session::freshness_token(s.message_count))
         .unwrap_or_default()
 }
 

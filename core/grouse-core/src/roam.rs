@@ -543,12 +543,12 @@ mod tests {
         }
         fn endpoint_ready(&self, _label: Option<&str>) {}
         fn cache_session(&self, _key: &str) {}
-        fn session_stamp(&self, key: &str, updated_at: &str) {
+        fn record_freshness(&self, key: &str, updated_at: &str) {
             if !updated_at.is_empty() {
                 self.stamps.lock().insert(key.to_string(), updated_at.to_string());
             }
         }
-        fn listed_stamp(&self, key: &str) -> String {
+        fn freshness(&self, key: &str) -> String {
             self.stamps.lock().get(key).cloned().unwrap_or_default()
         }
         fn is_incomplete(&self, _key: &str) -> bool {
@@ -566,12 +566,6 @@ mod tests {
                 .events
                 .lock()
                 .push(format!("settled {key}"));
-        }
-        fn mark_incomplete(&self, key: &str) {
-            self.recorder
-                .events
-                .lock()
-                .push(format!("mark_incomplete {key}"));
         }
         fn replay_tick(&self, key: &str, message_id: &str) {
             self.recorder
@@ -1342,12 +1336,13 @@ mod tests {
             offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
         let key = "roam:laptop:s1";
         peer.apply_sessions(&list_response(&[("s1", "Old", "2026-01-01T00:00:00Z")]));
-        // The core learned the post-turn stamp; the list never caught up.
-        peer.host.session_stamp(key, "2026-02-02T00:00:00Z");
+        // The core learned the post-turn count; the list never caught up
+        // (it listed no messages).
+        peer.host.record_freshness(key, "messages:1");
         let list = peer.inner.lock().sessions.clone();
         assert_eq!(
             super::freshness_stamp(peer.host.as_ref(), &list, key),
-            "2026-02-02T00:00:00Z",
+            "messages:1",
             "the core's stamp wins"
         );
 
@@ -1370,7 +1365,7 @@ mod tests {
             images: Vec::new(),
             message_id: String::new(),
         }];
-        peer.cache.save_transcript(key, &items, "2026-02-02T00:00:00Z", true);
+        peer.cache.save_transcript(key, &items, "messages:1", true);
         let plan = crate::session::plan_paint(
             &peer.cache,
             key,
@@ -1382,10 +1377,11 @@ mod tests {
         assert_eq!(plan.tail, 1, "a fresh cache asks the wire for one row");
 
         // The list alone would have called it stale — that is the bug.
+        let listed = list.iter().find(|s| s.id == key).unwrap().message_count;
         let stale = crate::session::plan_paint(
             &peer.cache,
             key,
-            &list.iter().find(|s| s.id == key).unwrap().updated_at,
+            &crate::session::freshness_token(listed),
             false,
             false,
         );
@@ -1403,14 +1399,14 @@ mod tests {
         let (peer, _cmd_rx) =
             offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
         let key = "roam:laptop:s1";
-        peer.host.session_stamp(key, "2026-03-03T00:00:00Z");
+        peer.host.record_freshness(key, "messages:7");
         let prefixed = crate::session::PrefixHost::new(
             "laptop".to_string(),
             peer.host.clone(),
             peer.hub.clone(),
         );
         use crate::session::DispatchHost as _;
-        assert_eq!(prefixed.listed_stamp(key), "2026-03-03T00:00:00Z");
+        assert_eq!(prefixed.freshness(key), "messages:7");
         assert!(!prefixed.is_incomplete(key));
     }
 
@@ -1424,9 +1420,10 @@ mod tests {
             offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
         peer.apply_sessions(&list_response(&[("s1", "Old", "2026-01-01T00:00:00Z")]));
         let list = peer.inner.lock().sessions.clone();
+        // The list row carries no `_meta.messageCount`, i.e. zero messages.
         assert_eq!(
             super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:s1"),
-            "2026-01-01T00:00:00Z"
+            "messages:0"
         );
         assert_eq!(super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:nope"), "");
     }

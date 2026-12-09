@@ -171,7 +171,8 @@ roam.rs        the peer registry: RoamPeer { label, transport, session list },
      is whether the file reaches the session's origin; a fresh-but-partial cache
      still paints and still pages.
    - `load_tools(session_id) -> Option<...>` / `save_tools(session_id, ...)`
-   - freshness is the CALLER's job (compare updatedAt); the store is dumb I/O.
+   - freshness is the CALLER's job (compare the `session::freshness_token`, a
+     message count, stored in the file's `updatedAt` field); the store is dumb I/O.
      The core's caller is `Core::save_cache_for` (incomplete store ⇒ empty
      stamp) and `session::plan_paint`.
    - **no default bodies in `DispatchHost`, with one deliberate exception.**
@@ -290,7 +291,7 @@ the transcript, and text lost to "dedupe".
 Cache keys follow the display id, never a shared bare id: the main wire caches
 under `<sessionId>`, a peer under `roam:<label>:<raw>`. The save policy is the
 core's (`Core::save_cache_for`: an incomplete store is written with an EMPTY
-`updatedAt` stamp; a peer reaches it through `DispatchHost::cache_session`), and
+stamp, a settled one with its message-count token; a peer reaches it through `DispatchHost::cache_session`), and
 the paint policy is `session::plan_paint` for both.
 
 ## Event fan-out rules (who emits what)

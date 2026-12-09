@@ -543,10 +543,11 @@ impl RoamPeer {
                 }
             }
             // The cache-freshness baseline lives in the core, shared with the
-            // main list. A peer's own list is the only place these stamps
+            // main list. A peer's own list is the only place these counts
             // arrive, so publish them without emitting a touch event.
             for summary in &sessions {
-                self.host.session_stamp(&summary.id, &summary.updated_at);
+                let token = crate::session::freshness_token(summary.message_count);
+                self.host.record_freshness(&summary.id, &token);
                 // The mode too: a peer chat's turn ends like any other, and the
                 // advisor decides whether to review it from this.
                 if let Some(mode) = &summary.mode {

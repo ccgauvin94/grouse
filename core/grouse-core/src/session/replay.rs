@@ -76,6 +76,26 @@ impl ReplayAsk {
     }
 }
 
+/// The cache-freshness token for a session the server reports `message_count`
+/// messages for — the ONLY value a cached transcript's stamp is compared with.
+///
+/// It is a message count, not `updatedAt`, because the server has two
+/// `updatedAt`s and they never agree (measured 2026-12-09 against goose.gauvin.id):
+/// `session/list` reports the last-activity time (`…Z`), which an open does not
+/// move, while `_goose/unstable/session/info` reports the row's write time
+/// (`…+00:00`), which EVERY `session/load` moves — so a cache stamped from one and
+/// compared with the other was stale on every open, and every open, even a switch
+/// back to a chat left seconds earlier, merged a tail and repainted the chat. The
+/// count is the same in both replies and moves only when a message is persisted.
+/// Empty (unknown) for a negative count, so an unknown never matches.
+pub(crate) fn freshness_token(message_count: i64) -> String {
+    if message_count < 0 {
+        String::new()
+    } else {
+        format!("messages:{message_count}")
+    }
+}
+
 /// Confirm a "the cache is current, throw the replay away" decision against the
 /// server before honouring it, and turn it into a bounded merge when it is wrong.
 ///
@@ -105,13 +125,10 @@ pub(crate) async fn verified_ask(
     let probed = request(endpoint, "_goose/unstable/session/info", params)
         .await
         .ok()
-        .and_then(|reply| {
-            reply
-                .pointer("/session/updatedAt")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-    let listed = host.listed_stamp(key);
+        .and_then(|reply| reply.pointer("/session/_meta/messageCount").and_then(Value::as_i64))
+        .map(freshness_token)
+        .filter(|token| !token.is_empty());
+    let listed = host.freshness(key);
     let ask = ask_with_stamp(ask, &listed, probed.as_deref());
     // The server has moved on since the baseline the paint plan was built from,
     // so record the truth: the next plan reads this baseline instead of the
@@ -119,15 +136,15 @@ pub(crate) async fn verified_ask(
     if !ask.suppress {
         if let Some(stamp) = probed.as_deref().filter(|stamp| !stamp.is_empty() && *stamp != listed)
         {
-            host.session_stamp(key, stamp);
+            host.record_freshness(key, stamp);
         }
     }
     ask
 }
 
 /// The decision half of [`verified_ask`], pure so it can be read and tested
-/// without a wire: `probed` is the server's own `updatedAt` (`None` when the
-/// probe failed or the reply carried no stamp).
+/// without a wire: `probed` is the server's own [`freshness_token`] (`None` when
+/// the probe failed or the reply carried no count).
 pub(crate) fn ask_with_stamp(ask: ReplayAsk, listed: &str, probed: Option<&str>) -> ReplayAsk {
     if !ask.suppress {
         return ask;
@@ -411,30 +428,10 @@ struct ReplayGuard<'a> {
     holds: bool,
     /// A merge gate we armed and have not yet closed with `end_merge()`.
     merge: bool,
-    /// The rows on screen before a merge gap forced a clear. The guard owns
-    /// them so a CANCELLED rebuild (a dropped future, a dead roam link) puts
-    /// them back too — not just an `Err` arm that may never run.
-    painted: Option<Vec<crate::Item>>,
-    /// True from the `clear()` for a gap rebuild until that rebuild answers.
-    rebuilding: bool,
 }
 
 impl Drop for ReplayGuard<'_> {
     fn drop(&mut self) {
-        if self.rebuilding {
-            // The store was cleared for a whole-session rebuild that did not
-            // finish. Restore what the client was reading and mark the hole so
-            // no later cache save can call this transcript current.
-            if let Some(painted) = self.painted.take() {
-                self.store.replace_rich(painted, false);
-            }
-            self.host.mark_incomplete(self.key);
-            self.host.note(format!(
-                "open {}: gap rebuild did not finish — the painted rows are back \
-                 and the session is marked incomplete",
-                self.key
-            ));
-        }
         if self.merge {
             // Every exit owes `end_merge()`: leaving the store armed lets a
             // later chunk truncate it at an anchor from this abandoned load.
@@ -487,14 +484,14 @@ async fn replay_held(
         tail.max(store.len() + OPEN_TAIL)
     };
     let tail = if asked == 0 { None } else { Some(asked) };
+    // Only an open with nothing on screen reports progress: a suppressed load
+    // is silent already, and a merge runs behind the cache paint.
+    if merge {
+        host.quiet_replay(key);
+    }
     host.begin_replay(key, suppress);
     store.hold_emissions(true);
-    // What the client is looking at while this replay runs. Kept only for a MERGE,
-    // because only a merge can end in a gap — and the gap path has to clear the
-    // store to rebuild it (see below), so this is the only copy of the rows the
-    // screen is showing.
-    let painted = if merge {
-        let painted = store.rich_transcript();
+    if merge {
         // Re-arm the paint as a merge base even when it was applied BEFORE the
         // verification decided to merge (the main wire paints in
         // `Core::open_session_inner`, then probes in its handshake). Without
@@ -502,11 +499,8 @@ async fn replay_held(
         // is APPENDED to rows the client already has: the newest turn twice.
         // `replace_rich` is a no-op for identical rows, so this cannot re-paint
         // a merge that was already armed by `apply_paint_decision`.
-        store.replace_rich_for_merge(painted.clone());
-        Some(painted)
-    } else {
-        None
-    };
+        store.replace_rich_for_merge(store.rich_transcript());
+    }
     let mut guard = ReplayGuard {
         host,
         store,
@@ -514,8 +508,6 @@ async fn replay_held(
         ends: true,
         holds: true,
         merge,
-        painted,
-        rebuilding: false,
     };
     let reply = load_request(endpoint, key, cwd, tail).await;
     let reply = match reply {
@@ -525,31 +517,20 @@ async fn replay_held(
         // hold and ends the replay, so the chat can be reloaded again.
         Err(error) => return Err(error),
     };
-    let mut reply = reply;
-    // Merge gap: the tail started past the cached prefix, so extending the
-    // cache would leave a hole. Clear and load the whole transcript now — but a
-    // rebuild is allowed to FAIL (it is capped at `REBUILD_TIMEOUT_SECS`, and a
-    // roam link can drop mid-stream), and by then the store has been cleared. If
-    // it fails, or this future is DROPPED while it waits, the guard puts the
-    // paint back and marks the session incomplete so a later save cannot call a
-    // transcript with a hole current.
+    // Merge gap: the tail started past the cached prefix, so extending the cache
+    // would leave a hole. Keep the tail — the newest part of the chat, correct on
+    // its own — and drop the cache in front of it; the reply's `replaySkipped`
+    // below marks the rest as the server's backlog, which the background fill
+    // pages in while the user reads. No whole-session reload, no progress bar.
     let gap = merge && store.end_merge();
     guard.merge = false;
     if gap {
-        // The one path that literally reloads the chat: log it, so "it reloaded
-        // from scratch" can be told from "it waited on a probe" without a debugger.
+        let kept = store.keep_merge_tail();
         host.note(format!(
-            "open {key}: merge gap — the replayed tail did not meet the cached \
-             prefix, rebuilding the whole session"
+            "open {key}: merge gap — the replayed tail did not meet the cached prefix; \
+             {} the newest {asked} messages, older history pages in behind them",
+            if kept { "showing" } else { "no rows arrived, keeping the cache instead of" }
         ));
-        guard.rebuilding = true;
-        store.clear();
-        if let Ok(full_reply) = load_request(endpoint, key, cwd, None).await {
-            reply = full_reply;
-            guard.rebuilding = false;
-        }
-        // On failure (or cancellation) the guard's `Drop` restores the painted
-        // rows and marks the hole — whichever way this load ends.
     }
     // Tell the host how much history the server still holds BEFORE the paint is
     // released: a bounded replay leaves a backlog, and the cursor that paint

@@ -6,6 +6,58 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a chat that moved on a lot shows its newest messages, not a reload
+
+- **A merge gap no longer reloads the whole chat.** When a chat gained more than
+  100 messages since it was cached, the catch-up tail did not meet the cache and
+  the core cleared the chat and loaded all of it in one request (4.4 s for 2,110
+  messages, with a loading bar, and an empty or older chat if it failed). Now
+  the newest tail is shown in place of the stale cache, and the older history
+  fills in behind it page by page, as it does for a chat opened for the first
+  time. Measured on goose.gauvin.id with a cache cut 270 rows short: one cache
+  paint, one repaint of the newest messages, no whole-chat request.
+- **Fetched history is kept.** Each page of older history is saved to the cache
+  as it arrives, instead of only once the whole chat was paged in, so reopening
+  a half-filled chat no longer paints the history away and fetches it again.
+
+### Fixed — opening a chat paints once, and catching up sends only what changed
+
+- **A chat is painted the moment it is opened, every time.** Switching back to a
+  chat the core already held painted NOTHING until the load finished (1.5 s on a
+  small chat): the core skipped the paint as "identical to what is shown", but
+  the client had been showing another chat. The skip now only applies while the
+  chat stays on screen.
+- **The catch-up behind the paint ends in a delta, not a repaint.** A replay
+  used to end with `Reset` + the newest 60 rows — twice after a merge — so the
+  list cleared and redrew the same rows on every open. It now sends only the
+  rows that are new, changed or gone, and nothing when nothing changed. Tool
+  rows keep their ids through a replay (goose renumbers them on every load), so
+  an unchanged tool call is not sent again under a new id.
+- **No loading bar for a chat that is already on screen.** Progress events are
+  only sent when the client has nothing to show yet; a cached chat's bind or
+  catch-up reports nothing. Measured on goose.gauvin.id with grouse-spike: every
+  open is now one paint (0 ms for a small chat, 24 ms for a 2,110-message one)
+  and no progress events, against Reset + rows up to three times plus a stream
+  of progress ticks before.
+
+### Fixed — switching back to an unchanged chat no longer re-fetches it
+
+- **The cache is judged current by message count, not `updatedAt`.** The server
+  has two `updatedAt`s: `session/list` reports when the chat was last active, and
+  `session/info` reports when its row was last written — which every open moves.
+  The cache was stamped from one and compared with the other, so it was never
+  current: every open, even a switch back to a chat left seconds earlier, merged
+  a 100-message tail and repainted. Both replies carry the same
+  `_meta.messageCount`, and it moves only when a message is saved, so the cache
+  is now stamped with that. Measured on goose.gauvin.id: a switch back to an
+  unchanged chat went from 1.37 s with three repaints to 0.53 s with one; a
+  restart paints a current cache in under a millisecond; a 2,110-message chat
+  whose cache used to trigger a 4.4 s whole-chat rebuild opened in 0.7 s once
+  re-stamped. Existing caches carry old timestamps and are treated as stale once,
+  then re-stamped; no cache-version bump.
+- **A chat another client wrote to is still caught.** The count moves, the open's
+  `session/info` check sees it, and the open merges the tail as before.
+
 ### Changed — opening a chat no longer flashes a loading bar
 
 - **The bar is armed, not shown.** Every open used to raise "Loading…" at the moment
@@ -53,6 +105,7 @@ All notable changes to Grouse are recorded here. The format is based on
   refuses that start anyway, it is retried twice (2 s apart) before giving up: the usual
   cause is a race at the visible→background edge, and abandoning the hold there would
   freeze a reply that is still streaming. A refusal is a turn-log line, never a crash.
+
 
 ### Fixed — the roam open paints before it probes the peer
 
