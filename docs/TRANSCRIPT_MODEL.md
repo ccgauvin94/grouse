@@ -282,6 +282,23 @@ Rules:
   them; they appear if the window grows.
 - **Reset** happens only on a session switch or a cache miss that forces a full
   reload.
+- **One paint per open.** Putting a chat on screen paints it once from what the
+  core already holds (its cache, which every save and every page keeps in step
+  with the in-memory store), before any wire
+  round trip. The "identical paint is a no-op" rule holds only while the chat
+  has stayed on screen (`TranscriptStore::client_painted`, cleared by
+  `SessionHub::display` when the displayed chat changes). The replay behind it
+  is held, and its release sends the DIFFERENCE from what the client showed
+  when the hold began (`TranscriptStore::paint_changes`): a `Remove` per row
+  that is gone, an `Upsert` per row that is new or changed, a `Window` only if
+  the cursor moved. A catch-up that found nothing sends nothing. It falls back
+  to `Reset` + window when the client showed nothing, or when its oldest row is
+  no longer in the store.
+- **A merged replay keeps the client's ids.** goose renumbers tool-call ids from
+  `call_0` on every replay, so the replayed copy of an unchanged tool row has a
+  new id. `end_merge` puts back every cached row the replay re-supplied
+  unchanged (`same_content`: equal apart from ids, positions and the run
+  label), so the delta does not churn rows that did not change.
 
 ### Speaking (the TTS stream)
 
@@ -392,14 +409,20 @@ time, and left the newest messages below the fold. A failed load releases the
 hold *without* painting, so the provisional cache paint stays on screen (see
 `open_session`'s contract in `core/CONTRACT.md` §3.2).
 
-**A reopen never leaves less on screen than it found.** The one load that can come
-back with fewer rows is the merge gap's rebuild (it clears the store and replays the
-whole session). That rebuild is capped (`REBUILD_TIMEOUT_SECS`) and a roam link can
-drop mid-stream, so it can fail *after* the clear: the transcript then ended in the
-middle of the conversation — the newest turn gone, an older one at the bottom — with
-nothing reported. The rows the client was reading are now kept and put back if it
-fails, and the session is marked incomplete, so no cache save can stamp a transcript
-with a hole in it as current.
+**A merge gap shows the newest tail, then fills in behind it.** When the replayed
+tail starts past the cache (the chat gained more than `REPLAY_TAIL` messages since it
+was cached), the tail is kept as the transcript and the cached rows in front of it are
+dropped (`TranscriptStore::keep_merge_tail`). The tail is the newest part of the chat
+and correct on its own; the reply's `replaySkipped` marks everything before it as the
+server's backlog, which the background fill pages in. Until 2026-12-09 a gap cleared
+the store and replayed the WHOLE session in one request — 4.4 s for 2,110 messages,
+with a progress bar, and an empty or older chat when that request failed. A gap
+whose load delivered no rows keeps the cache paint.
+
+**Every page that lands is saved.** The next open paints from the cache, so history
+the fill had paged in but not saved was painted away on a reopen and paged in again.
+`Core::page` saves after each spliced page; the file's `complete` flag says whether
+paging is finished.
 
 **A suppressed load reports no progress.** A fresh-cache open discards the rows the
 server replays (they are already on screen), and it used to announce `0 of N` first —
@@ -425,7 +448,7 @@ it with a whole-session replay (the reload that re-downloads the chat). The
 text-adoption path — a replayed prompt matched to the echo it already has — is now
 the anchor too: the adopted row stays, the cached suffix behind it goes (the
 replay re-supplies it), and `merge_overlap` is recorded. A gap is still reported
-when the tail really does start past the cache, and it still owes a full rebuild.
+when the tail really does start past the cache; it keeps the tail (above).
 
 ## Types (as shipped)
 
@@ -501,10 +524,17 @@ items: [Item] }`. It is the source for
 - cold-start paint of the recent window, and
 - `load_older` when the cache reaches back far enough.
 
+**Freshness is a message count.** The file's `updatedAt` field holds the
+`session::freshness_token` (`messages:<n>`) the store was verified against, taken
+from `_meta.messageCount` in `session/list` or `_goose/unstable/session/info` —
+both report the same count, and it moves only when a message is persisted. The
+server's two `updatedAt`s cannot be used: the list's is the last-activity time,
+and `session/info`'s is the row's write time, which every `session/load` moves.
+
 **A cache is only trusted as a *settled* revision.** A transcript saved while a
 turn is in flight — or after it ended in error because the wire dropped
-mid-stream — is written with an EMPTY `updatedAt`, so it can never compare equal
-to the server's stamp and suppress the replay that would complete it. A
+mid-stream — is written with an EMPTY stamp, so it can never compare equal
+to the server's count and suppress the replay that would complete it. A
 settled-but-stale cache merges a bounded tail; an incomplete one takes a
 provisional paint and a replay big enough to replace what it painted.
 

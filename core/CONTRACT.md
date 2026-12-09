@@ -182,8 +182,12 @@ pub trait CoreListener {
     // A FULL replay's progress: `loaded` messages ingested so far, `total` the
     // session's `messageCount` as the server last reported it (0 = unknown), and
     // `done` once when the replay ends — the clients' reload bar, and a terminal
-    // event so none of them has to infer completion. Emitted for every replay
-    // (a normal open starts at 0 of N); `Quick` replays say nothing beyond that.
+    // event so none of them has to infer completion. Emitted ONLY for a replay
+    // the client is waiting on, i.e. one with nothing of the chat on screen (no
+    // cache, an incomplete cache, or a `Full` reload). A replay behind rows already
+    // painted — a fresh cache's bind, a stale cache's merge catch-up — emits no
+    // progress at all, not even `done`: a client must not show a loading bar for
+    // an open whose transcript is already on screen.
     fn on_replay_progress(&self, session_id: String, loaded: i64, total: i64, done: bool);
     // A SHARED file's download (server -> client). Keyed by the SERVER-side
     // `path` — the same value in an `ItemKind::File` row's `files[0].path` — so
@@ -806,7 +810,8 @@ hard daily cap is not a level: it is a stop-loss, and a test pins that it never 
   a prompt this client echoed and never got back — and must render as unknown, not as
   1970. Caches (per-session transcript + tool
   catalog) are the core's, keyed by display id, with the freshness check
-  (`updatedAt == cachedUpdatedAt`); a peer session's cache key is
+  (`messages:<count>` from `_meta.messageCount` == the cache's stamp — never
+  `updatedAt`, which `session/info` moves on every load); a peer session's cache key is
   `roam:<label>:<raw>`, and `Core::save_cache_for` writes an empty stamp for an
   incomplete store on every transport.
 

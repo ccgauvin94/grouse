@@ -260,10 +260,12 @@ impl Core {
             };
             if let Some((updated_at, message_count)) = probed {
                 let mut state = core.inner.state.lock();
-                if !updated_at.is_empty() {
-                    state
-                        .session_updated_at
-                        .insert(key.clone(), updated_at.clone());
+                // The cache saved below is stamped with this: the count the
+                // server holds after the turn (never the probe's `updatedAt`,
+                // which the next open's own load moves — `session::freshness_token`).
+                let token = crate::session::freshness_token(message_count);
+                if !token.is_empty() {
+                    state.session_freshness.insert(key.clone(), token);
                 }
                 if message_count >= 0 {
                     state.message_counts.insert(key.clone(), message_count);
