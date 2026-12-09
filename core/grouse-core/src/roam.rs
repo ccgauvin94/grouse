@@ -164,6 +164,9 @@ pub(crate) struct RoamPeer {
     /// so opening a seen chat paints instantly instead of re-replaying the
     /// whole history over the wire.
     cache: Arc<CacheStore>,
+    /// Ends a re-dial backoff early ([`Self::wake_redial`]): a network change or a
+    /// foreground return is a reason to dial now, not after the rest of the sleep.
+    wake: tokio::sync::Notify,
 }
 
 struct PeerInner {
@@ -267,6 +270,22 @@ impl RoamPeer {
     /// (and not the open session) are pruned first, so real sessions and the
     /// hidden ones survive; only beyond the cap do we drop any other key.
     const MAX_SESSION_CWDS: usize = 4096;
+
+    /// Sleep out one re-dial backoff, or less: [`Self::wake_redial`] ends it early.
+    /// True when it was woken.
+    pub(crate) async fn backoff(&self, delay_ms: u64) -> bool {
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(delay_ms)) => false,
+            _ = self.wake.notified() => true,
+        }
+    }
+
+    /// End a re-dial backoff now. Only a supervisor that is asleep between attempts
+    /// is woken (`notify_waiters` stores no permit), so a connected, dialing or closed
+    /// peer is untouched and this can never start a second link.
+    pub(crate) fn wake_redial(&self) {
+        self.wake.notify_waiters();
+    }
 
 
 }
@@ -636,6 +655,7 @@ mod tests {
                 std::process::id(),
                 TEST_PEER_SEQ.fetch_add(1, Ordering::SeqCst)
             )))),
+            wake: tokio::sync::Notify::new(),
         });
         (peer, cmd_rx)
     }
@@ -755,6 +775,39 @@ mod tests {
         let events = listener.events.lock();
         assert!(events.iter().any(|e| e == "peer_status laptop ready"));
         assert!(events.iter().any(|e| e == "peer_sessions laptop 1"));
+    }
+
+    /// A peer asleep between re-dials wakes at once on a network change or a
+    /// foreground return (`Core::roam_network_changed`), instead of sleeping out the
+    /// rest of a backoff that started before the phone was frozen.
+    #[test]
+    fn a_wake_ends_the_redial_backoff_early() {
+        let (peer, _rx) =
+            offline_peer("laptop", test_listener(), gate(Arc::new(AtomicBool::new(true))));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let started = std::time::Instant::now();
+        let woken = rt.block_on(async {
+            let sleeper = peer.clone();
+            let task = tokio::spawn(async move { sleeper.backoff(60_000).await });
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            peer.wake_redial();
+            task.await.unwrap()
+        });
+        assert!(woken, "the backoff must report that it was woken");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// A wake with no supervisor asleep is not stored: the next backoff (a link
+    /// that drops later) still sleeps its full delay, so a wake can never make a
+    /// healthy or dialing peer re-dial in a tight loop.
+    #[test]
+    fn a_wake_with_nobody_asleep_does_not_cut_a_later_backoff() {
+        let (peer, _rx) =
+            offline_peer("laptop", test_listener(), gate(Arc::new(AtomicBool::new(true))));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        peer.wake_redial();
+        let woken = rt.block_on(peer.backoff(30));
+        assert!(!woken);
     }
 
     #[test]

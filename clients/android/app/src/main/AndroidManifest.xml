@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- registerDefaultNetworkCallback: the roam endpoint is told about network changes
+         (ConnectionManager.nudgeRoam) because iroh cannot see them from native code. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Battery-optimization exemption: the sanctioned no-notification way to keep the

@@ -6,6 +6,18 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — Android: a Roam link that dropped in the background comes back quickly
+
+- **The roam endpoint is told when the network changes.** iroh cannot see
+  Android's network changes from native code, so after a Wi-Fi/cellular switch
+  or a background freeze (now that an idle app holds no foreground service) the
+  endpoint kept its old paths and relay connection, and every re-dial waited out
+  a 30 s timeout. The app now reports each default-network change and each
+  return to the foreground (`roam_network_changed`).
+- **A peer asleep between re-dials dials again at once** on those events,
+  instead of sleeping out a backoff that began before the phone was frozen, and
+  its retry budget starts over.
+
 ### Fixed — Android: tapping a chat shows it, with no spinner or jump
 
 - **No spinner on a cached chat.** Every tap showed "Loading conversation" until

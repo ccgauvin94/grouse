@@ -6,6 +6,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.mutableStateListOf
@@ -3041,6 +3043,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             endRetry(MAIN_RETRY_KEY)   // waking up is a fresh chance, not the tail of the last one
             linkFailed.value = false   // ... including out of a red dot
             autoReconnectMain()
+            // Before the re-dial below: a thawed endpoint still holds the paths and relay
+            // connection it had when it was frozen, and a peer asleep in its backoff would
+            // otherwise wait out the rest of that sleep (see nudgeRoam).
+            nudgeRoam("foreground")
             redialFallenRoamPeers()
             syncService()   // visible: the process is foreground-priority, so no FGS
         } else {
@@ -3191,6 +3197,39 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 connectRoam(peer.name)
             }
         }
+    }
+
+    // --- network changes, for the roam endpoint -------------------------------------
+    // iroh cannot see Android's network changes from native code (its own docs for
+    // `Endpoint::network_change`). Without being told, a Wi-Fi/cellular switch or a
+    // background freeze left the roam endpoint on dead paths and a dead relay connection:
+    // the link dropped, and every re-dial then waited out its 30 s dial timeout, so a peer
+    // took minutes to come back after the app was reopened. The app is the one that can see
+    // the change, so it reports every default-network change and every foreground return;
+    // the core re-checks the endpoint and ends each peer's re-dial backoff.
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { main.post { nudgeRoam("network available") } }
+        override fun onLost(network: Network) { main.post { nudgeRoam("network lost") } }
+    }
+
+    init {
+        // Delivered on the system's connectivity thread (posted to main above); a frozen
+        // process receives the queued callbacks when it thaws, which is exactly when the
+        // endpoint needs them.
+        runCatching {
+            appContext.getSystemService(ConnectivityManager::class.java)
+                ?.registerDefaultNetworkCallback(networkCallback)
+        }.onFailure { noteApp("app: network callback not registered (${it.javaClass.simpleName})") }
+    }
+
+    /** Tell the core the network may have changed: it re-checks the roam endpoint and
+     *  wakes every peer asleep between re-dials. Never dials a connected or explicitly
+     *  disconnected peer. Silent while locked, like every other roam dial. */
+    private fun nudgeRoam(reason: String) {
+        if (roamPeers.isEmpty()) return
+        if (!lockPermits(unlocked, AgentIntent.ROAM_CONNECT)) return
+        noteApp("app: roam network nudge ($reason)")
+        io { core.roamNetworkChanged() }
     }
 
     /**
