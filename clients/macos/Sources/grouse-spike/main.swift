@@ -37,14 +37,23 @@ final class Buffer: CoreListener, @unchecked Sendable {
     private var _replay: (loaded: Int64, total: Int64, done: Bool) = (0, 0, false)
     /// GROUSE_REOPEN: every event since `markPhase`, with ms since the mark.
     private var _timeline: [String] = []
+    /// GROUSE_TURN: one line per row op since `markPhase`, with the row's id.
+    private var _detail: [String] = []
     private var _phaseStart = Date()
     private var _opened = false
 
     func markPhase() {
-        lock.lock(); _timeline = []; _phaseStart = Date(); _opCounts = [:]; _opened = false; lock.unlock()
+        lock.lock(); _timeline = []; _detail = []; _phaseStart = Date(); _opCounts = [:]; _opened = false; lock.unlock()
     }
     var timeline: [String] { lock.lock(); defer { lock.unlock() }; return _timeline }
     var opened: Bool { lock.lock(); defer { lock.unlock() }; return _opened }
+    var detail: [String] { lock.lock(); defer { lock.unlock() }; return _detail }
+    private func detailNote(_ line: String) {
+        lock.lock()
+        let ms = Int(Date().timeIntervalSince(_phaseStart) * 1000)
+        _detail.append(String(format: "%6d ms  ", ms) + line)
+        lock.unlock()
+    }
     private func note(_ event: String) {
         lock.lock()
         let ms = Int(Date().timeIntervalSince(_phaseStart) * 1000)
@@ -106,6 +115,14 @@ final class Buffer: CoreListener, @unchecked Sendable {
         switch op {
         case .window(let oldest, let hasOlder): note("window oldest=\(oldest.isEmpty ? "-" : oldest) hasOlder=\(hasOlder)")
         default: note(kind)
+        }
+        switch op {
+        case .upsert(let item):
+            detailNote("upsert seq=\(item.seq) \(item.id.suffix(14)) [\(item.kind)] calls=\(item.calls.count) \(oneLine(item.text, cap: 50))")
+        case .remove(let id): detailNote("remove \(id.suffix(14))")
+        case .reset(let sid): detailNote("reset \(sid)")
+        case .window(let oldest, let hasOlder): detailNote("window oldest=\(oldest.suffix(14)) hasOlder=\(hasOlder)")
+        case .appendText, .appendOutput: break
         }
         switch op {
         case .upsert(let item):
@@ -277,6 +294,58 @@ guard waitFor("the wire to come up", seconds: 30, { buffer.status == "ready" }) 
     exit(1)
 }
 
+// GROUSE_TURN=<other id>: run a real turn in GROUSE_SESSION (default: the session this
+// connect just created), then switch to <other> and back twice, printing every row op.
+// This is the path an idle-chat reopen cannot show: what the cache is stamped with after
+// a turn, and whether the next opens merge, repaint or stay quiet.
+if let other = ProcessInfo.processInfo.environment["GROUSE_TURN"], !other.isEmpty {
+    core.listSessions()
+    _ = waitFor("sessions", seconds: 30, { !buffer.sessions.isEmpty })
+    func dump(_ cap: Int = 40) {
+        for line in buffer.timeline { say("    \(line)") }
+        let d = buffer.detail
+        say("    -- row ops: \(d.count)")
+        for line in d.suffix(cap) { say("      \(line)") }
+    }
+    let wantedTurn = ProcessInfo.processInfo.environment["GROUSE_SESSION"] ?? ""
+    let sid = wantedTurn.isEmpty ? (core.activeSessionId() ?? "") : wantedTurn
+    say("\nT1. turn session: \(sid)")
+    if !wantedTurn.isEmpty {
+        buffer.markPhase()
+        core.openSession(sessionId: sid)
+        _ = waitFor("the open answer", seconds: 60, { buffer.opened })
+        _ = waitFor("quiet", seconds: 3, { false })
+        dump()
+        say("    -- core log after the open")
+        say(core.turnLog())
+    }
+    if ProcessInfo.processInfo.environment["GROUSE_TURN_SKIP_SEND"] == nil {
+        say("\nT2. send a prompt")
+        buffer.markPhase()
+        let text = ProcessInfo.processInfo.environment["GROUSE_PROMPT"]
+            ?? "Run the shell command `echo spike-check` once, then reply with exactly: SPIKE-OK"
+        core.sendPrompt(prompt: Prompt(blocks: [.text(text: text)]), expect: SendExpect(sessionId: sid))
+        let ended = waitFor("the turn to end", seconds: Double(env("GROUSE_TURN_WAIT", "180")) ?? 180, { buffer.runEnds > 0 })
+        _ = waitFor("post-turn quiet", seconds: Double(env("GROUSE_POST_WAIT", "6")) ?? 6, { false })
+        dump()
+        if !ended { say("\nT4. core turn log (turn did not end)"); say(core.turnLog()); exit(1) }
+    }
+    for round in 1...2 {
+        for (label, id) in [("away to \(other)", other), ("back to \(sid)", sid)] {
+            say("\nT3.\(round) switch \(label)")
+            buffer.markPhase()
+            core.openSession(sessionId: id)
+            _ = waitFor("the open answer", seconds: 30, { buffer.opened })
+            _ = waitFor("a quiet period", seconds: 4, { false })
+            dump(id == sid ? 40 : 3)
+        }
+    }
+    say("\nT4. core turn log")
+    say(core.turnLog())
+    core.disconnect()
+    exit(0)
+}
+
 say("\n2. list sessions")
 core.listSessions()
 guard waitFor("sessions", seconds: 30, { !buffer.sessions.isEmpty }) else {
@@ -360,7 +429,7 @@ if noSend {
         prompt: Prompt(blocks: [.text(text: "Reply with exactly: SPIKE-OK")]),
         expect: SendExpect(sessionId: target.id)
     )
-    let ended = waitFor("the turn to end", seconds: 180, { buffer.runEnds > 0 })
+    let ended = waitFor("the turn to end", seconds: Double(env("GROUSE_TURN_WAIT", "180")) ?? 180, { buffer.runEnds > 0 })
     say("  last rows:")
     for row in buffer.rows.suffix(4) { say("    \(oneLine(row))") }
     if !ended { exit(1) }
