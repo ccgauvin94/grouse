@@ -32,7 +32,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     // The conversation on screen
     let chat = ChatModel()
-    @Published var loadingOlder = false
 
     /// An open whose outcome is not known yet. The core paints a cached transcript
     /// BEFORE it asks the server to bind, so a paint is NOT proof of success: the
@@ -142,7 +141,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         prompting = false
         activeRuns.removeAll()
         fileTransfers.removeAll()
-        loadingOlder = false
 
         let listener = Listener(self)
         self.listener = listener
@@ -202,7 +200,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         openAttempt = nil
         prompting = false
         activeRuns.removeAll()
-        loadingOlder = false
         // An unanswered prompt must not survive a disconnect: its responder is gone with
         // the old core, and a stale sheet would send an answer to nothing.
         permissionPrompts = []
@@ -225,7 +222,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         currentSessionId = ""
         prompting = false
         activeRuns.removeAll()
-        loadingOlder = false
         advisorReport = nil
         if let peer, !peer.isEmpty {
             core?.roamNewSession(label: peer)
@@ -244,7 +240,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
                                   snapshot: chat.snapshot())
         currentSessionId = sessionId
         prompting = false          // a turn in another chat is not this chat's turn
-        loadingOlder = false
 
         // The unified list carries roam ids; the CORE says which wire owns each one.
         // `roamOpenSession` also accepts an already-prefixed id and routes it internally,
@@ -278,11 +273,27 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         prompting = false
     }
 
+    // MARK: - Drafts (client-side only: one composer text per chat)
+
+    /// Not @Published: a keystroke must not redraw every observer of the bridge.
+    private var drafts: [String: String] = [:]
+
+    func draft(for sessionId: String) -> String {
+        drafts[sessionId] ?? ""
+    }
+
+    func saveDraft(_ text: String, for sessionId: String) {
+        drafts[sessionId] = text.isEmpty ? nil : text
+    }
+
+    func clearDraft(for sessionId: String) {
+        drafts[sessionId] = nil
+    }
+
     /// Ask the core for an older page. Outcomes arrive as Upserts + a Window on
     /// `on_item`; there is no client-side history store to duplicate here.
     func loadOlder(count: Int = 40) {
-        guard !currentSessionId.isEmpty, !loadingOlder, let core else { return }
-        loadingOlder = true
+        guard !currentSessionId.isEmpty, let core, chat.beginLoadOlder() else { return }
         core.loadOlder(count: UInt32(count))
     }
 
@@ -434,14 +445,14 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     /// (path/name/mime/sha256); the bytes never enter the transcript. No new core API is
     /// needed: `fetch_file` already takes the session id and all five fields.
     func fetchFile(rowId: String) {
-        guard let row = chat.row(id: rowId),
-              !row.filePath.isEmpty, !row.fileSha256.isEmpty,
+        guard let file = chat.row(id: rowId)?.item.files.first,
+              !file.path.isEmpty, !file.sha256.isEmpty,
               let core else { return }
         core.fetchFile(sessionId: currentSessionId,
-                       path: row.filePath,
-                       name: row.fileName,
-                       mime: row.fileMime,
-                       sha256: row.fileSha256)
+                       path: file.path,
+                       name: file.name,
+                       mime: file.mime,
+                       sha256: file.sha256)
     }
 
     /// The local path is a content-addressed cache file the core already verified.
@@ -451,10 +462,11 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
 
-    func fileTransfer(for row: ChatRow) -> FileTransfer? {
-        guard !row.filePath.isEmpty else { return nil }
+    /// Download state for a shared-file reference, keyed by path within the chat on screen.
+    func fileTransfer(for file: UploadedFile) -> FileTransfer? {
+        guard !file.path.isEmpty else { return nil }
         return fileTransfers.values.first {
-            $0.path == row.filePath && ($0.sessionId.isEmpty || $0.sessionId == currentSessionId)
+            $0.path == file.path && ($0.sessionId.isEmpty || $0.sessionId == currentSessionId)
         }
     }
 
@@ -618,10 +630,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
                 currentSessionId = sessionId
                 reconcileTurn(sessionId: sessionId)
             }
-            loadingOlder = false
-        case .window:
-            // The core answers every load_older with a Window, including an empty one.
-            loadingOlder = false
         default:
             break
         }
@@ -732,7 +740,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     func handleOpenFailed(sessionId: String, message: String) {
         status = "couldn't open that chat: \(message)"
-        loadingOlder = false
         guard let attempt = openAttempt else { return }
         openAttempt = nil
         // The core binds NOTHING on a failed load. Restore the chat the user was in

@@ -45,9 +45,9 @@ for arg in "$@"; do
     esac
 done
 
-# Match Package.swift's `.macOS(.v14)`; without this the Rust/C objects target the build
+# Match Package.swift's `.macOS("15.0")`; without this the Rust/C objects target the build
 # machine's OS version and the linker warns (and the app would not run on older macOS).
-export MACOSX_DEPLOYMENT_TARGET=14.0
+export MACOSX_DEPLOYMENT_TARGET=15.0
 
 HOST_TARGET="$([[ "$(uname -m)" == "arm64" ]] && echo aarch64-apple-darwin || echo x86_64-apple-darwin)"
 
@@ -157,7 +157,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
-    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>AGPL-3.0-or-later</string>
 </dict>
