@@ -1482,6 +1482,24 @@ class ConnectionManager private constructor(context: Context) {
     // core's typed open answer (or replay-progress done / open failure) — NEVER
     // inferred from a Reset, a Window or a status change.
     val replayActive = mutableStateOf(false)
+    /** A load's bar is ARMED, not shown: a cached open that settles in a few hundred
+     *  milliseconds must not flash "Loading…" over a transcript that never left the
+     *  screen. Every path that used to set `replayActive` at open time arms this
+     *  instead; the core's open answer, a replay's `done`, or a failure disarms it. */
+    private var replayArmed = false
+    private val replayShow = Runnable {
+        if (replayArmed) replayActive.value = true
+    }
+    private fun armReplayBar() {
+        replayArmed = true
+        main.removeCallbacks(replayShow)
+        main.postDelayed(replayShow, REPLAY_SHOW_DELAY_MS)
+    }
+    private fun disarmReplayBar() {
+        replayArmed = false
+        main.removeCallbacks(replayShow)
+        replayActive.value = false
+    }
     val replayDoneTick = mutableStateOf(0)
     // Replayed source messages counted so far — feeds the "Loading… N" title while a big
     // history streams in. Without it a long replay sat on a static "Connecting…" and looked
@@ -1932,11 +1950,11 @@ class ConnectionManager private constructor(context: Context) {
             // consumed later over a peer screen: binding a main session DISPLAYS it.
             pendingResumeAfterConnect = null
             currentRoamPeer = peer
-            // Loading indicator: the header shows "Loading… N" while the
-            // peer's transcript paints (cached snapshot) or replays (wire).
-            // Turn it off once the burst settles — the app can't see the
-            // peer's snapshot, so a short quiet window is the good signal.
-            replayActive.value = true
+            // Loading indicator: armed, not shown — a peer whose cache paints instantly
+            // must not flash "Loading…" over the chat. It appears only if the open is
+            // still outstanding after the delay, and the core's progress/open answer
+            // disarms it.
+            armReplayBar()
             replayProgress.value = 0
             core.roamOpenSession(peer, sessionId)
             return
@@ -2387,8 +2405,13 @@ class ConnectionManager private constructor(context: Context) {
         reloadSeq++
         replayProgress.value = loaded
         replayTotal.value = total
-        replayActive.value = !done
-        if (done) replayDoneTick.value++   // the typed end of a full replay
+        // Armed, not shown: a bounded tail that lands in 100 ms is not a "reload".
+        if (done) {
+            disarmReplayBar()
+            replayDoneTick.value++   // the typed end of a full replay
+        } else {
+            armReplayBar()
+        }
     }
 
     private fun onCoreTasks(json: String) {
@@ -3545,17 +3568,15 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             ConnectionStatus.Syncing -> {
                 // A resync replay (the server changed the active session — another
                 // client, or auto-compaction): the core clears and re-streams the
-                // transcript in place, exactly like an open. Mark it active so the
-                // transcript pins to the bottom while it rebuilds and snaps on the
-                // Ready that follows (replayDoneTick), instead of replaying the
-                // whole chat while the list sits wherever it was.
-                replayActive.value = true
+                // transcript in place, exactly like an open. Armed like one — a resync
+                // that lands in 100 ms must not flash a bar over the chat.
+                armReplayBar()
                 replayProgress.value = 0
                 status.value = "loading session…"
             }
             ConnectionStatus.Disconnected -> {
                 live = false; connecting = false; online.value = false
-                replayActive.value = false
+                disarmReplayBar()
                 status.value = "not connected"
                 if (voiceState.value != VoiceState.IDLE) stopVoice("wire-lost")
                 // The turn may belong to a chat the reader already switched away from;
@@ -3571,7 +3592,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             }
             is ConnectionStatus.Error -> {
                 live = false; connecting = false; online.value = false
-                replayActive.value = false
+                disarmReplayBar()
                 status.value = friendlyConnectError(st.message)
                 if (voiceState.value != VoiceState.IDLE) stopVoice("wire-lost")
                 if (currentRoamPeer == null) {
@@ -4056,7 +4077,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // the server has actually said this one does not exist.
         if (sessionId == store.assistantSessionId) store.assistantSessionId = null
         if (!isShownSession(sessionId)) return  // a background tap that lost the race
-        replayActive.value = false
+        disarmReplayBar()
         replayProgress.value = 0
         setLoadingOlder(false)
         olderPending.clear()
@@ -4073,7 +4094,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         if (!isShownSession(sessionId)) return
         openFailed.value = null
         if (!drainingHistory) {
-            replayActive.value = false
+            disarmReplayBar()
             replayProgress.value = 0
             replayDoneTick.value++   // content has settled — snap to bottom
         }
@@ -4455,7 +4476,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 if (currentRoamPeer == label) {
                     val owned = currentSession.value
                     currentRoamPeer = null
-                    replayActive.value = false   // no wire = nothing more to load
+                    disarmReplayBar()   // no wire = nothing more to load
                     if (peerOf(owned) == label) {
                         // Release the turn BEFORE the session is dropped, or the queue
                         // below it stays parked behind a turn with no wire left to end it.
@@ -4473,7 +4494,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 // (currentRoamPeer = null) is what let the next main Ready "repair" it by
                 // opening a roam id on the wrong wire — a different chat, or a failed open,
                 // for a peer that was about to come back on its own.
-                if (currentRoamPeer == label) replayActive.value = false
+                if (currentRoamPeer == label) disarmReplayBar()
                 // A settled dial failure is terminal for the turn it owned: nothing will
                 // ever end it on that wire. Use the recorded turn owner first — the reader
                 // may have switched to a different chat on the same peer (or away from it).
@@ -5109,6 +5130,11 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     companion object {
+        /** How long a load may take before its bar is worth showing. Below this the
+         *  open is a cache paint or a short merge, and a bar would be a flash of
+         *  "Loading…" over a transcript that never left the screen. */
+        private const val REPLAY_SHOW_DELAY_MS = 300L
+
         /** Retries for a refused foreground-service start, and the gap between them. Two
          *  re-arms cover the visible→background race that is the usual cause; a policy
          *  refusal is not made allowed by waiting, which is why the count is bounded. */

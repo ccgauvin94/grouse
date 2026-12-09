@@ -6,6 +6,16 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — opening a chat no longer flashes a loading bar
+
+- **The bar is armed, not shown.** Every open used to raise "Loading…" at the moment
+  of the tap — on roam unconditionally, on main as soon as the core reported a
+  bounded merge — so a chat whose cache painted instantly still flashed a reload
+  over a transcript that never left the screen. It now appears only if the open is
+  still outstanding after 300 ms; the core's open answer, a replay's `done`, a
+  failure, or a lost wire disarms it. An explicit Reload still shows it at once,
+  because there the user asked for it.
+
 ### Fixed — an advisor note no longer vanishes before it is read
 
 - **The notes are client-only rows, and every repaint used to delete them.** The
