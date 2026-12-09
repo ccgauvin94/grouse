@@ -284,8 +284,10 @@ internal fun ColumnScope.ChatTranscript(
             }
         }
     }
-    // Opening a session with no saved place (or swapping in a fresh transcript after a replay)
-    // starts at the newest row. A RETURNING reader is restored BEFORE the follower is armed:
+    // Opening a session with no saved place (or swapping in a fresh transcript after a FULL
+    // replay — the only thing that bumps replayDoneTick; the open answer does not, because a
+    // snap seconds after the paint yanked a reader who had already moved) starts at the
+    // newest row. A RETURNING reader is restored BEFORE the follower is armed:
     // arming it first would let the next layout frame pin them to the bottom of the chat they
     // were reading halfway up. The follower still owns the pinning during backfill (600ms a
     // page); this only decides whether it is armed at all. Identical Rebuilds never touch
@@ -302,10 +304,16 @@ internal fun ColumnScope.ChatTranscript(
     }
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (cm.messages.isEmpty() && !cm.busy.value && cm.replayActive.value) {
+                    val body = chatBodyFor(
+                        empty = cm.messages.isEmpty(), busy = cm.busy.value,
+                        openPending = cm.openPending.value, openSlow = cm.openSlow.value,
+                        replayActive = cm.replayActive.value)
+                    if (body == ChatBody.SPINNER) {
                         // Opening an existing chat with nothing painted yet: the wire
                         // is fetching it. The landing copy below would read as "this
                         // chat is empty", which is the opposite of what is happening.
+                        // Not on every tap: a cached chat paints within milliseconds,
+                        // so the spinner waits OPEN_SPINNER_DELAY_MS (openSlow) first.
                         Column(
                             Modifier.fillMaxSize().padding(32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -337,7 +345,12 @@ internal fun ColumnScope.ChatTranscript(
                                 }
                             }
                         }
-                    } else if (cm.messages.isEmpty() && !cm.busy.value) {
+                    } else if (body == ChatBody.BLANK) {
+                        // The first moments of an open: nothing yet, and nothing to say
+                        // about it. Blank, and NOT an empty LazyColumn — measuring the
+                        // list with no rows would reset the restored reading position.
+                        Box(Modifier.fillMaxSize())
+                    } else if (body == ChatBody.LANDING) {
                         Column(
                             Modifier.fillMaxSize().padding(32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -593,4 +606,27 @@ internal fun ChatDelegateStrip(cm: ConnectionManager, listState: LazyListState) 
                         )
                     }
                 }
+}
+
+/** What the chat area shows. */
+internal enum class ChatBody { LIST, SPINNER, BLANK, LANDING }
+
+/**
+ * The chat area's choice while a chat opens. A cached chat paints within milliseconds, so a
+ * tap shows NOTHING at first (BLANK), never a spinner and never the "empty chat" landing;
+ * the spinner appears only once the wait is slow ([openSlow]) or for a reload/resync the
+ * core is reporting progress on with no tap waiting. Rows on screen, or a turn running,
+ * always show the list.
+ */
+internal fun chatBodyFor(
+    empty: Boolean,
+    busy: Boolean,
+    openPending: Boolean,
+    openSlow: Boolean,
+    replayActive: Boolean,
+): ChatBody = when {
+    !empty || busy -> ChatBody.LIST
+    openSlow || (replayActive && !openPending) -> ChatBody.SPINNER
+    openPending -> ChatBody.BLANK
+    else -> ChatBody.LANDING
 }

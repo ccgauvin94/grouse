@@ -341,7 +341,9 @@ internal fun ChatTopBar(
                         // spinner looked hung. The counter proves it's advancing. It lives here
                         // rather than in the title: the title is the chat's NAME and no
                         // connection/loading event is allowed to replace it.
-                        if (cm.replayActive.value) {
+                        // Not while a tap is still waiting for its first paint: the chat
+                        // area shows the spinner for that, and only once it is slow.
+                        if (cm.replayActive.value && !cm.openPending.value) {
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(start = 18.dp, top = 2.dp)) {
                                 LinearProgressIndicator(modifier = Modifier.width(40.dp).height(3.dp))
