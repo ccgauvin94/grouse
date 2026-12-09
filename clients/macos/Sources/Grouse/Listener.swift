@@ -105,7 +105,12 @@ final class Listener: CoreListener, @unchecked Sendable {
         onMain { $0.handleConfig(options) }
     }
 
-    func onAdvisorReport(sessionId: String, text: String) {
+    // The protocol requirement is (sessionId:, notes:). The old (sessionId:, text:) spelling
+    // did not satisfy it, so the protocol's no-op default ran and reports never arrived.
+    func onAdvisorReport(sessionId: String, notes: [AdvisorNote]) {
+        let text = notes
+            .map { $0.severity.isEmpty ? $0.text : "\($0.severity.uppercased()): \($0.text)" }
+            .joined(separator: "\n")
         onMain { $0.handleAdvisorReport(sessionId: sessionId, text: text) }
     }
 

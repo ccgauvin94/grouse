@@ -24,6 +24,13 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     // one wire's list (QUALITY_AUDIT §3: `all_sessions` replaces client-side grouping).
     @Published var sessions: [SessionSummary] = []
     @Published var projects: [ProjectSummary] = []
+    /// The sidebar's project groups, from the unstable `sources/list` (the stable
+    /// onProjects is effectively never emitted).
+    @Published var projectInfos: [ProjectInfo] = []
+    /// Chats the core flagged as touched (empty-title onSessionTouched) since the last list.
+    @Published private var unreadIds: Set<String> = []
+    /// A "new chat in project" waits for the core to name the chat, then files it.
+    private var pendingProjectFiling: String?
     @Published var currentSessionId: String = ""
 
     /// Peers are observed, not stored: the core emits status/sessions/new-session for
@@ -32,7 +39,10 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     // The conversation on screen
     let chat = ChatModel()
-    @Published var loadingOlder = false
+    /// Provider/model/effort/mode options and the configured-providers inventory.
+    let configStore = ConfigStore()
+    /// Context ring + breakdown for the chat on screen.
+    let contextStore = ContextStore()
 
     /// An open whose outcome is not known yet. The core paints a cached transcript
     /// BEFORE it asks the server to bind, so a paint is NOT proof of success: the
@@ -86,6 +96,14 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     @Published var secretKey: String = UserDefaults.standard.string(forKey: "secret") ?? ""
     @Published var useTls: Bool = UserDefaults.standard.object(forKey: "tls") as? Bool ?? true
     @Published var cwd: String = UserDefaults.standard.string(forKey: "cwd") ?? "/home/colin"
+    /// Opt-out for a self-signed tailnet host. Off by default (CONTRACT §8).
+    @Published var acceptInvalidCerts: Bool = UserDefaults.standard.bool(forKey: "acceptInvalidCerts")
+    /// A private CA's PEM file, read at connect. Empty or unreadable means "no private CA"
+    /// (never trust-all).
+    @Published var caCertPath: String = UserDefaults.standard.string(forKey: "caCertPath") ?? ""
+    @Published var autoConnect: Bool = UserDefaults.standard.bool(forKey: "autoConnect") {
+        didSet { UserDefaults.standard.set(autoConnect, forKey: "autoConnect") }
+    }
 
     private var core: Core?
     private var listener: Listener?
@@ -94,6 +112,19 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     private var unstable: GrouseUnstable?
     private var unstableListener: UnstableListener?
     private let coreQueue = DispatchQueue(label: "id.gauvin.grouse.macos.core", qos: .userInitiated)
+
+    /// The PEM at `path`, or nil when unset/empty/unreadable — nil means "system roots
+    /// only", never trust-all.
+    static func readCaCert(path: String) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty,
+              let pem = try? String(contentsOfFile: (trimmed as NSString).expandingTildeInPath, encoding: .utf8),
+              !pem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if !trimmed.isEmpty { NSLog("grouse.connect: CA file unreadable or empty: %@", trimmed) }
+            return nil
+        }
+        return pem
+    }
 
     /// Where the core keeps transcripts, the session cache and the roam identity.
     static var cacheDir: String {
@@ -119,6 +150,8 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         UserDefaults.standard.set(secretKey, forKey: "secret")
         UserDefaults.standard.set(useTls, forKey: "tls")
         UserDefaults.standard.set(cwd, forKey: "cwd")
+        UserDefaults.standard.set(acceptInvalidCerts, forKey: "acceptInvalidCerts")
+        UserDefaults.standard.set(caCertPath, forKey: "caCertPath")
 
         // A second connect means a different server: the old core owns sockets and a
         // runtime thread, so it is disconnected and dropped rather than reused. Queue
@@ -142,7 +175,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         prompting = false
         activeRuns.removeAll()
         fileTransfers.removeAll()
-        loadingOlder = false
 
         let listener = Listener(self)
         self.listener = listener
@@ -160,8 +192,8 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             useTls: useTls,
             // The public host serves a WebPKI cert. A self-signed tailnet box is a
             // deliberate opt-out, not the default (CONTRACT §8).
-            acceptInvalidCerts: false,
-            caCertPem: nil,
+            acceptInvalidCerts: acceptInvalidCerts,
+            caCertPem: Self.readCaCert(path: caCertPath),
             cwd: cwd,
             autoConnect: false,
             // NOT "grouse-desktop": the server stamps the client on session/new, and
@@ -202,7 +234,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         openAttempt = nil
         prompting = false
         activeRuns.removeAll()
-        loadingOlder = false
         // An unanswered prompt must not survive a disconnect: its responder is gone with
         // the old core, and a stale sheet would send an answer to nothing.
         permissionPrompts = []
@@ -219,13 +250,13 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     /// tag written at `session/new` and cannot be changed afterwards, which is why the
     /// choice is at creation and nowhere else. A `peer` routes the create to that roam
     /// peer with its existing core intent.
-    func newChat(mode: String? = nil, peer: String? = nil) {
+    func newChat(mode: String? = nil, peer: String? = nil, projectKey: String? = nil) {
+        pendingProjectFiling = projectKey
         openAttempt = nil
         chat.reset()
         currentSessionId = ""
         prompting = false
         activeRuns.removeAll()
-        loadingOlder = false
         advisorReport = nil
         if let peer, !peer.isEmpty {
             core?.roamNewSession(label: peer)
@@ -236,6 +267,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     func open(sessionId: String) {
         guard sessionId != currentSessionId else { return }
+        unreadIds.remove(sessionId)   // the core clears its own flag when it displays the chat
         // Keep the transcript on screen until the core proves the open landed. A failed
         // `session/load` binds nothing; clearing here used to leave an empty chat with no
         // way back to the conversation the user was reading.
@@ -244,7 +276,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
                                   snapshot: chat.snapshot())
         currentSessionId = sessionId
         prompting = false          // a turn in another chat is not this chat's turn
-        loadingOlder = false
+        contextStore.clear()       // usage and breakdown belong to the chat on screen
 
         // The unified list carries roam ids; the CORE says which wire owns each one.
         // `roamOpenSession` also accepts an already-prefixed id and routes it internally,
@@ -278,11 +310,27 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         prompting = false
     }
 
+    // MARK: - Drafts (client-side only: one composer text per chat)
+
+    /// Not @Published: a keystroke must not redraw every observer of the bridge.
+    private var drafts: [String: String] = [:]
+
+    func draft(for sessionId: String) -> String {
+        drafts[sessionId] ?? ""
+    }
+
+    func saveDraft(_ text: String, for sessionId: String) {
+        drafts[sessionId] = text.isEmpty ? nil : text
+    }
+
+    func clearDraft(for sessionId: String) {
+        drafts[sessionId] = nil
+    }
+
     /// Ask the core for an older page. Outcomes arrive as Upserts + a Window on
     /// `on_item`; there is no client-side history store to duplicate here.
     func loadOlder(count: Int = 40) {
-        guard !currentSessionId.isEmpty, !loadingOlder, let core else { return }
-        loadingOlder = true
+        guard !currentSessionId.isEmpty, let core, chat.beginLoadOlder() else { return }
         core.loadOlder(count: UInt32(count))
     }
 
@@ -298,6 +346,77 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             return
         }
         prompting = core.turnInFlight(sessionId: sid)
+    }
+
+    // MARK: - Sidebar actions
+
+    func isUnread(_ session: SessionSummary) -> Bool {
+        session.id != currentSessionId && (session.hasNew || unreadIds.contains(session.id))
+    }
+
+    /// The roam peer that owns a session, or nil for the main wire (asked of the core).
+    func peerLabel(for sessionId: String) -> String? {
+        let owner = owner(for: sessionId)
+        return owner.isRoam && !owner.label.isEmpty ? owner.label : nil
+    }
+
+    func archive(sessionId: String) {
+        runThenRelist { $0.archiveSession(sessionId: sessionId) }
+    }
+
+    func unarchive(sessionId: String) {
+        runThenRelist { $0.unarchiveSession(sessionId: sessionId) }
+    }
+
+    func rename(sessionId: String, title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        runThenRelist { $0.renameSession(sessionId: sessionId, title: trimmed) }
+    }
+
+    func delete(sessionId: String) {
+        if sessionId == currentSessionId {
+            chat.reset()
+            currentSessionId = ""
+        }
+        runThenRelist { $0.deleteSession(sessionId: sessionId) }
+    }
+
+    /// `session_project` re-lists only project sources, never sessions, so the session
+    /// list is asked for again to move the row into its new group.
+    func move(sessionId: String, toProject key: String?) {
+        guard let unstable else { return }
+        NSLog("grouse.sidebar: move session=%@ project=%@", sessionId, key ?? "-")
+        coreQueue.async { [weak self] in
+            unstable.sessionProject(sessionId: sessionId, projectId: key)
+            DispatchQueue.main.async { self?.listSessions() }
+        }
+    }
+
+    func refreshProjects() {
+        guard let unstable else { return }
+        coreQueue.async { unstable.sourcesList(sourceType: "project") }
+    }
+
+    func handleProjectsJSON(_ json: String) {
+        projectInfos = ProjectInfo.parse(json: json)
+        NSLog("grouse.sidebar: projects=%d", projectInfos.count)
+    }
+
+    private func fileNewChatIfPending(sessionId: String) {
+        guard let key = pendingProjectFiling else { return }
+        pendingProjectFiling = nil
+        move(sessionId: sessionId, toProject: key)
+    }
+
+    /// Session intents can block inside the core: run them off the main thread, then
+    /// re-list so the sidebar reflects the server.
+    private func runThenRelist(_ body: @escaping (Core) -> Void) {
+        guard let core else { return }
+        coreQueue.async { [weak self] in
+            body(core)
+            DispatchQueue.main.async { self?.listSessions() }
+        }
     }
 
     // MARK: - Ownership and unified sessions
@@ -409,15 +528,12 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     /// The core owns the pin store; this is a read-through cache for the peer row. A
     /// relaunch shows the pins again because `connect()` reads them from the core.
+    ///
+    /// NOT YET WIRED: `roam_card_pins` / `roam_card_pin_clear` are exported only through
+    /// the desktop C ABI (capi.rs), not `#[uniffi::export]`, so the Swift bindings lack
+    /// them. Until the core exports them, the peer row shows no pin and Clear is a no-op.
     func refreshPins() {
-        guard let core,
-              let data = core.roamCardPins().data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let pins = object as? [String: String] else {
-            peerPins = [:]
-            return
-        }
-        peerPins = pins
+        peerPins = [:]
     }
 
     func cardPin(for label: String) -> String {
@@ -428,14 +544,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     /// that label; nothing is auto-enrolled by this client, so a stale card cannot be
     /// silently trusted again.
     func clearPeerPin(label: String) {
-        guard let core else { return }
-        do {
-            try core.roamCardPinClear(label: label)
-            status = "card pin cleared for \(label) — reconnect with the peer's card to re-enroll"
-            refreshPins()
-        } catch {
-            status = "couldn't clear the card pin for \(label): \(error.localizedDescription)"
-        }
+        status = "card pin clearing for \(label) isn't available in the macOS build yet (core does not export it via uniffi)"
     }
 
     // MARK: - Files
@@ -444,14 +553,14 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     /// (path/name/mime/sha256); the bytes never enter the transcript. No new core API is
     /// needed: `fetch_file` already takes the session id and all five fields.
     func fetchFile(rowId: String) {
-        guard let row = chat.row(id: rowId),
-              !row.filePath.isEmpty, !row.fileSha256.isEmpty,
+        guard let file = chat.row(id: rowId)?.item.files.first,
+              !file.path.isEmpty, !file.sha256.isEmpty,
               let core else { return }
         core.fetchFile(sessionId: currentSessionId,
-                       path: row.filePath,
-                       name: row.fileName,
-                       mime: row.fileMime,
-                       sha256: row.fileSha256)
+                       path: file.path,
+                       name: file.name,
+                       mime: file.mime,
+                       sha256: file.sha256)
     }
 
     /// The local path is a content-addressed cache file the core already verified.
@@ -461,10 +570,11 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
 
-    func fileTransfer(for row: ChatRow) -> FileTransfer? {
-        guard !row.filePath.isEmpty else { return nil }
+    /// Download state for a shared-file reference, keyed by path within the chat on screen.
+    func fileTransfer(for file: UploadedFile) -> FileTransfer? {
+        guard !file.path.isEmpty else { return nil }
         return fileTransfers.values.first {
-            $0.path == row.filePath && ($0.sessionId.isEmpty || $0.sessionId == currentSessionId)
+            $0.path == file.path && ($0.sessionId.isEmpty || $0.sessionId == currentSessionId)
         }
     }
 
@@ -477,7 +587,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     func answerPermission(_ optionId: String?, for id: String) {
         guard let index = permissionPrompts.firstIndex(where: { $0.id == id }) else { return }
         let prompt = permissionPrompts.remove(at: index)
-        core?.respondPermission(requestId: prompt.request.toolCallId,
+        core?.respondPermission(toolCallId: prompt.request.toolCallId,
                                 outcome: optionId.map { .selected(optionId: $0) } ?? .cancelled)
     }
 
@@ -487,7 +597,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         let prompts = permissionPrompts
         permissionPrompts = []
         for prompt in prompts {
-            core?.respondPermission(requestId: prompt.request.toolCallId, outcome: .cancelled)
+            core?.respondPermission(toolCallId: prompt.request.toolCallId, outcome: .cancelled)
         }
     }
 
@@ -591,7 +701,27 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             // Every fresh Ready re-lists: the sidebar is the server's view of the world,
             // and this client keeps no copy of it.
             listSessions()
+            // The picker's provider filter needs goose's inventory; options themselves
+            // arrive on onConfig, and the snapshot covers an event that raced the attach.
+            // Unstable intents can block inside the core: never on the main thread
+            // (calling providersList here froze the app before the first chat opened).
+            if let unstable { coreQueue.async { unstable.providersList() } }
+            refreshProjects()
+            if let core { configStore.apply(core.config()) }
+            openLaunchSessionIfRequested()
         }
+    }
+
+    /// Debug hook: `GROUSE_OPEN_SESSION=<id>` opens that chat on the first Ready, so a
+    /// chat-open problem can be reproduced (and sampled) without clicking. Fires once.
+    private var launchSessionOpened = false
+    private func openLaunchSessionIfRequested() {
+        guard !launchSessionOpened,
+              let id = ProcessInfo.processInfo.environment["GROUSE_OPEN_SESSION"],
+              !id.isEmpty else { return }
+        launchSessionOpened = true
+        NSLog("grouse: GROUSE_OPEN_SESSION opening %@", id)
+        open(sessionId: id)
     }
 
     func handleSessions(_ list: [SessionSummary]) {
@@ -614,11 +744,8 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
                 // the paint's session id is the first thing that names it.
                 currentSessionId = sessionId
                 reconcileTurn(sessionId: sessionId)
+                fileNewChatIfPending(sessionId: sessionId)
             }
-            loadingOlder = false
-        case .window:
-            // The core answers every load_older with a Window, including an empty one.
-            loadingOlder = false
         default:
             break
         }
@@ -628,6 +755,25 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     func handleUsage(used: Int64, size: Int64, cost: Double) {
         contextUsed = used
         contextSize = size
+        contextStore.applyUsage(used: used, size: size)
+    }
+
+    /// The breakdown is an estimate the server builds on request (unstable channel).
+    func requestContextReport() {
+        guard !currentSessionId.isEmpty, let unstable else { return }
+        contextStore.markRequested()
+        let sessionId = currentSessionId
+        coreQueue.async { unstable.contextReport(sessionId: sessionId) }
+    }
+
+    func handleContextReport(sessionId: String, json: String) {
+        // A breakdown belongs to the chat on screen; a late answer for another is dropped.
+        guard sessionId == currentSessionId else { return }
+        contextStore.applyReport(json: json)
+    }
+
+    func handleProviders(json: String) {
+        configStore.applyProviders(json: json)
     }
 
     func handleRunEnded(sessionId: String, stopReason: String) {
@@ -658,7 +804,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             // A run id means the core has a live turn; the getter is the tie-breaker if
             // an end event crossed this start on the core thread.
             prompting = core?.turnInFlight(sessionId: sessionId)
-                ?? !activeRuns[sessionId].isEmpty
+                ?? !(activeRuns[sessionId] ?? "").isEmpty
         }
     }
 
@@ -702,6 +848,11 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     }
 
     func handleSessionTouched(sessionId: String, title: String) {
+        // An empty title is the core's "new activity" signal (hub mark_new): paint the dot
+        // now rather than waiting for the next list. Never on the chat on screen.
+        if title.isEmpty, sessionId != currentSessionId {
+            unreadIds.insert(sessionId)
+        }
         if sessions.contains(where: { $0.id == sessionId }) {
             // Only the title arrives here; the row keeps everything else.
             refreshSessions()
@@ -729,7 +880,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     func handleOpenFailed(sessionId: String, message: String) {
         status = "couldn't open that chat: \(message)"
-        loadingOlder = false
         guard let attempt = openAttempt else { return }
         openAttempt = nil
         // The core binds NOTHING on a failed load. Restore the chat the user was in
@@ -823,9 +973,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     }
 
     func handleConfig(_ options: [ConfigOption]) {
-        // The provider/model pickers are phase 1.5; the options are kept out of the way
-        // rather than dropped, so adding them is a view, not a plumbing change.
-        _ = options
+        configStore.apply(options)
     }
 
     func handleCommands(_ list: [String]) {

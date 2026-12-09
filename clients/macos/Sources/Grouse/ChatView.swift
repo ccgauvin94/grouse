@@ -1,21 +1,14 @@
-import SwiftUI
 import GrouseCore
+import SwiftUI
 
-/// The conversation, the composer, and the advisor's note.
-///
-/// Scroll PINNING here is deliberately the simple version — follow when a row is appended
-/// and when the reader sends. The known gap is the one the other two clients had to solve
-/// properly: a row whose height is not final when the pin runs (a long message that
-/// re-wraps, an image that decodes later) leaves the view a few points short of the end.
-/// Phase 2 replaces this with a pin that re-asserts from layout and stops only when the
-/// content height stops changing (AGENTS.md, "Scroll is a mode").
+/// The conversation: transcript, advisor note, composer. Per-chat drafts live in the bridge
+/// (keyed by session id) so switching chats never carries text into the wrong one.
 struct ChatView: View {
     @EnvironmentObject private var bridge: CoreBridge
-    // The transcript is its OWN observable object: `@Published` on a nested model does not
-    // reach a view that only holds the parent, so observing it explicitly is what makes a
-    // streamed chunk redraw the row at all.
     @ObservedObject private var chat: ChatModel
     @State private var draft = ""
+    /// The pin mode (AGENTS.md "Scroll is a mode"). Owned here because sending pins.
+    @State private var following = true
 
     init(chat: ChatModel) {
         self.chat = chat
@@ -23,28 +16,33 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TranscriptView(chat: chat)
+            TranscriptView(chat: chat, following: $following)
 
             if let report = bridge.advisorReport {
                 AdvisorCard(report: report) { bridge.dismissAdvisorReport() }
             }
 
-            ComposerView(draft: $draft)
+            ComposerView(draft: $draft) {
+                let text = draft
+                draft = ""
+                bridge.clearDraft(for: bridge.currentSessionId)
+                following = true
+                bridge.send(text)
+            }
         }
         .navigationTitle(title)
+        .onAppear { draft = bridge.draft(for: bridge.currentSessionId) }
+        .onChange(of: bridge.currentSessionId) { old, new in
+            bridge.saveDraft(draft, for: old)
+            draft = bridge.draft(for: new)
+            following = true
+        }
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                ModelPickerButton(store: bridge.configStore)
+            }
             ToolbarItem(placement: .primaryAction) {
-                // `hasOlder` is the core's pagination cursor (has_older on Window).
-                // Without this action the flag was stored but older history was
-                // unreachable from the UI.
-                if chat.hasOlder {
-                    Button { bridge.loadOlder() } label: {
-                        Label(bridge.loadingOlder ? "Loading…" : "Older",
-                              systemImage: "chevron.up")
-                    }
-                    .disabled(bridge.loadingOlder)
-                    .help("Load 40 older messages")
-                }
+                PermissionModeMenu(store: bridge.configStore)
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -68,7 +66,7 @@ struct ChatView: View {
                                 bridge.openFile(path: transfer.localPath)
                             }
                         } label: {
-                            Label("\(transfer.name) — \(transferStatus(transfer))",
+                            Label("\(transfer.name) — \(transfer.state)",
                                   systemImage: transfer.state == "saved" ? "doc.fill"
                                                                          : "arrow.down.circle")
                         }
@@ -87,254 +85,217 @@ struct ChatView: View {
     }
 }
 
+/// The transcript and its scroll behaviour (AGENTS.md "Scroll is a mode",
+/// docs/TRANSCRIPT_MODEL.md "Windows"):
+///
+/// * `following` is a MODE. While on, the view re-pins to the end every time the end moves
+///   (a row lands, a row grows, the viewport resizes) — one scroll is never enough.
+/// * Only the reader changes it: a user scroll turns it off while it happens, and when the
+///   scroll SETTLES it becomes "is the view at the end". Programmatic scrolls never count.
+/// * Sending, opening a chat and a fresh paint pin. There is no read marker.
+/// * Near the top, older history is requested; the page lands as one prepend and the view
+///   is re-anchored on the id that was on top, never an index.
+/// * Re-pins are coalesced to one per run-loop turn and capped per second: a layout that
+///   never settles (e.g. a scroller toggling the content width) degrades to "not following"
+///   instead of a frozen main thread.
 struct TranscriptView: View {
     @EnvironmentObject private var bridge: CoreBridge
     @ObservedObject var chat: ChatModel
+    @Binding var following: Bool
 
-    private static let bottom = "bottom"
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var atEnd = true
+    @State private var pinScheduled = false
+    @State private var pinWindowStart = Date.distantPast
+    @State private var pinsInWindow = 0
+
+    private static let endSlack: CGFloat = 24
+    private static let loadOlderThreshold: CGFloat = 160
+    private static let maxPinsPerSecond = 40
+
+    struct Metrics: Equatable {
+        var contentHeight: CGFloat
+        var viewportHeight: CGFloat
+        var top: CGFloat
+        var distanceToEnd: CGFloat
+    }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(chat.rows) { row in
-                        ChatRowView(row: row, streaming: chat.streamingId == row.id)
-                            .id(row.id)
-                    }
-                    Color.clear.frame(height: 1).id(Self.bottom)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                if chat.hasOlder {
+                    OlderHistoryHeader(loading: chat.loadingOlder) { bridge.loadOlder() }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            // Follow the newest row. Two cheap triggers: a row appearing (new message,
-            // tool chip) and the turn state changing (a send, and a turn ending).
-            .onChange(of: chat.rows.count) { _, _ in follow(proxy) }
-            .onChange(of: bridge.prompting) { _, _ in follow(proxy) }
-        }
-    }
-
-    private func follow(_ proxy: ScrollViewProxy) {
-        withAnimation(.easeOut(duration: 0.15)) {
-            proxy.scrollTo(Self.bottom, anchor: .bottom)
-        }
-    }
-}
-
-struct ChatRowView: View {
-    let row: ChatRow
-    let streaming: Bool
-
-    var body: some View {
-        switch row.kind {
-        case "user":
-            HStack {
-                Spacer(minLength: 40)
-                Text(row.text)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor.opacity(0.18),
-                                in: RoundedRectangle(cornerRadius: 10))
-            }
-
-        case "agent":
-            AgentText(text: row.text, streaming: streaming)
-
-        case "thought":
-            CollapsibleNote(title: "Thinking", text: row.text, icon: "brain")
-
-        case "tool", "toolGroup":
-            ToolRow(row: row)
-
-        case "error":
-            Label(row.text, systemImage: "exclamationmark.triangle")
-                .font(.callout)
-                .foregroundStyle(.red)
-                .textSelection(.enabled)
-
-        case "file":
-            FileRowView(row: row)
-
-        default:
-            Text(row.text.isEmpty ? row.kind : row.text)
-                .font(.callout)
-                .textSelection(.enabled)
-        }
-    }
-}
-
-/// A server-shared file is a REFERENCE in the transcript (CONTRACT §8). The row offers
-/// the fetch the first time and the local open once the download landed; the bytes never
-/// travel through the transcript or this view model.
-struct FileRowView: View {
-    @EnvironmentObject private var bridge: CoreBridge
-    let row: ChatRow
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Label(row.fileName.isEmpty ? row.text : row.fileName, systemImage: "doc")
-                .font(.callout)
-                .textSelection(.enabled)
-            if row.fileBytes > 0 {
-                Text(ByteCountFormatter.string(fromByteCount: Int64(row.fileBytes),
-                                               countStyle: .file))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            if let transfer = bridge.fileTransfer(for: row) {
-                Text(transferStatus(transfer))
-                    .font(.caption2)
-                    .foregroundStyle(transfer.state == "failed" ? .red : .secondary)
-            }
-            Spacer(minLength: 8)
-            if let transfer = bridge.fileTransfer(for: row),
-               transfer.state == "saved", !transfer.localPath.isEmpty {
-                Button { bridge.openFile(path: transfer.localPath) } label: {
-                    Label("Open", systemImage: "folder")
+                ForEach(chat.rows) { row in
+                    ChatRowView(row: row)
                 }
-                .buttonStyle(.borderless)
-                .help("Open the downloaded file")
-            } else if !row.filePath.isEmpty, !row.fileSha256.isEmpty {
-                Button { bridge.fetchFile(rowId: row.id) } label: {
-                    Label("Download", systemImage: "arrow.down.to.line")
+                if bridge.prompting {
+                    WorkingFooter(newest: chat.newestRow)
                 }
-                .buttonStyle(.borderless)
-                .disabled(bridge.fileTransfer(for: row)?.state == "downloading")
-                .help("Fetch this file from the server into the local cache")
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom)
+        .onScrollGeometryChange(for: Metrics.self) { geo in
+            Metrics(contentHeight: geo.contentSize.height,
+                    viewportHeight: geo.containerSize.height,
+                    top: geo.visibleRect.minY,
+                    distanceToEnd: geo.contentSize.height - geo.visibleRect.maxY)
+        } action: { old, new in
+            atEnd = new.distanceToEnd <= Self.endSlack
+            if following, new.contentHeight != old.contentHeight || new.viewportHeight != old.viewportHeight {
+                requestPin()
+            }
+            if !following, new.top < Self.loadOlderThreshold, new.contentHeight > new.viewportHeight {
+                bridge.loadOlder()
+            }
+        }
+        .onScrollPhaseChange { old, new in
+            switch new {
+            case .tracking, .interacting:
+                following = false
+            case .idle where old == .interacting || old == .decelerating || old == .tracking:
+                // Decide on SETTLE: following again only if the reader left it at the end.
+                following = atEnd
+            default:
+                break
+            }
+        }
+        .onChange(of: chat.rows.count) { _, _ in if following { requestPin() } }
+        .onChange(of: chat.paintCount) { _, _ in
+            following = true
+            requestPin()
+        }
+        .onChange(of: chat.prependAnchorId) { _, anchor in
+            if following {
+                requestPin()
+            } else if let anchor {
+                position.scrollTo(id: anchor, anchor: .top)
+            }
+        }
+        .onChange(of: following) { _, now in if now { requestPin() } }
+        .overlay(alignment: .bottomTrailing) {
+            if !atEnd && !following {
+                Button {
+                    following = true
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.body.weight(.semibold))
+                        .padding(9)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.quaternary))
+                }
+                .buttonStyle(.plain)
+                .padding(14)
+                .help("Jump to the newest message")
             }
         }
     }
-}
 
-private func transferStatus(_ transfer: FileTransfer) -> String {
-    switch transfer.state {
-    case "saved": return "downloaded"
-    case "failed": return transfer.message.isEmpty ? "failed" : "failed: \(transfer.message)"
-    case "downloading":
-        if transfer.total > 0 {
-            return "\(transfer.received)/\(transfer.total)"
+    /// One re-pin per run-loop turn, without animation (an animation lands on the end as it
+    /// was measured when it started, which a growing row has already moved).
+    private func requestPin() {
+        guard !pinScheduled else { return }
+        let now = Date()
+        if now.timeIntervalSince(pinWindowStart) > 1 {
+            pinWindowStart = now
+            pinsInWindow = 0
         }
-        return "downloading"
-    default: return transfer.state
+        pinsInWindow += 1
+        guard pinsInWindow <= Self.maxPinsPerSecond else {
+            if pinsInWindow == Self.maxPinsPerSecond + 1 {
+                NSLog("grouse.scroll: re-pin limit hit (%d/s); layout is not settling, pin paused",
+                      Self.maxPinsPerSecond)
+            }
+            return
+        }
+        pinScheduled = true
+        DispatchQueue.main.async {
+            pinScheduled = false
+            if following { position.scrollTo(edge: .bottom) }
+        }
     }
 }
 
-/// Streamed text is plain; finished text is rendered.
-///
-/// Re-parsing Markdown on every token is the quadratic trap the Qt client documents, so the
-/// switch happens once, at the turn's end. `inlineOnlyPreservingWhitespace` keeps the
-/// model's own line breaks and does not try to build block structure (lists and code fences
-/// as real views are phase 2, with a proper renderer).
-struct AgentText: View {
-    let text: String
-    let streaming: Bool
+struct OlderHistoryHeader: View {
+    let loading: Bool
+    let onLoad: () -> Void
 
     var body: some View {
-        Group {
-            if streaming {
-                Text(text)
-            } else if let attributed = try? AttributedString(
-                markdown: text,
-                options: AttributedString.MarkdownParsingOptions(
-                    interpretedSyntax: .inlineOnlyPreservingWhitespace
-                )
-            ) {
-                Text(attributed)
+        HStack {
+            Spacer()
+            if loading {
+                ProgressView().controlSize(.small)
+                Text("Loading older messages…").foregroundStyle(.secondary)
             } else {
-                Text(text)
+                Button("Load older messages", action: onLoad).buttonStyle(.link)
             }
+            Spacer()
         }
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.caption)
+        .padding(.vertical, 4)
     }
 }
 
-struct ToolRow: View {
-    let row: ChatRow
-    @State private var expanded = false
+/// "Working…" while a turn runs — hidden when the newest row already says what is happening
+/// (it has a summary label and is live).
+struct WorkingFooter: View {
+    let newest: RowModel?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "wrench.and.screwdriver").font(.caption2)
-                    Text(row.text.isEmpty ? "tool" : row.text).lineLimit(1)
-                    if !row.status.isEmpty && row.status != "completed" {
-                        Text(row.status).font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-
-            if expanded {
-                if !row.detail.isEmpty {
-                    Text(row.detail)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .lineLimit(12)
-                }
-                if !row.output.isEmpty {
-                    Text(row.output)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .lineLimit(20)
-                }
-            }
+        if let newest {
+            WorkingFooterRow(newest: newest)
+        } else {
+            WorkingIndicator()
         }
-        .padding(.vertical, 2)
     }
 }
 
-struct CollapsibleNote: View {
-    let title: String
-    let text: String
-    let icon: String
-    @State private var expanded = false
+private struct WorkingFooterRow: View {
+    @ObservedObject var newest: RowModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                expanded.toggle()
-            } label: {
-                Label(title, systemImage: icon)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            if expanded {
-                Text(text)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
+        let item = newest.item
+        let labelled = !item.summary.isEmpty
+        let live = item.status == "in_progress" || item.calls.contains { $0.status == "in_progress" }
+        if !(labelled && live) {
+            WorkingIndicator()
         }
+    }
+}
+
+private struct WorkingIndicator: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text("Working…").foregroundStyle(.secondary)
+        }
+        .font(.callout)
     }
 }
 
 struct ComposerView: View {
     @EnvironmentObject private var bridge: CoreBridge
     @Binding var draft: String
+    let onSend: () -> Void
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            ContextRing(store: bridge.contextStore)
+                .padding(.bottom, 6)
             TextField(bridge.prompting ? "Queue a message…" : "Message Goose…",
                       text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .lineLimit(1...8)
+                .lineLimit(1...10)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
 
-            Button {
-                let text = draft
-                draft = ""
-                bridge.send(text)
-            } label: {
+            Button(action: onSend) {
                 Image(systemName: "arrow.up.circle.fill").font(.title2)
             }
             .buttonStyle(.plain)

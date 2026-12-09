@@ -14,3 +14,6 @@ Package.swift
 Package.resolved
 .build/
 .swiftpm/
+
+# Finder metadata.
+.DS_Store
