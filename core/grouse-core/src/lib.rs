@@ -2287,18 +2287,20 @@ impl Core {
         });
     }
 
-    /// `session/set_config_option`; queues until ready (CONTRACT §4).
+    /// `session/set_config_option`; queues for that chat until its owner can
+    /// take it (CONTRACT §4) — the same rule prompts already follow.
     pub fn set_config_option(&self, config_id: String, value: String) {
         match self.try_set_config(config_id, value) {
             Ok(()) => {}
             Err((config_id, value)) => {
-                self.inner
-                    .state
-                    .lock()
-                    .pending
-                    .entry(String::new())
-                    .or_default()
-                    .push_back(PendingIntent::SetConfig(config_id, value));
+                // Park it against the chat it was chosen IN, not the empty key.
+                // A config pick belongs to one conversation: on a roam blip the
+                // old global queue re-sent it whenever a connection came back —
+                // applying the pick to whichever chat happened to be displayed
+                // by then. With no chat open at all, the empty key is still right
+                // (the pick was made from outside a chat).
+                let key = self.active_session_id().unwrap_or_default();
+                self.requeue(&key, PendingIntent::SetConfig(config_id, value));
             }
         }
     }
@@ -3409,16 +3411,27 @@ impl Core {
     }
 
     fn try_set_config(&self, config_id: String, value: String) -> Result<(), (String, String)> {
-        let Some(display) = self.active_session_id() else {
-            return Err((config_id, value));
-        };
-        let Some(owner) = self.owner_for(&display) else {
+        match self.active_session_id() {
+            Some(display) => self.try_set_config_for(&display, config_id, value),
+            None => Err((config_id, value)),
+        }
+    }
+
+    /// The same for a NAMED session, so a pick parked while its link was down
+    /// lands on the chat it was chosen in even if the user has moved on since.
+    fn try_set_config_for(
+        &self,
+        session: &str,
+        config_id: String,
+        value: String,
+    ) -> Result<(), (String, String)> {
+        let Some(owner) = self.owner_for(session) else {
             return Err((config_id, value));
         };
         if !owner.accepts_prompt() {
             return Err((config_id, value));
         }
-        self.spawn_set_config(owner, display, config_id, value);
+        self.spawn_set_config(owner, session.to_string(), config_id, value);
         Ok(())
     }
 
@@ -3875,11 +3888,14 @@ impl Core {
                         self.requeue(&key, PendingIntent::SendPrompt(prompt, files, expect, id));
                     }
                 }
-                // Config intents are queued globally (key ""); route one that
-                // somehow carries a session key back through that path.
+                // Config intents parked for a chat go back to THAT chat, so a
+                // pick made before its link dropped cannot land on whatever is
+                // on screen when the link returns.
                 PendingIntent::SetConfig(config_id, value) => {
-                    if let Err((config_id, value)) = self.try_set_config(config_id, value) {
-                        self.requeue("", PendingIntent::SetConfig(config_id, value));
+                    if let Err((config_id, value)) =
+                        self.try_set_config_for(&key, config_id, value)
+                    {
+                        self.requeue(&key, PendingIntent::SetConfig(config_id, value));
                     }
                 }
             }

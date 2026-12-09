@@ -6,6 +6,25 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a model change survives a roam blip instead of alarming
+
+- **A config pick is now queued per chat, and re-sent when that chat's link
+  returns.** It used to be queued against no chat at all, so a pick parked while
+  a peer was reconnecting (or parked after failing) could be applied to whatever
+  chat happened to be on screen when a connection came back. A pick belongs to
+  the conversation it was made in.
+- **A dropped link is no longer reported as a refused change.** `set_config_option`
+  failing for any reason produced "model change didn't reach the session", which
+  is what a roam chat showed for an ordinary network blip: the peer never saw the
+  request, so it had refused nothing. When the endpoint is still ready, the pick
+  is now retried once inline; when it is not ready, the pick is parked and
+  delivered by the ready-flush, silently. Only a connected peer that refuses both
+  attempts is a real failure.
+- **The alert carries the endpoint's error.** It used to say only that the change
+  did not reach the session, so "slow", "session not found" and "invalid model"
+  all read the same. The message now ends with the error text, and is written to
+  the turn log as well.
+
 ### Fixed — Android: a Roam link that dropped in the background comes back quickly
 
 - **The roam endpoint is told when the network changes.** iroh cannot see

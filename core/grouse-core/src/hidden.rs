@@ -1307,6 +1307,18 @@ rules, cwd={cwd}",
         }
     }
 
+    /// `session/set_config_option` for one chat.
+    ///
+    /// A config pick is IDEMPOTENT and a roam chat is a machine away, so a link
+    /// that blinks mid-request is not a refused change: the peer never saw it.
+    /// The old code reported both the same way ("{config} change didn't reach
+    /// the session"), which is what the phone showed for a plain network blip.
+    ///
+    /// So: when the endpoint is no longer ready, park the pick against THIS
+    /// session and stay quiet — the ready-flush re-sends it, the same rule a
+    /// queued prompt follows. While the endpoint is still ready, retry once
+    /// (a blip the link rides out); if both attempts are refused by a connected
+    /// peer, that IS a failure and the alert carries the peer's own words.
     pub(crate) fn spawn_set_config(
         &self,
         owner: Arc<dyn crate::session::ChatEndpoint>,
@@ -1322,22 +1334,44 @@ rules, cwd={cwd}",
                 "configId": config_id,
                 "value": value,
             });
-            if let Ok(reply) =
-                crate::session::request(owner.as_ref(), "session/set_config_option", params).await
-            {
-                let options = crate::session::parse_config_options(&reply);
-                core.on_config_reply(options);
-                core.refresh_stamp(&key, false);
-            } else {
-                // A config pick that never lands cannot be silent: the toggle
-                // would just keep showing the old value and the user has no
-                // way to tell "slow" from "refused" (roam provider switching
-                // silently no-oped forever). Emit an advisory — NOT
-                // ConnectionStatus::Error — so the status line explains it
-                // while the connection stays up.
-                core.alert(format!(
-                    "{config_id} change didn't reach the session ({key})"
-                ));
+            let mut outcome =
+                crate::session::request(owner.as_ref(), "session/set_config_option", params.clone())
+                    .await;
+            if outcome.is_err() {
+                if !owner.accepts_prompt() {
+                    // The link went away under the request (roam blip, a phone
+                    // changing networks). Nothing is wrong with the PICK: park it
+                    // for this chat and let the ready-flush deliver it.
+                    core.requeue(
+                        &key,
+                        PendingIntent::SetConfig(config_id.clone(), value.clone()),
+                    );
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                outcome = crate::session::request(
+                    owner.as_ref(),
+                    "session/set_config_option",
+                    params,
+                )
+                .await;
+            }
+            match outcome {
+                Ok(reply) => {
+                    let options = crate::session::parse_config_options(&reply);
+                    core.on_config_reply(options);
+                    core.refresh_stamp(&key, false);
+                }
+                Err(error) => {
+                    // Connected, and still refused: the pick did not land and the
+                    // user cannot tell "slow" from "refused" without being told
+                    // why. Emit an advisory — NOT ConnectionStatus::Error — so the
+                    // status line explains it while the connection stays up.
+                    let message =
+                        format!("{config_id} change didn't reach the session ({key}): {error}");
+                    core.note(message.clone());
+                    core.alert(message);
+                }
             }
         });
     }
