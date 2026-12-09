@@ -245,13 +245,27 @@ intent — a client must not infer it from `Ready`, an `Upsert`, a `Window` or
 background fill. A client's pending-open watchdog, rollback snapshot and
 loading bar can be released by these two events alone.
 
-**An open/reload paints ONCE, at the end** (grouse#18). While a `session/load`
-replay is in flight the store ingests every row silently; on completion the client
-receives exactly one paint — `Reset` + the newest `window()` items as `Upsert`s +
-`Window`. A client therefore lands on the most recent messages and reaches the
-rest through `load_older`; it never watches the history re-render from the first
-prompt. A failed load releases the hold without painting, leaving the provisional
-cache paint in place.
+**An open paints once, immediately; the load behind it sends only what changed**
+(grouse#18, 2026-12-09). A chat put on screen is painted in full from what the core
+already holds — `Reset` + the newest `window()` items as `Upsert`s + `Window` — before
+any wire round trip, whether or not those rows equal what the client last showed
+(the client was showing another chat). While the `session/load` replay is in flight
+the store ingests every row silently; when it ends the client receives the
+DIFFERENCE from that paint: `Remove` for rows gone, `Upsert` for rows new or changed,
+a `Window` only if the cursor moved, and nothing at all for an unchanged chat. It
+falls back to one full repaint when the client showed nothing, when the oldest row it
+showed is gone, or when the difference would exceed three windows. A merge gap (the
+chat moved on by more than the replayed tail) repaints once with the newest tail and
+pages the history behind it in silently. A failed load releases the hold without
+painting, leaving the cache paint in place.
+
+What a client does with it: paint every `Reset`…`Window` as ONE frame (buffer the
+rows, keep each row's view key across a `Reset` of the same chat), restore the
+reader's place on the chat's first paint, and move nothing on `on_session_opened` —
+that answer can arrive seconds after the rows, and it says the session is bound,
+not that the list should scroll. A loading indicator belongs to `on_replay_progress`
+(nothing on screen yet) or to an open that has painted nothing after a short delay;
+a cached chat paints within milliseconds, so a spinner on every tap is a flash.
 
 ### 3.3 State getters (snapshots the UI may read)
 
