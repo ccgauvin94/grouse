@@ -264,7 +264,12 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         activeRuns.removeAll()
         advisorReport = nil
         if let peer, !peer.isEmpty {
-            core?.roamNewSession(label: peer)
+            if let mode, !mode.isEmpty {
+                // Blank cwd: the core falls back to the peer connection's own dir.
+                core?.roamNewSessionWithMode(label: peer, cwd: "", mode: mode)
+            } else {
+                core?.roamNewSession(label: peer)
+            }
         } else {
             core?.newSessionWithMode(recipeId: nil, projectId: nil, mode: mode)
         }
@@ -986,6 +991,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     }
 
     func handleRoamSessions(label: String, sessions: [SessionSummary]) {
+        NSLog("grouse.roam: sessions peer=%@ count=%d", label, sessions.count)
         upsertPeer(label, status: nil)
         if let core {
             self.sessions = core.allSessions()

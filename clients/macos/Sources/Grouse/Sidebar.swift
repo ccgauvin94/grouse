@@ -3,7 +3,10 @@ import SwiftUI
 
 // The sidebar, matching the desktop's main.qml / sessionlistmodel.cpp:
 //
-//   Projects (one collapsible group per project, by name) → Chats (unfiled) → peer groups.
+//   Projects (one collapsible group per project, by name) → roam peers → Chats (unfiled).
+//   A peer is ALWAYS a group, even with no chats: its header is the endpoint itself
+//   (status dot, actions), its rows are that peer's chats. Peers sit above Chats
+//   because Chats is long and a peer at the bottom was effectively invisible.
 //   Sessions newest first within a group. Archived rows stay in place, greyed.
 //
 // * Projects come from the unstable `sourcesList("project")` (the stable onProjects is
@@ -77,6 +80,7 @@ enum SidebarGrouping {
     static func groups(sessions: [SessionSummary],
                        projects: [ProjectInfo],
                        peerLabel: (String) -> String?,
+                       peers: [String],
                        filter: String) -> [SidebarGroup] {
         let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let visible = needle.isEmpty ? sessions : sessions.filter {
@@ -113,11 +117,15 @@ enum SidebarGrouping {
                 out.append(SidebarGroup(kind: .project(project), sessions: newestFirst(list)))
             }
         }
+        let peerLabels = Set(peers).union(byPeer.keys).sorted()
+        for label in peerLabels {
+            let list = byPeer[label] ?? []
+            if !list.isEmpty || needle.isEmpty {
+                out.append(SidebarGroup(kind: .peer(label), sessions: newestFirst(list)))
+            }
+        }
         if !chats.isEmpty || needle.isEmpty {
             out.append(SidebarGroup(kind: .chats, sessions: newestFirst(chats)))
-        }
-        for label in byPeer.keys.sorted() {
-            out.append(SidebarGroup(kind: .peer(label), sessions: newestFirst(byPeer[label] ?? [])))
         }
         return out
     }
@@ -149,6 +157,7 @@ struct SidebarView: View {
             sessions: bridge.sessions,
             projects: bridge.projectInfos,
             peerLabel: { bridge.peerLabel(for: $0) },
+            peers: bridge.roamPeers.map(\.label),
             filter: filter
         )
         List(selection: Binding(
@@ -165,13 +174,6 @@ struct SidebarView: View {
                     }
                 } header: {
                     GroupHeader(group: group)
-                }
-            }
-            if !bridge.roamPeers.isEmpty {
-                Section("Peers") {
-                    ForEach(bridge.roamPeers) { peer in
-                        PeerRow(peer: peer)
-                    }
                 }
             }
         }
@@ -214,6 +216,14 @@ private struct GroupHeader: View {
     let group: SidebarGroup
 
     var body: some View {
+        if case .peer(let label) = group.kind {
+            PeerHeader(label: label, chatCount: group.sessions.count)
+        } else {
+            standardHeader
+        }
+    }
+
+    private var standardHeader: some View {
         Group {
             if case .project = group.kind {
                 // Projects are the sidebar's main structure, so their headers read as
@@ -247,8 +257,8 @@ private struct GroupHeader: View {
                 Button("New Dev Chat in \(project.name)") { bridge.newChat(mode: "dev", projectKey: project.key) }
             case .chats:
                 Button("New Chat") { bridge.newChat() }
-            case .peer(let label):
-                Button("New Chat on \(label)") { bridge.newChat(peer: label) }
+            case .peer:
+                EmptyView()   // PeerHeader owns its own menu
             }
         }
     }
@@ -329,61 +339,74 @@ struct SessionRow: View {
     }
 }
 
-/// A peer observed through `on_roam_peer_status` / `on_roam_sessions`. Its chats are in
-/// their own group above; this row is the connection itself — status, a new chat, and a
-/// way to close it.
-struct PeerRow: View {
+/// A roam peer's group header: the endpoint itself. Status comes from
+/// `on_roam_peer_status`; the chats underneath are the peer's own (`roam:<label>:…`).
+struct PeerHeader: View {
     @EnvironmentObject private var bridge: CoreBridge
-    let peer: PeerState
+    let label: String
+    let chatCount: Int
     @State private var showPinConfirm = false
     @State private var showForgetConfirm = false
 
-    private var pin: String { bridge.cardPin(for: peer.label) }
+    private var status: String {
+        bridge.roamPeers.first { $0.label == label }?.status ?? "not connected"
+    }
+    private var isReady: Bool { status.hasPrefix("ready") }
+    private var pin: String { bridge.cardPin(for: label) }
+
+    private var dotColor: Color {
+        if isReady { return .green }
+        if status.hasPrefix("error") || status.contains("giving up") { return .red }
+        if status.hasPrefix("connecting") { return .orange }
+        return .secondary
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(peer.status.hasPrefix("ready") ? Color.green
-                      : peer.status.hasPrefix("error") ? Color.red : Color.secondary)
-                .frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(peer.label).lineLimit(1)
-                Text("\(peer.status) · \(peer.sessionCount) chats")
+        HStack(spacing: 6) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .foregroundStyle(.tint)
+            Text(label)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Circle().fill(dotColor).frame(width: 7, height: 7).help(status)
+            if !isReady {
+                Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if !pin.isEmpty {
-                    // A fingerprint readout, not a secret: the core pins the card on every
-                    // dial and refuses a changed one until it is explicitly cleared here.
-                    Text("card pin \(pin.prefix(12))…")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
+                    .truncationMode(.tail)
+            }
+            Spacer()
+            if chatCount > 0 {
+                Text("\(chatCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
         }
+        .padding(.top, 6)
         .contextMenu {
-            Button("New Chat Here") { bridge.newChat(peer: peer.label) }
-                .disabled(!peer.status.hasPrefix("ready"))
-            if bridge.savedPeers[peer.label] != nil {
-                Button("Reconnect") { bridge.redialPeer(label: peer.label) }
+            Button("New Chat on \(label)") { bridge.newChat(peer: label) }
+                .disabled(!isReady)
+            Button("New Dev Chat on \(label)") { bridge.newChat(mode: "dev", peer: label) }
+                .disabled(!isReady)
+            Divider()
+            if bridge.savedPeers[label] != nil {
+                Button("Reconnect") { bridge.redialPeer(label: label) }
             }
-            Button("Disconnect Peer") { bridge.disconnectPeer(label: peer.label) }
+            Button("Disconnect") { bridge.disconnectPeer(label: label) }
             Divider()
             Button("Clear Card Pin…") { showPinConfirm = true }
                 .disabled(pin.isEmpty)
             Button("Forget Peer…", role: .destructive) { showForgetConfirm = true }
         }
-        .confirmationDialog("Forget \(peer.label)?", isPresented: $showForgetConfirm) {
-            Button("Forget", role: .destructive) { bridge.forgetPeer(label: peer.label) }
+        .confirmationDialog("Forget \(label)?", isPresented: $showForgetConfirm) {
+            Button("Forget", role: .destructive) { bridge.forgetPeer(label: label) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Disconnects and removes the saved card. Its chats stay on the host; add the card again to reach them.")
         }
-        .confirmationDialog("Forget the pinned card for \(peer.label)?", isPresented: $showPinConfirm) {
-            Button("Clear Pin", role: .destructive) {
-                bridge.clearPeerPin(label: peer.label)
-            }
+        .confirmationDialog("Forget the pinned card for \(label)?", isPresented: $showPinConfirm) {
+            Button("Clear Pin", role: .destructive) { bridge.clearPeerPin(label: label) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The next dial re-enrolls the card you paste. Verify the new card with the peer out of band first.")
