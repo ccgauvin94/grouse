@@ -492,6 +492,13 @@ struct State {
     merging: bool,
     merge_anchored: bool,
     merge_overlap: bool,
+    /// Client-only rows the server will never replay (advisor notes), each with the
+    /// id of the row it followed. `reset()` deliberately does NOT clear this: a rebuild
+    /// from the cache or a replay drops those rows, and the paint paths re-insert them
+    /// here (see `reinstate_client_rows`). Without it a note survives only until the
+    /// next repaint — which is what made the advisor's rows vanish while the model
+    /// still answered them.
+    client_rows: Vec<(String, Bubble)>,
     /// The session these rows belong to, stamped on `Reset` ops.
     session_id: String,
     /// Index of the OLDEST bubble the client currently holds. The store keeps
@@ -715,6 +722,44 @@ impl State {
         self.speak.reset();
         self.pending_thought = None;
         self.pending_echo.clear();
+        // `client_rows` deliberately survives: those rows exist nowhere else.
+    }
+
+    /// Put the client-only rows back after a rebuild (cache paint, replay merge,
+    /// provisional reset). Each one is re-inserted after the row it originally
+    /// followed — a server id, which the cache carries and a replay re-supplies —
+    /// so the reader still finds the note between the turn it is about and the
+    /// answer to it. Falls back to the end when that anchor is not in the store
+    /// (an older row the window no longer holds). Idempotent: a row already
+    /// present (the cache carried it) is left where it is.
+    fn reinstate_client_rows(&mut self) {
+        if self.client_rows.is_empty() {
+            return;
+        }
+        let rows = self.client_rows.clone();
+        for (after, bubble) in rows {
+            let uid = bubble_uid(&bubble);
+            if self.bubbles.iter().any(|b| bubble_uid(b) == uid) {
+                continue;
+            }
+            let at = if after.is_empty() {
+                None
+            } else {
+                self.bubbles
+                    .iter()
+                    .position(|b| bubble_anchor_id(b) == after)
+                    .map(|i| i + 1)
+            };
+            match at {
+                Some(i) => self.bubbles.insert(i, bubble),
+                None => self.bubbles.push(bubble),
+            }
+            // A reinstated row is history, not a stream: the next chunk opens a
+            // new bubble rather than appending into (or after) it.
+            self.stream_idx = None;
+        }
+        self.tool_by_id.clear();
+        index_bubbles(&mut self.tool_by_id, &self.bubbles);
     }
 
     /// Rebuild the echo queue from rows a cache supplied: a user row with a
@@ -944,6 +989,17 @@ fn bubble_owns(b: &Bubble, id: &str) -> bool {
     }
 }
 
+/// The id a REPLAY can re-supply for this bubble: the server's message id, or a tool
+/// call's id. Empty for a row the server never sent (an advisor note), which is why
+/// client-only rows are anchored to the row BEFORE them instead.
+fn bubble_anchor_id(b: &Bubble) -> String {
+    match b {
+        Bubble::Text { id, .. } => id.clone(),
+        Bubble::Tool(r, _) | Bubble::Chart(r) | Bubble::McpApp(r) => r.tool_call_id.clone(),
+        Bubble::ToolGroup(calls, _) => calls.last().map(|c| c.tool_call_id.clone()).unwrap_or_default(),
+    }
+}
+
 /// The stable RICH item id of a bubble (see [`Bubble::Text::uid`]).
 fn bubble_uid(b: &Bubble) -> String {
     match b {
@@ -1163,6 +1219,7 @@ impl TranscriptStore {
                 speak: SpeakStream::new(),
                 pending_thought: None,
                 pending_echo: VecDeque::new(),
+                client_rows: Vec::new(),
             }),
         }
     }
@@ -1570,6 +1627,15 @@ impl TranscriptStore {
             // A note lands after the reply it is about: close the open stream so the next
             // assistant chunk opens a NEW bubble instead of appending into the note.
             st.stream_idx = None;
+            // What the note followed, so a rebuild can put it back in the same place.
+            // The server never sees this row, so no replay can re-supply it.
+            let after = st
+                .bubbles
+                .iter()
+                .rev()
+                .find(|b| !matches!(b, Bubble::Text { role, .. } if role == "advisor"))
+                .map(bubble_anchor_id)
+                .unwrap_or_default();
             let uid = st.new_uid();
             let seq = st.new_seq();
             st.bubbles.push(Bubble::Text {
@@ -1587,6 +1653,14 @@ impl TranscriptStore {
             });
             st.trim();
             let idx = st.bubbles.len().saturating_sub(1);
+            // Remember it for the paint paths: this is the only copy of a row the
+            // server will never replay. Capped — a long dev chat raises notes every
+            // turn, and only the ones a reader can still scroll to matter.
+            let note = st.bubbles[idx].clone();
+            st.client_rows.push((after, note));
+            if st.client_rows.len() > 32 {
+                st.client_rows.remove(0);
+            }
             st.bubbles[idx].item()
         };
         self.emit_ops(vec![TranscriptOp::Upsert { item }]);
@@ -2663,7 +2737,7 @@ impl TranscriptStore {
     /// not duplicated. One rebuild at the END of the replay — never a per-row
     /// re-render, and never a full replay on the wire.
     pub fn end_merge(&self) -> bool {
-        let (gap, merged_session) = {
+        let (gap, merged, merged_session) = {
             let mut st = self.state.lock();
             let gap = st.merging && !st.merge_overlap;
             let merged = st.merging && st.merge_overlap;
@@ -2671,6 +2745,7 @@ impl TranscriptStore {
             st.merge_anchored = false;
             (
                 gap,
+                merged,
                 if merged {
                     st.session_id.clone()
                 } else {
@@ -2678,6 +2753,13 @@ impl TranscriptStore {
                 },
             )
         };
+        if merged {
+            // The merge truncated the painted suffix AT the anchor — which is exactly
+            // where a client-only row (an advisor note) sat, because the server cannot
+            // re-supply it. Put those back before the repaint, or the note disappears
+            // the moment the follow-up turn's own resync lands.
+            self.state.lock().reinstate_client_rows();
+        }
         if !merged_session.is_empty() {
             // The store was reconciled in place: repaint the window, since a
             // Reset alone would leave the client empty until some later event.
@@ -2789,6 +2871,11 @@ impl TranscriptStore {
             let st = &mut *st;
             st.tool_by_id.clear();
             index_bubbles(&mut st.tool_by_id, &st.bubbles);
+            // A note is not in the cache this paint came from unless it was saved with
+            // it, and a replay can never re-supply one — so a wholesale paint used to
+            // delete advice the reader had already been given. Re-insert them BEFORE the
+            // seq re-stamp below so their position is the one the store now holds.
+            st.reinstate_client_rows();
             // A wholesale paint re-stamps the order it just built: the client
             // clears on Reset, so these positions are what it inserts by. A
             // group is ONE bubble but N client rows, so each call consumes its
@@ -2917,6 +3004,10 @@ impl TranscriptStore {
                     });
                 }
             }
+            // Client-only rows go back before the window is computed, so the paint
+            // includes them (the flat path has no seq re-stamp; their stored seq is
+            // what the client already saw).
+            st.reinstate_client_rows();
             st.seed_next_uid();
             st.rebuild_pending_echo();
             st.provisional = provisional;
@@ -3517,6 +3608,64 @@ mod tests {
         );
         // No op was emitted for it either, so nothing repaints it on the client.
         let _ = evts;
+    }
+
+    #[test]
+    fn an_advisor_note_survives_a_repaint_from_a_cache_that_never_had_it() {
+        // The note is a CLIENT-only row: the server never saw it, so no cache paint and
+        // no replay can bring it back. It used to land in the store and then be deleted
+        // by the next repaint — the model had answered advice the reader never saw.
+        let (l, _evts) = listener();
+        let store = TranscriptStore::new(l);
+        store.append_chunk("user", "the ask", Some("u1"), false);
+        store.append_chunk("agent", "an answer", Some("m1"), false);
+        store.push_advisor_note("concern", "the guard is gone");
+
+        // What a turn-end cache holds: the server's rows only.
+        let cached: Vec<crate::Item> = store
+            .rich_transcript()
+            .into_iter()
+            .filter(|it| it.kind != crate::ItemKind::Advisor)
+            .collect();
+
+        store.replace_rich_for_merge(cached);
+        let texts: Vec<String> = store
+            .rich_transcript()
+            .iter()
+            .map(|it| it.text.clone())
+            .collect();
+        assert_eq!(texts, vec!["the ask", "an answer", "the guard is gone"], "{texts:?}");
+    }
+
+    #[test]
+    fn a_merge_anchor_does_not_swallow_an_advisor_note() {
+        // The merge truncates the painted cache at the first replayed row, and a note
+        // sits AFTER that row (it reviews the turn) — so the truncation took it with the
+        // stale suffix and the replay could not re-supply it. The follow-up turn's own
+        // resync is exactly this shape.
+        let (l, _evts) = listener();
+        let store = TranscriptStore::new(l);
+        store.append_chunk("user", "the ask", Some("u1"), false);
+        store.append_chunk("agent", "an answer", Some("m1"), false);
+        store.push_advisor_note("concern", "the guard is gone");
+        let cached = store.rich_transcript();
+        store.replace_rich_for_merge(cached);
+
+        // The replayed tail re-supplies the reply, then the follow-up's answer.
+        store.append_chunk("agent", "an answer", Some("m1"), false);
+        store.append_chunk("agent", "fixed it", Some("m2"), false);
+        assert!(!store.end_merge(), "the tail overlaps the painted cache");
+
+        let texts: Vec<String> = store
+            .rich_transcript()
+            .iter()
+            .map(|it| it.text.clone())
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["the ask", "an answer", "the guard is gone", "fixed it"],
+            "{texts:?}"
+        );
     }
 
     #[test]

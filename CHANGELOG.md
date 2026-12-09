@@ -6,6 +6,23 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — an advisor note no longer vanishes before it is read
+
+- **The notes are client-only rows, and every repaint used to delete them.** The
+  transcript cache is written when the turn ends — before the review that raises a
+  note — so no cache ever contained one. A reopen, a restart, or the resync the
+  follow-up turn itself triggers then repainted the store from that cache (or from
+  the server's history, which never holds a note), and the row was gone while the
+  model had already answered it. That is the "the advisor message arrives but does
+  not render" report: the advice was delivered, then silently erased.
+- **Two changes.** A note is written into the cache as soon as it is raised, with the
+  freshness stamp the turn end decided (a note landing later says nothing about
+  whether the server's rows moved). And the store now remembers each note with the id
+  of the row it followed, re-inserting it there after a cache paint or a replay merge
+  — so it stays between the turn it is about and the answer to it. Two store tests
+  pin both paths, and a full replay from the server still cannot resurrect an old
+  note, because the server never saw it.
+
 ### Changed — the phone no longer carries a permanent notification
 
 - **Android's ongoing "connected" notification is gone.** It came from a foreground

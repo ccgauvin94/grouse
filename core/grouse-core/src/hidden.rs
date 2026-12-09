@@ -630,6 +630,10 @@ rules, cwd={cwd}",
         for note in &wire {
             self.store_for(&key).push_advisor_note(&note.severity, &note.text);
         }
+        // …and into the cache, or the next repaint from cache is the last time the
+        // reader sees them: a note is not in the server's transcript and the turn-end
+        // save ran before this review. Freshness is left exactly as the turn decided.
+        self.save_cache_keeping_stamp(&key);
         // The listener event stays for clients that want the batch (and for the log); the notes
         // are also what the agent answers, in one follow-up turn of its own.
         self.inner.listener.on_advisor_report(key.clone(), wire.clone());

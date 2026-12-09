@@ -3894,6 +3894,29 @@ impl Core {
         self.save_cache_for_inner(session_id, false);
     }
 
+    /// Persist the rows WITHOUT touching freshness.
+    ///
+    /// A client-only row (an advisor note) exists nowhere else: the server never saw
+    /// it, so no replay can bring it back. The cache is written at turn end, which is
+    /// BEFORE the review that raises the note, so without this call no cache has ever
+    /// contained one — and the first repaint from cache (a reopen, a restart, a
+    /// resync merge) deletes it. The stamp stays exactly what the turn end decided:
+    /// a note landing later says nothing about whether the server's rows moved.
+    pub(crate) fn save_cache_keeping_stamp(&self, session_id: &str) {
+        let stamp = self
+            .inner
+            .cache
+            .load_transcript(session_id)
+            .map(|(_, stamp, _)| stamp)
+            .unwrap_or_default();
+        let store = self.store_for(session_id);
+        let items = store.rich_transcript();
+        let complete = !store.server_more();
+        self.inner
+            .cache
+            .save_transcript(session_id, &items, &stamp, complete);
+    }
+
     /// Persist the rows but refuse the current `updatedAt` stamp. Used when a
     /// remote edit landed during our turn: the rows are worth painting, but the
     /// cache must not claim to be current, or the remote rows would never load.
