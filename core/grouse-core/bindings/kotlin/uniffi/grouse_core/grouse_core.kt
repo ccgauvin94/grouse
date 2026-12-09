@@ -1125,6 +1125,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_roam_disconnect(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_roam_network_changed(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_roam_new_session(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_roam_new_session_in(
@@ -1499,6 +1501,8 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_core_roam_connect(`ptr`: Long,`card`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_roam_disconnect(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_roam_network_changed(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_roam_new_session(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1934,6 +1938,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_roam_disconnect() and 0xFFFF) != 23631) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_roam_network_changed() and 0xFFFF) != 38293) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_roam_new_session() and 0xFFFF) != 41163) {
@@ -3200,6 +3207,17 @@ public interface CoreInterface {
     fun `roamDisconnect`(`label`: kotlin.String)
     
     /**
+     * The device's network changed, or the app came back from the background
+     * (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
+     * Android cannot tell iroh itself, so without this a dial after a Wi-Fi /
+     * cellular switch or a freeze runs over dead paths until it times out — and
+     * ends every peer's re-dial backoff, so a dropped link dials again now. Never
+     * dials a peer that is connected, dialing or closed. Cheap and idempotent:
+     * call it on every network callback and every foreground return.
+     */
+    fun `roamNetworkChanged`()
+    
+    /**
      * Create a fresh session on a roam peer; the peer becomes the chat owner
      * until a Main session is opened. Uses the only known-good cwd, exactly
      * like `roam_open_session` (the remote goose has no default working dir).
@@ -4373,6 +4391,27 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         it,
         
         FfiConverterString.lower(`label`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The device's network changed, or the app came back from the background
+     * (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
+     * Android cannot tell iroh itself, so without this a dial after a Wi-Fi /
+     * cellular switch or a freeze runs over dead paths until it times out — and
+     * ends every peer's re-dial backoff, so a dropped link dials again now. Never
+     * dials a peer that is connected, dialing or closed. Cheap and idempotent:
+     * call it on every network callback and every foreground return.
+     */override fun `roamNetworkChanged`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_roam_network_changed(
+        it,
+        _status)
 }
     }
     
