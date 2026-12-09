@@ -409,15 +409,12 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     /// The core owns the pin store; this is a read-through cache for the peer row. A
     /// relaunch shows the pins again because `connect()` reads them from the core.
+    ///
+    /// NOT YET WIRED: `roam_card_pins` / `roam_card_pin_clear` are exported only through
+    /// the desktop C ABI (capi.rs), not `#[uniffi::export]`, so the Swift bindings lack
+    /// them. Until the core exports them, the peer row shows no pin and Clear is a no-op.
     func refreshPins() {
-        guard let core,
-              let data = core.roamCardPins().data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data),
-              let pins = object as? [String: String] else {
-            peerPins = [:]
-            return
-        }
-        peerPins = pins
+        peerPins = [:]
     }
 
     func cardPin(for label: String) -> String {
@@ -428,14 +425,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     /// that label; nothing is auto-enrolled by this client, so a stale card cannot be
     /// silently trusted again.
     func clearPeerPin(label: String) {
-        guard let core else { return }
-        do {
-            try core.roamCardPinClear(label: label)
-            status = "card pin cleared for \(label) — reconnect with the peer's card to re-enroll"
-            refreshPins()
-        } catch {
-            status = "couldn't clear the card pin for \(label): \(error.localizedDescription)"
-        }
+        status = "card pin clearing for \(label) isn't available in the macOS build yet (core does not export it via uniffi)"
     }
 
     // MARK: - Files
@@ -477,7 +467,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     func answerPermission(_ optionId: String?, for id: String) {
         guard let index = permissionPrompts.firstIndex(where: { $0.id == id }) else { return }
         let prompt = permissionPrompts.remove(at: index)
-        core?.respondPermission(requestId: prompt.request.toolCallId,
+        core?.respondPermission(toolCallId: prompt.request.toolCallId,
                                 outcome: optionId.map { .selected(optionId: $0) } ?? .cancelled)
     }
 
@@ -487,7 +477,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         let prompts = permissionPrompts
         permissionPrompts = []
         for prompt in prompts {
-            core?.respondPermission(requestId: prompt.request.toolCallId, outcome: .cancelled)
+            core?.respondPermission(toolCallId: prompt.request.toolCallId, outcome: .cancelled)
         }
     }
 
@@ -591,7 +581,20 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             // Every fresh Ready re-lists: the sidebar is the server's view of the world,
             // and this client keeps no copy of it.
             listSessions()
+            openLaunchSessionIfRequested()
         }
+    }
+
+    /// Debug hook: `GROUSE_OPEN_SESSION=<id>` opens that chat on the first Ready, so a
+    /// chat-open problem can be reproduced (and sampled) without clicking. Fires once.
+    private var launchSessionOpened = false
+    private func openLaunchSessionIfRequested() {
+        guard !launchSessionOpened,
+              let id = ProcessInfo.processInfo.environment["GROUSE_OPEN_SESSION"],
+              !id.isEmpty else { return }
+        launchSessionOpened = true
+        NSLog("grouse: GROUSE_OPEN_SESSION opening %@", id)
+        open(sessionId: id)
     }
 
     func handleSessions(_ list: [SessionSummary]) {
@@ -658,7 +661,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             // A run id means the core has a live turn; the getter is the tie-breaker if
             // an end event crossed this start on the core thread.
             prompting = core?.turnInFlight(sessionId: sessionId)
-                ?? !activeRuns[sessionId].isEmpty
+                ?? !(activeRuns[sessionId] ?? "").isEmpty
         }
     }
 

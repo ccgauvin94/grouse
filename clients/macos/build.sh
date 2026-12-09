@@ -45,6 +45,10 @@ for arg in "$@"; do
     esac
 done
 
+# Match Package.swift's `.macOS(.v14)`; without this the Rust/C objects target the build
+# machine's OS version and the linker warns (and the app would not run on older macOS).
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
 HOST_TARGET="$([[ "$(uname -m)" == "arm64" ]] && echo aarch64-apple-darwin || echo x86_64-apple-darwin)"
 
 # swift/uniffi are prerequisites, checked before any long Rust build.
@@ -100,8 +104,10 @@ BINDGEN_INPUT="$CORE_DIR/target/$HOST_TARGET/debug/libgrouse_core.dylib"
 
 echo "== uniffi: Swift sources + C headers =="
 mkdir -p "$GEN_SWIFT" "$GEN_INCLUDE"
-"$UNIFFI_BINDGEN" --swift-sources --headers \
-    "$BINDGEN_INPUT" "$GEN_SWIFT"
+# Library-mode bindgen runs `cargo metadata` in the current directory and has no
+# --manifest-path, so it must run from inside the workspace.
+(cd "$CORE_DIR" && "$UNIFFI_BINDGEN" --swift-sources --headers \
+    "$BINDGEN_INPUT" "$GEN_SWIFT")
 # bindgen writes .swift AND the two FFI headers into one directory; the headers belong in
 # the C target's include/ (that is where SwiftPM looks for a C target's module).
 # bindgen writes the Swift AND the C headers into one directory: the headers have to move

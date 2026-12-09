@@ -1,4 +1,5 @@
 import SwiftUI
+import GrouseCore
 
 /// The app. One window, one connection, one chat on screen — the same shape as the KDE
 /// client, because the core is the same and the surfaces map one-to-one.
@@ -32,50 +33,59 @@ struct RootView: View {
     var body: some View {
         if !bridge.connected {
             ConnectView()
+                .task {
+                    // Debug hook (see CoreBridge.openLaunchSessionIfRequested): with
+                    // GROUSE_OPEN_SESSION set, connect with the saved settings at launch.
+                    if ProcessInfo.processInfo.environment["GROUSE_OPEN_SESSION"] != nil {
+                        bridge.connect()
+                    }
+                }
         } else {
-            NavigationSplitView {
-                SidebarView()
-                    .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
-            } detail: {
-                if bridge.currentSessionId.isEmpty {
-                    EmptyChatView()
-                } else {
-                    ChatView(chat: bridge.chat)
-                }
-            }
-            // ONE presented sheet over two QUEUES: a second request appends instead of
-            // replacing the first, and answering by id reveals the next one. SwiftUI only
-            // presents one sheet per hierarchy reliably, so the form queue follows the
-            // approval queue rather than stacking a second `.sheet` modifier. Dismissing
-            // without choosing denies/cancels every parked responder instead of stranding
-            // a wire that is waiting for an answer.
-            .sheet(isPresented: Binding(
-                get: { !bridge.permissionPrompts.isEmpty || !bridge.formPrompts.isEmpty },
-                set: { presented in
-                    if !presented {
-                        bridge.denyAllPermissions()
-                        bridge.cancelAllForms()
+            // The status bar is a sibling BELOW the split view, not a safeAreaInset on it:
+            // on macOS an inset on a NavigationSplitView does not reliably reach the detail
+            // column, so the chat's composer was drawn underneath the status bar.
+            VStack(spacing: 0) {
+                NavigationSplitView {
+                    SidebarView()
+                        .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 360)
+                } detail: {
+                    if bridge.currentSessionId.isEmpty {
+                        EmptyChatView()
+                    } else {
+                        ChatView(chat: bridge.chat)
                     }
                 }
-            )) {
-                if let prompt = bridge.activePermission {
-                    PermissionSheet(
-                        prompt: prompt,
-                        chatTitle: bridge.permissionSessionTitle(prompt.request),
-                        owner: bridge.permissionOwner(prompt.request),
-                        remaining: bridge.permissionPrompts.count
-                    ) { id, optionId in
-                        bridge.answerPermission(optionId, for: id)
+                // ONE presented sheet over two QUEUES: a second request appends instead of
+                // replacing the first, and answering by id reveals the next one. SwiftUI only
+                // presents one sheet per hierarchy reliably, so the form queue follows the
+                // approval queue rather than stacking a second `.sheet` modifier. Dismissing
+                // without choosing denies/cancels every parked responder instead of stranding
+                // a wire that is waiting for an answer.
+                .sheet(isPresented: Binding(
+                    get: { !bridge.permissionPrompts.isEmpty || !bridge.formPrompts.isEmpty },
+                    set: { presented in
+                        if !presented {
+                            bridge.denyAllPermissions()
+                            bridge.cancelAllForms()
+                        }
                     }
-                } else if let form = bridge.activeForm {
-                    ServerFormSheet(prompt: form) { id, action, values in
-                        bridge.answerForm(id, action: action, values: values)
+                )) {
+                    if let prompt = bridge.activePermission {
+                        PermissionSheet(
+                            prompt: prompt,
+                            chatTitle: bridge.permissionSessionTitle(prompt.request),
+                            owner: bridge.permissionOwner(prompt.request),
+                            remaining: bridge.permissionPrompts.count
+                        ) { id, optionId in
+                            bridge.answerPermission(optionId, for: id)
+                        }
+                    } else if let form = bridge.activeForm {
+                        ServerFormSheet(prompt: form) { action, values in
+                            bridge.answerForm(form.id, action: action, values: values)
+                        }
                     }
                 }
-            }
-            .safeAreaInset(edge: .bottom) {
-                // The connection line is a status bar, not chrome: it says what the wire is
-                // doing without taking a row from the conversation.
+                Divider()
                 StatusBar()
             }
         }

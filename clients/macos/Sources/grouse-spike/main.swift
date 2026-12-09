@@ -30,15 +30,17 @@ final class Buffer: CoreListener, @unchecked Sendable {
     private var _sessions: [SessionSummary] = []
     private var _rows: [String] = []
     private var _runEnds = 0
+    /// Op counts by kind since the open: the load the app's transcript model must absorb.
+    private var _opCounts: [String: Int] = [:]
     private var _failed: String?
     private var _usage: (used: Int64, size: Int64)?
-    private var _replay = (loaded: Int64, total: Int64, done: Bool)
-        = (0, 0, false)
+    private var _replay: (loaded: Int64, total: Int64, done: Bool) = (0, 0, false)
 
     var status: String { lock.lock(); defer { lock.unlock() }; return _status }
     var sessions: [SessionSummary] { lock.lock(); defer { lock.unlock() }; return _sessions }
     var rows: [String] { lock.lock(); defer { lock.unlock() }; return _rows }
     var runEnds: Int { lock.lock(); defer { lock.unlock() }; return _runEnds }
+    var opCounts: [String: Int] { lock.lock(); defer { lock.unlock() }; return _opCounts }
     var failure: String? { lock.lock(); defer { lock.unlock() }; return _failed }
     var usage: (used: Int64, size: Int64)? { lock.lock(); defer { lock.unlock() }; return _usage }
     var replay: (loaded: Int64, total: Int64, done: Bool) {
@@ -68,6 +70,16 @@ final class Buffer: CoreListener, @unchecked Sendable {
         // A CLI prints the SHAPE of the stream, not a transcript: this is the proof that
         // the item ops arrive and carry usable rows. The app builds bubbles from the same
         // ops (docs/TRANSCRIPT_MODEL.md).
+        let kind: String
+        switch op {
+        case .upsert: kind = "upsert"
+        case .appendText: kind = "appendText"
+        case .appendOutput: kind = "appendOutput"
+        case .remove: kind = "remove"
+        case .window: kind = "window"
+        case .reset: kind = "reset"
+        }
+        lock.lock(); _opCounts[kind, default: 0] += 1; lock.unlock()
         switch op {
         case .upsert(let item):
             lock.lock()
@@ -108,7 +120,7 @@ final class Buffer: CoreListener, @unchecked Sendable {
         // The CLI answers anything it is asked with "cancel": a smoke test must never
         // approve a tool call on the user's behalf.
         say("  permission requested: \(oneLine(request.title)) → cancelling")
-        core?.respondPermission(requestId: request.toolCallId, outcome: .cancelled)
+        core?.respondPermission(toolCallId: request.toolCallId, outcome: .cancelled)
     }
 
     /// Set after construction (the listener is needed to build the core).
@@ -207,14 +219,29 @@ for s in buffer.sessions.prefix(10) {
     say("  \(s.id)  [\(mode)]\(dev)  \(oneLine(s.title, cap: 60))  (\(s.messageCount) msgs)")
 }
 
-say("\n3. open the newest session and read its transcript")
-guard let target = buffer.sessions.first else { exit(1) }
+// GROUSE_SESSION picks a chat by id; the default is the newest one.
+let wanted = ProcessInfo.processInfo.environment["GROUSE_SESSION"] ?? ""
+say("\n3. open \(wanted.isEmpty ? "the newest session" : wanted) and read its transcript")
+guard let target = wanted.isEmpty ? buffer.sessions.first
+                                  : buffer.sessions.first(where: { $0.id == wanted }) else {
+    say("FAILED: no session \(wanted)")
+    exit(1)
+}
+let openedAt = Date()
 core.openSession(sessionId: target.id)
 // Either rows arrive (a replay) or the chat is genuinely empty; both are answers.
 _ = waitFor("transcript rows or a finished replay", seconds: 60, {
     !buffer.rows.isEmpty || buffer.replay.done
 })
-say("  rows: \(buffer.rows.count), replay \(buffer.replay.loaded)/\(buffer.replay.total)")
+// GROUSE_WATCH keeps listening after the first rows, so a background fill or a late paint
+// shows up in the op counts.
+if let watch = Double(ProcessInfo.processInfo.environment["GROUSE_WATCH"] ?? "") {
+    _ = waitFor("the watch period", seconds: watch, { false })
+}
+say("  rows: \(buffer.rows.count), replay \(buffer.replay.loaded)/\(buffer.replay.total)"
+    + String(format: ", %.1fs since open", Date().timeIntervalSince(openedAt)))
+say("  ops: " + buffer.opCounts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+    .joined(separator: " "))
 for row in buffer.rows.suffix(8) { say("    \(oneLine(row))") }
 if let usage = buffer.usage {
     say("  context: \(usage.used)/\(usage.size) tokens")
