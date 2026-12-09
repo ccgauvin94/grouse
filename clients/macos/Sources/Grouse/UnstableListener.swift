@@ -1,11 +1,11 @@
 import Foundation
 import GrouseCore
 
-/// The core's UNSTABLE-channel listener: recipe-parameter and elicitation forms.
+/// The core's UNSTABLE-channel listener: forms, provider inventory, context breakdown.
 ///
 /// `GrouseUnstable` is a separate uniffi object from `Core` (its callbacks come from the
 /// `_goose/unstable/*` shim), so it needs its own listener. Only the two form events are
-/// implemented; every other callback comes from `UnstableListenerDefaults`. As with
+/// implemented here; every other callback comes from `UnstableListenerDefaults`. As with
 /// `Listener`, the callbacks arrive on the core's runtime thread and are hopped onto the
 /// main queue, where the published prompts live. The bridge is held weakly: it owns this
 /// listener through `GrouseUnstable`, which it owns, so a strong capture would be a cycle.
@@ -51,5 +51,15 @@ final class UnstableListener: GrouseUnstableListener, @unchecked Sendable {
     func onElicitation(owner: SessionOwner, requestId: String, schema: String) {
         let text = Self.ownerText(owner)
         onMain { $0.handleElicitation(owner: text, requestId: requestId, schema: schema) }
+    }
+
+    /// goose's provider inventory, raw JSON (the model picker's configured filter).
+    func onProviders(providers: String) {
+        onMain { $0.handleProviders(json: providers) }
+    }
+
+    /// The server's context breakdown, raw JSON, for one session.
+    func onContextReport(sessionId: String, report: String) {
+        onMain { $0.handleContextReport(sessionId: sessionId, json: report) }
     }
 }

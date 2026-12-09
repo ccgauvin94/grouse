@@ -38,6 +38,12 @@ struct ChatView: View {
             following = true
         }
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                ModelPickerButton(store: bridge.configStore)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                PermissionModeMenu(store: bridge.configStore)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     bridge.cancel()
@@ -279,6 +285,8 @@ struct ComposerView: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            ContextRing(store: bridge.contextStore)
+                .padding(.bottom, 6)
             TextField(bridge.prompting ? "Queue a message…" : "Message Goose…",
                       text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)

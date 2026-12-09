@@ -32,6 +32,10 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     // The conversation on screen
     let chat = ChatModel()
+    /// Provider/model/effort/mode options and the configured-providers inventory.
+    let configStore = ConfigStore()
+    /// Context ring + breakdown for the chat on screen.
+    let contextStore = ContextStore()
 
     /// An open whose outcome is not known yet. The core paints a cached transcript
     /// BEFORE it asks the server to bind, so a paint is NOT proof of success: the
@@ -240,6 +244,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
                                   snapshot: chat.snapshot())
         currentSessionId = sessionId
         prompting = false          // a turn in another chat is not this chat's turn
+        contextStore.clear()       // usage and breakdown belong to the chat on screen
 
         // The unified list carries roam ids; the CORE says which wire owns each one.
         // `roamOpenSession` also accepts an already-prefixed id and routes it internally,
@@ -593,6 +598,12 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             // Every fresh Ready re-lists: the sidebar is the server's view of the world,
             // and this client keeps no copy of it.
             listSessions()
+            // The picker's provider filter needs goose's inventory; options themselves
+            // arrive on onConfig, and the snapshot covers an event that raced the attach.
+            // Unstable intents can block inside the core: never on the main thread
+            // (calling providersList here froze the app before the first chat opened).
+            if let unstable { coreQueue.async { unstable.providersList() } }
+            if let core { configStore.apply(core.config()) }
             openLaunchSessionIfRequested()
         }
     }
@@ -639,6 +650,25 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     func handleUsage(used: Int64, size: Int64, cost: Double) {
         contextUsed = used
         contextSize = size
+        contextStore.applyUsage(used: used, size: size)
+    }
+
+    /// The breakdown is an estimate the server builds on request (unstable channel).
+    func requestContextReport() {
+        guard !currentSessionId.isEmpty, let unstable else { return }
+        contextStore.markRequested()
+        let sessionId = currentSessionId
+        coreQueue.async { unstable.contextReport(sessionId: sessionId) }
+    }
+
+    func handleContextReport(sessionId: String, json: String) {
+        // A breakdown belongs to the chat on screen; a late answer for another is dropped.
+        guard sessionId == currentSessionId else { return }
+        contextStore.applyReport(json: json)
+    }
+
+    func handleProviders(json: String) {
+        configStore.applyProviders(json: json)
     }
 
     func handleRunEnded(sessionId: String, stopReason: String) {
@@ -833,9 +863,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     }
 
     func handleConfig(_ options: [ConfigOption]) {
-        // The provider/model pickers are phase 1.5; the options are kept out of the way
-        // rather than dropped, so adding them is a view, not a plumbing change.
-        _ = options
+        configStore.apply(options)
     }
 
     func handleCommands(_ list: [String]) {
