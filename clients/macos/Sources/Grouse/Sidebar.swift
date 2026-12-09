@@ -3,7 +3,10 @@ import SwiftUI
 
 // The sidebar, matching the desktop's main.qml / sessionlistmodel.cpp:
 //
-//   Projects (one collapsible group per project, by name) → Chats (unfiled) → peer groups.
+//   Projects (one collapsible group per project, by name) → roam peers → Chats (unfiled).
+//   A peer is ALWAYS a group, even with no chats: its header is the endpoint itself
+//   (status dot, actions), its rows are that peer's chats. Peers sit above Chats
+//   because Chats is long and a peer at the bottom was effectively invisible.
 //   Sessions newest first within a group. Archived rows stay in place, greyed.
 //
 // * Projects come from the unstable `sourcesList("project")` (the stable onProjects is
@@ -77,6 +80,7 @@ enum SidebarGrouping {
     static func groups(sessions: [SessionSummary],
                        projects: [ProjectInfo],
                        peerLabel: (String) -> String?,
+                       peers: [String],
                        filter: String) -> [SidebarGroup] {
         let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
         let visible = needle.isEmpty ? sessions : sessions.filter {
@@ -113,11 +117,15 @@ enum SidebarGrouping {
                 out.append(SidebarGroup(kind: .project(project), sessions: newestFirst(list)))
             }
         }
+        let peerLabels = Set(peers).union(byPeer.keys).sorted()
+        for label in peerLabels {
+            let list = byPeer[label] ?? []
+            if !list.isEmpty || needle.isEmpty {
+                out.append(SidebarGroup(kind: .peer(label), sessions: newestFirst(list)))
+            }
+        }
         if !chats.isEmpty || needle.isEmpty {
             out.append(SidebarGroup(kind: .chats, sessions: newestFirst(chats)))
-        }
-        for label in byPeer.keys.sorted() {
-            out.append(SidebarGroup(kind: .peer(label), sessions: newestFirst(byPeer[label] ?? [])))
         }
         return out
     }
@@ -149,6 +157,7 @@ struct SidebarView: View {
             sessions: bridge.sessions,
             projects: bridge.projectInfos,
             peerLabel: { bridge.peerLabel(for: $0) },
+            peers: bridge.roamPeers.map(\.label),
             filter: filter
         )
         List(selection: Binding(
@@ -165,13 +174,6 @@ struct SidebarView: View {
                     }
                 } header: {
                     GroupHeader(group: group)
-                }
-            }
-            if !bridge.roamPeers.isEmpty {
-                Section("Peers") {
-                    ForEach(bridge.roamPeers) { peer in
-                        PeerRow(peer: peer)
-                    }
                 }
             }
         }
@@ -214,6 +216,14 @@ private struct GroupHeader: View {
     let group: SidebarGroup
 
     var body: some View {
+        if case .peer(let label) = group.kind {
+            PeerHeader(label: label, chatCount: group.sessions.count)
+        } else {
+            standardHeader
+        }
+    }
+
+    private var standardHeader: some View {
         Group {
             if case .project = group.kind {
                 // Projects are the sidebar's main structure, so their headers read as
@@ -247,8 +257,8 @@ private struct GroupHeader: View {
                 Button("New Dev Chat in \(project.name)") { bridge.newChat(mode: "dev", projectKey: project.key) }
             case .chats:
                 Button("New Chat") { bridge.newChat() }
-            case .peer(let label):
-                Button("New Chat on \(label)") { bridge.newChat(peer: label) }
+            case .peer:
+                EmptyView()   // PeerHeader owns its own menu
             }
         }
     }
@@ -329,48 +339,74 @@ struct SessionRow: View {
     }
 }
 
-/// A peer observed through `on_roam_peer_status` / `on_roam_sessions`. Its chats are in
-/// their own group above; this row is the connection itself — status, a new chat, and a
-/// way to close it.
-struct PeerRow: View {
+/// A roam peer's group header: the endpoint itself. Status comes from
+/// `on_roam_peer_status`; the chats underneath are the peer's own (`roam:<label>:…`).
+struct PeerHeader: View {
     @EnvironmentObject private var bridge: CoreBridge
-    let peer: PeerState
+    let label: String
+    let chatCount: Int
     @State private var showPinConfirm = false
+    @State private var showForgetConfirm = false
 
-    private var pin: String { bridge.cardPin(for: peer.label) }
+    private var status: String {
+        bridge.roamPeers.first { $0.label == label }?.status ?? "not connected"
+    }
+    private var isReady: Bool { status.hasPrefix("ready") }
+    private var pin: String { bridge.cardPin(for: label) }
+
+    private var dotColor: Color {
+        if isReady { return .green }
+        if status.hasPrefix("error") || status.contains("giving up") { return .red }
+        if status.hasPrefix("connecting") { return .orange }
+        return .secondary
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(peer.status.hasPrefix("ready") ? Color.green
-                      : peer.status.hasPrefix("error") ? Color.red : Color.secondary)
-                .frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(peer.label).lineLimit(1)
-                Text("\(peer.status) · \(peer.sessionCount) chats")
+        HStack(spacing: 6) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .foregroundStyle(.tint)
+            Text(label)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            Circle().fill(dotColor).frame(width: 7, height: 7).help(status)
+            if !isReady {
+                Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if !pin.isEmpty {
-                    // A fingerprint readout, not a secret: the core pins the card on every
-                    // dial and refuses a changed one until it is explicitly cleared here.
-                    Text("card pin \(pin.prefix(12))…")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
+                    .truncationMode(.tail)
+            }
+            Spacer()
+            if chatCount > 0 {
+                Text("\(chatCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
         }
+        .padding(.top, 6)
         .contextMenu {
-            Button("New Chat Here") { bridge.newChat(peer: peer.label) }
+            Button("New Chat on \(label)") { bridge.newChat(peer: label) }
+                .disabled(!isReady)
+            Button("New Dev Chat on \(label)") { bridge.newChat(mode: "dev", peer: label) }
+                .disabled(!isReady)
+            Divider()
+            if bridge.savedPeers[label] != nil {
+                Button("Reconnect") { bridge.redialPeer(label: label) }
+            }
+            Button("Disconnect") { bridge.disconnectPeer(label: label) }
+            Divider()
             Button("Clear Card Pin…") { showPinConfirm = true }
                 .disabled(pin.isEmpty)
-            Button("Disconnect Peer") { bridge.disconnectPeer(label: peer.label) }
+            Button("Forget Peer…", role: .destructive) { showForgetConfirm = true }
         }
-        .confirmationDialog("Forget the pinned card for \(peer.label)?", isPresented: $showPinConfirm) {
-            Button("Clear Pin", role: .destructive) {
-                bridge.clearPeerPin(label: peer.label)
-            }
+        .confirmationDialog("Forget \(label)?", isPresented: $showForgetConfirm) {
+            Button("Forget", role: .destructive) { bridge.forgetPeer(label: label) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Disconnects and removes the saved card. Its chats stay on the host; add the card again to reach them.")
+        }
+        .confirmationDialog("Forget the pinned card for \(label)?", isPresented: $showPinConfirm) {
+            Button("Clear Pin", role: .destructive) { bridge.clearPeerPin(label: label) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The next dial re-enrolls the card you paste. Verify the new card with the peer out of band first.")
@@ -378,46 +414,80 @@ struct PeerRow: View {
     }
 }
 
-/// A connection card is a capability: paste it here, give the peer a label, and let the
-/// core own the card and the iroh identity from then on.
+/// Add a roam peer: paste the HOST's card and give it a label. The host must already
+/// have accepted THIS device's card (shown here to copy), or the dial is refused.
 struct PeerConnectSheet: View {
     @EnvironmentObject private var bridge: CoreBridge
     @Environment(\.dismiss) private var dismiss
     @State private var label = ""
     @State private var card = ""
+    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Connect to a roam peer").font(.headline)
+            DeviceCardBox()
+            Divider()
             TextField("Peer label (e.g. home)", text: $label)
             if !label.isEmpty && !CoreBridge.validPeerLabel(label) {
                 Text("A label cannot be padded, blank, or contain ':' — roam ids are roam:<label>:<id>.")
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            Text("Connection card from `goose serve --roam`")
+            Text("The host's connection card (goose+roam://…)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextEditor(text: $card)
                 .font(.caption.monospaced())
-                .frame(height: 110)
+                .frame(height: 90)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
-            if bridge.status.contains("peer") {
-                Text(bridge.status).font(.caption).foregroundStyle(.secondary)
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
             }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Connect") {
-                    bridge.connectPeer(label: label, card: card)
-                    dismiss()
+                    error = bridge.connectPeer(label: label, card: card)
+                    if error == nil { dismiss() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!CoreBridge.validPeerLabel(label)
-                          || card.trimmingCharacters(in: .whitespaces).isEmpty)
+                          || card.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(18)
-        .frame(width: 440)
+        .frame(width: 460)
+    }
+}
+
+/// This device's roam card with a copy button: what the host pastes into
+/// `roam peers accept` before this device can dial it.
+struct DeviceCardBox: View {
+    @State private var card: String?
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("This device's card — the host must accept it first (`roam peers accept`):")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(card ?? "Unavailable — the identity file could not be read or created.")
+                    .font(.caption.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(copied ? "Copied" : "Copy") {
+                    guard let card else { return }
+                    copyToPasteboard(card)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                }
+                .disabled(card == nil)
+            }
+        }
+        .onAppear { card = RoamIdentity.deviceCard() }
     }
 }

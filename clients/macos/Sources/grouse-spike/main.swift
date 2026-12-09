@@ -35,6 +35,29 @@ final class Buffer: CoreListener, @unchecked Sendable {
     private var _failed: String?
     private var _usage: (used: Int64, size: Int64)?
     private var _replay: (loaded: Int64, total: Int64, done: Bool) = (0, 0, false)
+    /// GROUSE_REOPEN: every event since `markPhase`, with ms since the mark.
+    private var _timeline: [String] = []
+    private var _phaseStart = Date()
+    private var _opened = false
+
+    func markPhase() {
+        lock.lock(); _timeline = []; _phaseStart = Date(); _opCounts = [:]; _opened = false; lock.unlock()
+    }
+    var timeline: [String] { lock.lock(); defer { lock.unlock() }; return _timeline }
+    var opened: Bool { lock.lock(); defer { lock.unlock() }; return _opened }
+    private func note(_ event: String) {
+        lock.lock()
+        let ms = Int(Date().timeIntervalSince(_phaseStart) * 1000)
+        // Collapse runs of upserts into one line so a 60-row paint reads as one event.
+        if event == "upsert", let last = _timeline.last, last.contains(" upsert×") {
+            let parts = last.components(separatedBy: " upsert×")
+            let n = (Int(parts[1]) ?? 1) + 1
+            _timeline[_timeline.count - 1] = "\(parts[0]) upsert×\(n)"
+        } else {
+            _timeline.append(String(format: "%6d ms  ", ms) + (event == "upsert" ? "upsert×1" : event))
+        }
+        lock.unlock()
+    }
 
     var status: String { lock.lock(); defer { lock.unlock() }; return _status }
     var sessions: [SessionSummary] { lock.lock(); defer { lock.unlock() }; return _sessions }
@@ -81,6 +104,10 @@ final class Buffer: CoreListener, @unchecked Sendable {
         }
         lock.lock(); _opCounts[kind, default: 0] += 1; lock.unlock()
         switch op {
+        case .window(let oldest, let hasOlder): note("window oldest=\(oldest.isEmpty ? "-" : oldest) hasOlder=\(hasOlder)")
+        default: note(kind)
+        }
+        switch op {
         case .upsert(let item):
             lock.lock()
             _rows.append("[\(item.kind)] \(oneLine(item.text))")
@@ -109,6 +136,12 @@ final class Buffer: CoreListener, @unchecked Sendable {
 
     func onReplayProgress(sessionId: String, loaded: Int64, total: Int64, done: Bool) {
         lock.lock(); _replay = (loaded, total, done); lock.unlock()
+        note("replayProgress \(loaded)/\(total) done=\(done)")
+    }
+
+    func onSessionOpened(sessionId: String) {
+        note("sessionOpened \(sessionId)")
+        lock.lock(); _opened = true; lock.unlock()
     }
 
     func onSessionOpenFailed(sessionId: String, message: String) {
@@ -161,6 +194,43 @@ guard !key.isEmpty else {
     exists INSIDE the goose container), GROUSE_CACHE=<dir>, --no-send.
     """.data(using: .utf8)! + Data("\n".utf8))
     exit(2)
+}
+
+
+/// Only `onSessionProbe` matters to the spike: the reopen mode compares the
+/// list's freshness fields with the server's own probe.
+final class ProbeListener: GrouseUnstableListener, @unchecked Sendable {
+    private let lock = NSLock()
+    private var probes: [String: (String, Int64)] = [:]
+    func probe(_ id: String) -> (String, Int64)? { lock.lock(); defer { lock.unlock() }; return probes[id] }
+    func forget(_ id: String) { lock.lock(); probes[id] = nil; lock.unlock() }
+    func onExport(data: String) {}
+    func onRecipeParams(owner: SessionOwner, requestId: String, parameters: String) {}
+    func onElicitation(owner: SessionOwner, requestId: String, schema: String) {}
+    func onCompactionStatus(message: String) {}
+    func onUsage(used: Int64, size: Int64, cost: Double) {}
+    func onMessageUsage(outputTokens: UInt64, elapsedMs: UInt64, timeToFirstTokenMs: UInt64, cost: Double) {}
+    func onAppResource(key: String, html: String) {}
+    func onRecipes(recipes: String) {}
+    func onSchedules(schedules: String) {}
+    func onProjects(projects: String) {}
+    func onSkills(skills: String) {}
+    func onTools(sessionId: String, tools: String) {}
+    func onExtensions(extensions: String) {}
+    func onSessionExtensions(sessionId: String, extensions: String) {}
+    func onExtensionCatalog(sessionId: String, extensions: String) {}
+    func onConfigValue(key: String, value: String) {}
+    func onSupportedModels(provider: String, models: String) {}
+    func onProviders(providers: String) {}
+    func onPeerProviders(peer: String, providers: String) {}
+    func onSessionProbe(sessionId: String, updatedAt: String, messageCount: Int64) {
+        lock.lock(); probes[sessionId] = (updatedAt, messageCount); lock.unlock()
+    }
+    func onContextReport(sessionId: String, report: String) {}
+    func onToolResult(text: String, isError: Bool) {}
+    func onDictationConfig(providers: String) {}
+    func onTranscript(text: String) {}
+    func onError(method: String, message: String) {}
 }
 
 // MARK: - Poll a pushed value
@@ -228,6 +298,7 @@ guard let target = wanted.isEmpty ? buffer.sessions.first
     exit(1)
 }
 let openedAt = Date()
+buffer.markPhase()
 core.openSession(sessionId: target.id)
 // Either rows arrive (a replay) or the chat is genuinely empty; both are answers.
 _ = waitFor("transcript rows or a finished replay", seconds: 60, {
@@ -243,8 +314,42 @@ say("  rows: \(buffer.rows.count), replay \(buffer.replay.loaded)/\(buffer.repla
 say("  ops: " + buffer.opCounts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
     .joined(separator: " "))
 for row in buffer.rows.suffix(8) { say("    \(oneLine(row))") }
+if ProcessInfo.processInfo.environment["GROUSE_REOPEN"] != nil {
+    for line in buffer.timeline { say("    \(line)") }
+}
 if let usage = buffer.usage {
     say("  context: \(usage.used)/\(usage.size) tokens")
+}
+
+// GROUSE_REOPEN=<other id>: switch to that chat, then back, and print what the core
+// sends for the RETURN — the "click off and back on" path a client should show
+// instantly, with no reset and no loading.
+if let other = ProcessInfo.processInfo.environment["GROUSE_REOPEN"], !other.isEmpty {
+    // Does an open (no prompt) move the server's updatedAt? The cache's freshness test
+    // compares against it, so a bump here makes every next open look stale.
+    let probeListener = ProbeListener()
+    let unstable = GrouseUnstable(listener: probeListener)
+    func fields(_ when: String) {
+        let row = buffer.sessions.first { $0.id == target.id }
+        probeListener.forget(target.id)
+        DispatchQueue.global().async { unstable.sessionInfo(sessionId: target.id) }
+        _ = waitFor("the probe", seconds: 10, { probeListener.probe(target.id) != nil })
+        let probe = probeListener.probe(target.id)
+        say("  \(when): list updatedAt=\(row?.updatedAt ?? "?") count=\(row?.messageCount ?? -1)"
+            + "   info updatedAt=\(probe?.0 ?? "?") count=\(probe?.1 ?? -1)")
+    }
+    fields("after open ")
+    core.listSessions()
+    _ = waitFor("a fresh list", seconds: 4, { false })
+    fields("after relist")
+    for (label, id) in [("away to \(other)", other), ("back to \(target.id)", target.id)] {
+        say("\n3b. switch \(label)")
+        buffer.markPhase()
+        core.openSession(sessionId: id)
+        _ = waitFor("the open answer", seconds: 30, { buffer.opened })
+        _ = waitFor("a quiet period", seconds: 4, { false })
+        for line in buffer.timeline { say("    \(line)") }
+    }
 }
 
 if noSend {

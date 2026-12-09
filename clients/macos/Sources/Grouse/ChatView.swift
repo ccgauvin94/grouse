@@ -92,7 +92,9 @@ struct ChatView: View {
 ///   (a row lands, a row grows, the viewport resizes) — one scroll is never enough.
 /// * Only the reader changes it: a user scroll turns it off while it happens, and when the
 ///   scroll SETTLES it becomes "is the view at the end". Programmatic scrolls never count.
-/// * Sending, opening a chat and a fresh paint pin. There is no read marker.
+/// * Sending, opening a chat and that chat's FIRST paint pin. A later paint of the same chat
+///   (a catch-up the core repainted, a merge gap, a reload) pins only a reader who was
+///   already following: forcing it yanked anyone who had scrolled up. There is no read marker.
 /// * Near the top, older history is requested; the page lands as one prepend and the view
 ///   is re-anchored on the id that was on top, never an index.
 /// * Re-pins are coalesced to one per run-loop turn and capped per second: a layout that
@@ -108,6 +110,8 @@ struct TranscriptView: View {
     @State private var pinScheduled = false
     @State private var pinWindowStart = Date.distantPast
     @State private var pinsInWindow = 0
+    /// The chat whose first paint has landed. A paint for any other chat is an open.
+    @State private var paintedSession = ""
 
     private static let endSlack: CGFloat = 24
     private static let loadOlderThreshold: CGFloat = 160
@@ -167,8 +171,11 @@ struct TranscriptView: View {
         }
         .onChange(of: chat.rows.count) { _, _ in if following { requestPin() } }
         .onChange(of: chat.paintCount) { _, _ in
-            following = true
-            requestPin()
+            if paintedSession != bridge.currentSessionId {
+                paintedSession = bridge.currentSessionId
+                following = true
+            }
+            if following { requestPin() }
         }
         .onChange(of: chat.prependAnchorId) { _, anchor in
             if following {
