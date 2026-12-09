@@ -204,7 +204,8 @@ keep them when extending the core.
   bursts and re-probe via `_goose/unstable/session/info` rather than full resync.
 - **A cached transcript is trusted only when it is *settled*.** A store saved
   while a turn is in flight (or after it ended in error because the wire dropped
-  mid-stream) is written with an empty `updatedAt`, so it can never suppress the
+  mid-stream) is written with an empty freshness stamp (the file's `updatedAt`
+  field, which holds `messages:<n>`, not a time), so it can never suppress the
   replay that would complete it; a settled-but-stale cache merges a bounded tail,
   an incomplete one repaints provisionally behind a tail big enough to replace
   what it painted. A session with a **turn in flight** is the exception: nothing
@@ -215,7 +216,9 @@ keep them when extending the core.
   freshness decide (so an unchanged chat reloads nothing, and a dropped turn —
   whose cache carries an empty stamp — still replays), `Full` deletes the cache
   and replays from the server. Either way the replay is ingested silently and
-  painted once, newest window first (grouse#18).
+  lands as the difference from what the client shows — nothing for an unchanged
+  chat, a full newest-window repaint only when it showed nothing (grouse#18;
+  `core/CONTRACT.md` §3.2).
 - **Loading is recent-first and paged, and that is the default path.** Every
   `session/load` carries `_meta.replayTail` (1 for a settled fresh cache, 100 for
   a stale-cache merge, **80** when there is nothing to paint — it used to be
