@@ -6,6 +6,35 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a reopened chat no longer gains a second copy of a message
+
+- **An unchanged chat is not re-fetched behind your back.** An open whose cache
+  is current asks the server for one message, and the server answers with how
+  many it left out. The core read that count as history the device lacked, so
+  every unchanged chat was marked "more on the server" and re-downloaded in the
+  background on every open. A cache that already reaches the start of the
+  conversation now owes nothing.
+- **A message sent from this device is not added a second time.** That
+  background fetch dropped rows the chat already held by comparing row ids, and
+  a prompt sent from this device is held under a local id until the server names
+  it — so the server's copy went in as a new row at the top of the chat. The
+  comparison now covers the server's id, every call in a run of tool calls, and
+  an unnamed prompt's text.
+- **Caches that already hold a duplicate are dropped** (transcript cache v9);
+  each chat reloads once.
+- **A cached chat paints before its folder is looked up.** A chat this process
+  had not been told the folder of (one it created) waited a `session/info`
+  round trip before its first row, about 0.75 s on a good link.
+- The turn log records every main-wire open (`open <id>: plan(...) -> ask(...)`),
+  as it already did for a peer's.
+
+### Changed — Android: going back to a recent chat shows it at once
+
+- The rows of the six chats most recently left stay in memory with their list
+  keys. Going back to one puts them on screen in the same step as the tap, and
+  the core's paint that follows replaces each row with an equal one, so nothing
+  is cleared, re-keyed or redrawn when the chat has not changed.
+
 ### Fixed — a model change survives a roam blip instead of alarming
 
 - **A config pick is now queued per chat, and re-sent when that chat's link

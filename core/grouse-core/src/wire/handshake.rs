@@ -288,6 +288,14 @@ impl Conn {
             )
             .await
         };
+        // The record an "it reloaded" report needs (the peer path writes the same
+        // line in `session::load_with_plan`): what the paint believed, and what
+        // survived the server's count.
+        self.inner.host.note(format!(
+            "open {replay_key}: plan(suppress={suppress_replay}, merge={merge_replay}, keep={bind_only}) \
+             -> ask(suppress={}, merge={}, tail={})",
+            ask.suppress, ask.merge, ask.tail
+        ));
         let (suppress_replay, merge_replay) = (ask.suppress, ask.merge);
         self.inner
             .suppress_replay

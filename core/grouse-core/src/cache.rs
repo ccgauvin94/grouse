@@ -59,7 +59,12 @@ use crate::{Item, SessionSummary};
 /// text-matching adoption that duplicated recent prompts at the bottom of the
 /// chat. Reading a v7 file returns `None` so the next open replays and rewrites
 /// it with ids.
-pub const TRANSCRIPT_CACHE_VERSION: u64 = 8;
+///
+/// v9 (2026-12-09): a v8 cache can hold a message twice. The background fill
+/// spliced the server's copy of a row in front of the chat whenever the store
+/// held that row under another name (a prompt sent from this client), and a
+/// current stamp then kept the duplicate forever. Those files are dropped.
+pub const TRANSCRIPT_CACHE_VERSION: u64 = 9;
 
 /// The on-disk transcript file, as its own types: save and load each cost ONE
 /// pass, with no intermediate `Value` tree to walk or copy.

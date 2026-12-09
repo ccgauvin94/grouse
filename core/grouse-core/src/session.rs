@@ -469,6 +469,7 @@ mod tests {
         listed: StdMutex<String>,
         stamps: StdMutex<Vec<String>>,
         events: StdMutex<Vec<String>>,
+        backlogs: StdMutex<Vec<usize>>,
     }
 
     impl TestHost {
@@ -478,6 +479,7 @@ mod tests {
                 listed: StdMutex::new(freshness_token(3)),
                 stamps: StdMutex::new(Vec::new()),
                 events: StdMutex::new(Vec::new()),
+                backlogs: StdMutex::new(Vec::new()),
             })
         }
     }
@@ -512,7 +514,9 @@ mod tests {
         fn paging(&self, _key: &str) -> bool {
             false
         }
-        fn replay_backlog(&self, _key: &str, _skipped: usize, _tail: usize) {}
+        fn replay_backlog(&self, _key: &str, skipped: usize, _tail: usize) {
+            self.backlogs.lock().unwrap().push(skipped);
+        }
         fn accepts_chat(&self, _key: &str) -> bool {
             true
         }
@@ -610,6 +614,67 @@ mod tests {
         store.append_chunk("agent", "older answer", Some("m2"), false);
         store.append_chunk("agent", "newest from us", Some("m3"), false);
         store.rich_transcript()
+    }
+
+    /// A server that agrees the cache is current (3 messages) and, asked for a
+    /// one-message tail, reports the other two as skipped.
+    struct CurrentServer;
+    impl ChatEndpoint for CurrentServer {
+        fn request(&self, method: &str, _params: Value) -> BoxFuture<'static, Result<Value, AcpError>> {
+            if method == "_goose/unstable/session/info" {
+                return Box::pin(async { Ok(json!({ "session": { "_meta": { "messageCount": 3 } } })) });
+            }
+            assert_eq!(method, "session/load");
+            Box::pin(async { Ok(json!({ "_meta": { "replaySkipped": 2 } })) })
+        }
+        fn notify(&self, _m: &str, _p: Value) -> Result<(), AcpError> {
+            Ok(())
+        }
+        fn wire_id(&self, display: &str) -> String {
+            display.to_string()
+        }
+        fn accepts_prompt(&self) -> bool {
+            true
+        }
+        fn label(&self) -> Option<String> {
+            None
+        }
+    }
+
+    fn open_current(complete: bool) -> (Arc<crate::transcript::TranscriptStore>, Arc<TestHost>) {
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let painted = seed_painted(&store);
+        let host = TestHost::new(store.clone());
+        let plan = PaintPlan {
+            suppress: true,
+            merge: false,
+            keep: false,
+            tail: 1,
+            items: Some(painted),
+            complete,
+        };
+        crate::roam::runtime()
+            .block_on(load_with_plan(&CurrentServer, host.as_ref(), &store, "s1", "/w", &plan))
+            .expect("the load answered");
+        (store, host)
+    }
+
+    /// An unchanged chat whose cache holds the whole conversation owes nothing: the
+    /// "2 skipped" in the reply are rows the cache paint already shows. Reading it as
+    /// a backlog started a background re-fetch of every unchanged chat on every open.
+    #[test]
+    fn an_unchanged_complete_chat_has_no_backlog_to_fill() {
+        let (store, host) = open_current(true);
+        assert_eq!(host.backlogs.lock().unwrap().as_slice(), [0]);
+        assert!(!store.server_more(), "the cache reaches the origin");
+        assert_eq!(store.rich_transcript().len(), 3);
+    }
+
+    /// A cache that stops short of the origin still pages the rest in.
+    #[test]
+    fn an_unchanged_partial_chat_keeps_its_backlog() {
+        let (_store, host) = open_current(false);
+        assert_eq!(host.backlogs.lock().unwrap().as_slice(), [2]);
     }
 
     #[test]

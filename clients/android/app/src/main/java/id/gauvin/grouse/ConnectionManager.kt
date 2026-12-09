@@ -65,6 +65,8 @@ private const val OPEN_SPINNER_DELAY_MS = 300L
 /** Upper bound on holding a repaint's rows for its closing Window. The core sends
  *  Reset, rows, Window back to back; this only covers a Window that never comes. */
 private const val REPAINT_FLUSH_MS = 250L
+/** How many recently left chats keep their painted rows in memory (see [ConnectionManager.shelf]). */
+private const val SHELF_CHATS = 6
 
 /** The three drawer session categories. See ConnectionManager.sessionKind(). */
 enum class SessionKind { ASSISTANT, CHAT, CODE }
@@ -1954,11 +1956,14 @@ class ConnectionManager private constructor(context: Context) {
         // Switching chats re-points the turn state at the chat being opened; a
         // turn still running in the chat you left is neither steered nor cleared.
         resetTurnRouting(sessionId)
-        // Cleared, not kept: the chat being opened paints within milliseconds when it is
-        // cached (inside the same frame or the next), and a list still showing the chat you
-        // left would take a tap, a scroll position or a send meant for that one.
+        // The chat being left is cleared, not kept on screen: a list still showing it would
+        // take a tap, a scroll position or a send meant for that one. A chat seen recently
+        // is put back from memory in this same message (see [shelf]); any other paints
+        // within milliseconds from the core's cache.
+        shelveShownChat(sessionId)
         discardRepaint()
         messages.clear(); lastSessionId = sessionId; currentSession.value = sessionId
+        unshelve(sessionId)
 
         voiceChatChanged()
         resetContextUsage()
@@ -2076,6 +2081,7 @@ class ConnectionManager private constructor(context: Context) {
         // A fresh chat starts with an empty composer (see freshChatSeq: the draft is local to
         // the chat screen, and that screen's slot is reused when this replaces a live chat).
         freshChatSeq.value += 1
+        shelveShownChat(null)
         discardRepaint(); endOpenWait()
         messages.clear(); lastSessionId = null; currentSession.value = null; config.value = emptyList()
         voiceChatChanged()
@@ -3872,6 +3878,36 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     private val coreKeyToAppId = HashMap<String, Long>()
     /** The chat whose rows [coreKeyToAppId] maps (the last Reset's session). */
     private var keyMapOwner: String? = null
+    /** The rows a chat showed when it was left, with the list keys they were shown under. */
+    private class ShelvedChat(val rows: List<ChatMessage>, val keys: Map<String, Long>)
+    /** The chats most recently left. Going back to one puts its rows on screen in the SAME
+     *  main-thread message as the tap, under the SAME keys, so the list never shows empty and
+     *  the core's paint that follows lands on rows that are already there: when nothing
+     *  changed it replaces each row with an equal one and nothing on screen moves. Before
+     *  this, every return cleared the list, waited for the core's 60 rows to cross the
+     *  thread boundary, and rebuilt every row under a new key. Least recently used first. */
+    private val shelf = object : LinkedHashMap<String, ShelvedChat>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ShelvedChat>?): Boolean =
+            size > SHELF_CHATS
+    }
+
+    /** Keep the rows on screen for a later return to this chat. Only rows the core painted
+     *  for the chat being shown, and never a repaint that is half applied. */
+    private fun shelveShownChat(next: String?) {
+        val shown = currentSession.value ?: return
+        if (shown == next || shown != keyMapOwner || repaintRows != null || messages.isEmpty()) return
+        shelf[shown] = ShelvedChat(messages.toList(), HashMap(coreKeyToAppId))
+    }
+
+    /** Put a shelved chat's rows back, with its keys, ahead of the core's own paint. */
+    private fun unshelve(sessionId: String) {
+        val kept = shelf[sessionId] ?: return
+        coreKeyToAppId.clear()
+        coreKeyToAppId.putAll(kept.keys)
+        keyMapOwner = sessionId
+        messages.addAll(kept.rows)
+        noteApp("app: openSession $sessionId shown from memory (${kept.rows.size} rows)")
+    }
     /** A repaint's rows, collected from its Reset to its Window and applied in ONE main
      *  message, so no frame ever shows the cleared list between them. Null when no
      *  repaint is open. */

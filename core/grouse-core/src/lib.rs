@@ -1901,7 +1901,6 @@ impl Core {
         if let Some(conn) = self.inner.conn.lock().clone() {
             conn.prebind_session(&session_id);
         }
-        let cwd = self.resolve_cwd(&session_id);
         // ALWAYS paint the cached transcript instantly — never clear it and wait
         // on the wire. Three cases:
         //  - a SETTLED, fresh cache is authoritative: suppress the replay;
@@ -1935,6 +1934,11 @@ impl Core {
         // not an open the UI should treat as settled, on either wire.
         let bind_only = paint.keep;
         crate::session::apply_paint(&store, &paint);
+        // AFTER the paint: a chat whose folder this process has not been told
+        // (one it created itself, before the next relist) costs a `session/info`
+        // round trip here, and the cached rows used to wait behind it — 0.75 s
+        // on a good link before the first row of a chat that was fully cached.
+        let cwd = self.resolve_cwd(&session_id);
         let config = self.inner.state.lock().last_config.clone();
         let gen = self.inner.state.lock().conn_gen;
         let Some(config) = config else {
