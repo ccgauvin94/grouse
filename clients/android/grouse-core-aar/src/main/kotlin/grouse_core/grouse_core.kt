@@ -1985,7 +1985,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_set_assistant_stack() and 0xFFFF) != 58128) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_set_config_option() and 0xFFFF) != 58160) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_set_config_option() and 0xFFFF) != 21503) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_set_features() and 0xFFFF) != 16585) {
@@ -3317,7 +3317,8 @@ public interface CoreInterface {
     fun `setAssistantStack`(`enabled`: kotlin.Boolean)
     
     /**
-     * `session/set_config_option`; queues until ready (CONTRACT §4).
+     * `session/set_config_option`; queues for that chat until its owner can
+     * take it (CONTRACT §4) — the same rule prompts already follow.
      */
     fun `setConfigOption`(`configId`: kotlin.String, `value`: kotlin.String)
     
@@ -4684,7 +4685,8 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
     
     /**
-     * `session/set_config_option`; queues until ready (CONTRACT §4).
+     * `session/set_config_option`; queues for that chat until its owner can
+     * take it (CONTRACT §4) — the same rule prompts already follow.
      */override fun `setConfigOption`(`configId`: kotlin.String, `value`: kotlin.String)
         = 
     callWithHandle {
