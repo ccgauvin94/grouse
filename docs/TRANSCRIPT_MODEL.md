@@ -501,10 +501,17 @@ items: [Item] }`. It is the source for
 - cold-start paint of the recent window, and
 - `load_older` when the cache reaches back far enough.
 
+**Freshness is a message count.** The file's `updatedAt` field holds the
+`session::freshness_token` (`messages:<n>`) the store was verified against, taken
+from `_meta.messageCount` in `session/list` or `_goose/unstable/session/info` —
+both report the same count, and it moves only when a message is persisted. The
+server's two `updatedAt`s cannot be used: the list's is the last-activity time,
+and `session/info`'s is the row's write time, which every `session/load` moves.
+
 **A cache is only trusted as a *settled* revision.** A transcript saved while a
 turn is in flight — or after it ended in error because the wire dropped
-mid-stream — is written with an EMPTY `updatedAt`, so it can never compare equal
-to the server's stamp and suppress the replay that would complete it. A
+mid-stream — is written with an EMPTY stamp, so it can never compare equal
+to the server's count and suppress the replay that would complete it. A
 settled-but-stale cache merges a bounded tail; an incomplete one takes a
 provisional paint and a replay big enough to replace what it painted.
 

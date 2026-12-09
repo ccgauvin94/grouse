@@ -277,8 +277,8 @@ mod tests {
             fn background(&self, _k: &str) {}
             fn endpoint_ready(&self, _l: Option<&str>) {}
             fn cache_session(&self, _k: &str) {}
-            fn session_stamp(&self, _k: &str, _u: &str) {}
-            fn listed_stamp(&self, _k: &str) -> String {
+            fn record_freshness(&self, _k: &str, _u: &str) {}
+            fn freshness(&self, _k: &str) -> String {
                 String::new()
             }
             fn is_incomplete(&self, _k: &str) -> bool {
@@ -430,8 +430,8 @@ mod tests {
             fn background(&self, _k: &str) {}
             fn endpoint_ready(&self, _l: Option<&str>) {}
             fn cache_session(&self, _k: &str) {}
-            fn session_stamp(&self, _k: &str, _u: &str) {}
-            fn listed_stamp(&self, _k: &str) -> String {
+            fn record_freshness(&self, _k: &str, _u: &str) {}
+            fn freshness(&self, _k: &str) -> String {
                 String::new()
             }
             fn is_incomplete(&self, _k: &str) -> bool {
@@ -586,7 +586,7 @@ mod tests {
         fn new(store: Arc<crate::transcript::TranscriptStore>) -> Arc<Self> {
             Arc::new(Self {
                 store,
-                listed: StdMutex::new("listed@t1".into()),
+                listed: StdMutex::new(freshness_token(3)),
                 stamps: StdMutex::new(Vec::new()),
                 events: StdMutex::new(Vec::new()),
                 incomplete: StdMutex::new(Vec::new()),
@@ -631,10 +631,10 @@ mod tests {
         fn background(&self, _key: &str) {}
         fn endpoint_ready(&self, _label: Option<&str>) {}
         fn cache_session(&self, _key: &str) {}
-        fn session_stamp(&self, _key: &str, updated: &str) {
+        fn record_freshness(&self, _key: &str, updated: &str) {
             self.stamps.lock().unwrap().push(updated.to_string());
         }
-        fn listed_stamp(&self, _key: &str) -> String {
+        fn freshness(&self, _key: &str) -> String {
             self.listed.lock().unwrap().clone()
         }
         fn is_incomplete(&self, _key: &str) -> bool {
@@ -675,7 +675,10 @@ mod tests {
             params: Value,
         ) -> BoxFuture<'static, Result<Value, AcpError>> {
             if method == "_goose/unstable/session/info" {
-                return Box::pin(async { Ok(json!({ "session": { "updatedAt": "listed@t2" } })) });
+                // Another client added a message since the cache was stamped.
+                return Box::pin(async {
+                    Ok(json!({ "session": { "updatedAt": "t2", "_meta": { "messageCount": 4 } } }))
+                });
             }
             assert_eq!(method, "session/load");
             self.tails.lock().unwrap().push(
@@ -757,8 +760,8 @@ mod tests {
         );
         assert_eq!(
             host.stamps.lock().unwrap().as_slice(),
-            ["listed@t2"],
-            "the server's stamp must replace the stale baseline"
+            ["messages:4"],
+            "the server's count must replace the stale baseline"
         );
         assert_eq!(
             shape(&store.rich_transcript()),
@@ -805,7 +808,7 @@ mod tests {
                     *self.rows_at_probe.lock().unwrap() =
                         Some(self.store.rich_transcript().len());
                     return Box::pin(async {
-                        Ok(json!({ "session": { "updatedAt": "listed@t1" } }))
+                        Ok(json!({ "session": { "updatedAt": "t1", "_meta": { "messageCount": 3 } } }))
                     });
                 }
                 assert_eq!(method, "session/load");

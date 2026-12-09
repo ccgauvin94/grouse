@@ -1016,7 +1016,7 @@ struct CoreState {
     /// Per-session cwd from `session/list` — resume-cwd resolution (never guess).
     session_cwds: HashMap<String, String>,
     /// Per-session `updatedAt` — drives cache freshness + the touched sidebar.
-    session_updated_at: HashMap<String, String>,
+    session_freshness: HashMap<String, String>,
     config: Vec<ConfigOption>,
     /// The server the connection (and reconnects) use.
     last_config: Option<ServerConfig>,
@@ -1449,8 +1449,8 @@ impl Core {
         let _ = core.inner.self_ref.set(Arc::downgrade(&core));
         // Seed the session directory from cache: the drawer renders the
         // names immediately (before the first session/list round trip), the
-        // updatedAt table makes a cold-start resume's freshness check match
-        // the transcript cache stamp, and the cwds resolve without a probe.
+        // freshness table makes a cold-start resume's check match the
+        // transcript cache stamp, and the cwds resolve without a probe.
         if let Some((sessions, cwds)) = core.inner.cache.load_directory() {
             {
                 let mut state = core.inner.state.lock();
@@ -1458,10 +1458,9 @@ impl Core {
                     state.session_cwds.insert(sid.clone(), cwd.clone());
                 }
                 for s in &sessions {
-                    if !s.updated_at.is_empty() {
-                        state
-                            .session_updated_at
-                            .insert(s.id.clone(), s.updated_at.clone());
+                    let token = crate::session::freshness_token(s.message_count);
+                    if !token.is_empty() {
+                        state.session_freshness.insert(s.id.clone(), token);
                     }
                 }
             }
@@ -3253,7 +3252,7 @@ impl Core {
             let state = self.inner.state.lock();
             (
                 state
-                    .session_updated_at
+                    .session_freshness
                     .get(session_id)
                     .cloned()
                     .unwrap_or_default(),
@@ -3909,18 +3908,20 @@ impl Core {
         // (docs/TRANSCRIPT_MODEL.md, "Windows"). Bounded replay + background
         // fill is exactly when that happens.
         let complete = !store.server_more();
-        let (incomplete, updated_at) = {
+        let (incomplete, freshness) = {
             let state = self.inner.state.lock();
             (
                 state.incomplete.contains(session_id),
                 state
-                    .session_updated_at
+                    .session_freshness
                     .get(session_id)
                     .cloned()
                     .unwrap_or_default(),
             )
         };
-        let stamp = if unstamped || incomplete { "" } else { &updated_at };
+        // The stamp is the freshness token (a message count) the store was
+        // last verified against; empty means "not settled, never trust it".
+        let stamp = if unstamped || incomplete { "" } else { &freshness };
         self.inner
             .cache
             .save_transcript(session_id, &items, stamp, complete);
@@ -3948,10 +3949,8 @@ impl Core {
             .into_iter()
             .filter(|(sid, _)| !sid.starts_with(crate::session::ROAM_PREFIX))
             .collect();
-        let updated: Vec<_> = updated
-            .into_iter()
-            .filter(|(sid, _)| !sid.starts_with(crate::session::ROAM_PREFIX))
-            .collect();
+        // `updated` (the list's `updatedAt`s) is only scanned for rejected ids:
+        // it is display data, not the freshness baseline (the count is).
         if let Some(first) = rejected.first() {
             for sid in &rejected {
                 eprintln!("grouse-core: ignored roam-namespaced id {sid} in main session/list");
@@ -4000,8 +3999,13 @@ impl Core {
             for (sid, cwd) in cwds.clone() {
                 state.session_cwds.insert(sid, cwd);
             }
-            for (sid, updated_at) in updated {
-                state.session_updated_at.insert(sid, updated_at);
+            // The freshness baseline is the message count, never `updatedAt`
+            // (see `session::freshness_token`).
+            for session in &sessions {
+                let token = crate::session::freshness_token(session.message_count);
+                if !token.is_empty() {
+                    state.session_freshness.insert(session.id.clone(), token);
+                }
             }
         }
         // The drawer's names + cwds persist so a cold start renders them
@@ -4205,14 +4209,11 @@ impl Core {
     /// the ACTIVE session (another client bumped it); other sessions just
     /// refresh the sidebar list.
     fn on_session_touched(&self, session_id: String, title: String, updated_at: String) {
-        {
-            let mut state = self.inner.state.lock();
-            if !updated_at.is_empty() {
-                state
-                    .session_updated_at
-                    .insert(session_id.clone(), updated_at.clone());
-            }
-        }
+        // The touch's `updatedAt` is NOT a freshness baseline: it is the write
+        // time that every `session/load` moves (see `session::freshness_token`).
+        // A real change is caught by the count instead — the relist below (a
+        // background chat), the resync probe (the chat on screen), or the open's
+        // own `session/info` verification.
         self.inner
             .listener
             .on_session_touched(session_id.clone(), title, updated_at);
@@ -5138,11 +5139,11 @@ impl crate::session::DispatchHost for Core {
     fn clear_incomplete(&self, key: &str) {
         self.inner.state.lock().incomplete.remove(key);
     }
-    fn listed_stamp(&self, key: &str) -> String {
+    fn freshness(&self, key: &str) -> String {
         self.inner
             .state
             .lock()
-            .session_updated_at
+            .session_freshness
             .get(key)
             .cloned()
             .unwrap_or_default()
@@ -5158,13 +5159,13 @@ impl crate::session::DispatchHost for Core {
             .insert(key.to_string(), mode.to_string());
     }
 
-    fn session_stamp(&self, key: &str, updated_at: &str) {
-        if !updated_at.is_empty() {
+    fn record_freshness(&self, key: &str, token: &str) {
+        if !token.is_empty() {
             self.inner
                 .state
                 .lock()
-                .session_updated_at
-                .insert(key.to_string(), updated_at.to_string());
+                .session_freshness
+                .insert(key.to_string(), token.to_string());
         }
     }
     fn tool_run(&self, key: &str, run_id: &str) {
@@ -6265,7 +6266,7 @@ mod tests {
         assert_eq!(ids, vec!["s1".to_string()]);
         let state = core.inner.state.lock();
         assert!(!state.session_cwds.contains_key("roam:home:nas:s1"));
-        assert!(!state.session_updated_at.contains_key("roam:home:nas:s1"));
+        assert!(!state.session_freshness.contains_key("roam:home:nas:s1"));
         assert_eq!(state.session_modes.get("s1").map(String::as_str), Some("dev"));
         drop(state);
 

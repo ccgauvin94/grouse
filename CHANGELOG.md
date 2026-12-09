@@ -6,6 +6,24 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — switching back to an unchanged chat no longer re-fetches it
+
+- **The cache is judged current by message count, not `updatedAt`.** The server
+  has two `updatedAt`s: `session/list` reports when the chat was last active, and
+  `session/info` reports when its row was last written — which every open moves.
+  The cache was stamped from one and compared with the other, so it was never
+  current: every open, even a switch back to a chat left seconds earlier, merged
+  a 100-message tail and repainted. Both replies carry the same
+  `_meta.messageCount`, and it moves only when a message is saved, so the cache
+  is now stamped with that. Measured on goose.gauvin.id: a switch back to an
+  unchanged chat went from 1.37 s with three repaints to 0.53 s with one; a
+  restart paints a current cache in under a millisecond; a 2,110-message chat
+  whose cache used to trigger a 4.4 s whole-chat rebuild opened in 0.7 s once
+  re-stamped. Existing caches carry old timestamps and are treated as stale once,
+  then re-stamped; no cache-version bump.
+- **A chat another client wrote to is still caught.** The count moves, the open's
+  `session/info` check sees it, and the open merges the tail as before.
+
 ### Fixed — the roam open paints before it probes the peer
 
 - **A roam chat no longer waits on a freshness probe before it shows anything.**

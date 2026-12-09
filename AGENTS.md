@@ -496,8 +496,11 @@ change before tagging.
   `TranscriptStore` owns bubble shaping: chunks append into a bubble keyed by
   `(role, message_id)`; live output appends, the completion update replaces;
   replay chunks are gated by message id; consecutive tool calls collapse into a
-  group. `CacheStore` is dumb I/O keyed by display session id — freshness (via
-  `updatedAt`) is the caller's job (`session::plan_paint` / `Core::save_cache_for`).
+  group. `CacheStore` is dumb I/O keyed by display session id — freshness is the
+  caller's job (`session::plan_paint` / `Core::save_cache_for`), and it compares a
+  MESSAGE COUNT (`session::freshness_token`), never `updatedAt`: `session/list`'s
+  `updatedAt` and `session/info`'s are different clocks, and the second moves on
+  every `session/load`, so a cache stamped from one never matched the other.
   Protocol changes land in `session.rs` once, never once per transport.
 - **The C ABI (`capi.rs`) is a second, hand-written face of the same core**: every
   symbol is `#[no_mangle] extern "C"`, `catch_unwind`-wrapped, and passes records

@@ -410,6 +410,13 @@ pub(crate) struct FakeServer {
     /// The stamp returned by `_goose/unstable/session/info`; a case may set it
     /// equal to its listed stamp to exercise the fresh-cache fast path.
     pub(crate) info_stamp: Arc<Mutex<String>>,
+    /// The `_meta.messageCount` that probe reports — the cache-freshness token's
+    /// source. A case moves it to play "another client wrote to this chat".
+    pub(crate) info_count: Arc<Mutex<i64>>,
+    /// Extra `session/list` rows after the default one, so a case can list the
+    /// chats it opens (every real chat is listed before it is tapped, and the
+    /// list's `_meta.messageCount` is what a cold open's cache is stamped with).
+    pub(crate) extra_list_rows: Arc<Mutex<Vec<Value>>>,
     /// Every JSON-RPC frame the client sent, in arrival order.
     pub(crate) frames: Arc<Mutex<Vec<Value>>>,
     /// The `X-Secret-Key` upgrade header, if the handshake carried one.
@@ -489,6 +496,8 @@ impl FakeServer {
             drop_now: Arc::new(tokio::sync::Notify::new()),
             replay_alt_id: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             info_stamp: Arc::new(Mutex::new("2026-08-12T13:00:00.000Z".to_string())),
+            info_count: Arc::new(Mutex::new(3)),
+            extra_list_rows: Arc::new(Mutex::new(Vec::new())),
             push: Arc::new(Mutex::new(None)),
             tool_turn: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             last_prompt: Arc::new(Mutex::new(String::new())),
@@ -746,15 +755,15 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                         })
                     }
                 } else {
-                    json!({
-                        "sessions": [{
-                            "sessionId": "sess-e2e",
-                            "title": "E2E Chat",
-                            "updatedAt": "2026-08-12T00:00:00.000Z",
-                            "cwd": "/tmp",
-                            "_meta": { "messageCount": 1, "lastMessageSnippet": "hi from the list" }
-                        }]
-                    })
+                    let mut rows = vec![json!({
+                        "sessionId": "sess-e2e",
+                        "title": "E2E Chat",
+                        "updatedAt": "2026-08-12T00:00:00.000Z",
+                        "cwd": "/tmp",
+                        "_meta": { "messageCount": 1, "lastMessageSnippet": "hi from the list" }
+                    })];
+                    rows.extend(server.extra_list_rows.lock().iter().cloned());
+                    json!({ "sessions": rows })
                 }
             }
             "session/load" => {
@@ -990,7 +999,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 "sessionId": params.get("sessionId").cloned().unwrap_or(Value::Null),
                 "session": {
                     "updatedAt": server.info_stamp.lock().clone(),
-                    "_meta": { "messageCount": 3 }
+                    "_meta": { "messageCount": *server.info_count.lock() }
                 }
             }),
             // goose's real shape for a select set: the CURRENT list with the

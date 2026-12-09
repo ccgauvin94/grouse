@@ -70,10 +70,10 @@ pub(crate) trait DispatchHost: Send + Sync {
     fn note(&self, _line: String) {}
     /// Persist a session's store with the core's freshness/incomplete rule.
     fn cache_session(&self, key: &str);
-    /// Record a listed session's `updatedAt` (the cache-freshness baseline)
-    /// without emitting a touch event.
-    fn session_stamp(&self, key: &str, updated_at: &str);
-    /// The baseline [`DispatchHost::session_stamp`] last recorded for `key` —
+    /// Record a session's [`crate::session::freshness_token`] (the cache-freshness
+    /// baseline) without emitting a touch event.
+    fn record_freshness(&self, key: &str, token: &str);
+    /// The baseline [`DispatchHost::record_freshness`] last recorded for `key` —
     /// the exact value a cache is stamped WITH (`Core::save_cache_for`), so this
     /// is the only thing a paint plan may compare it against.
     ///
@@ -83,7 +83,7 @@ pub(crate) trait DispatchHost: Send + Sync {
     /// every single open replays [`REPLAY_TAIL`] messages — a chat that looks
     /// like it is re-downloaded on each switch. Empty means "unknown"; callers
     /// fall back to their own copy.
-    fn listed_stamp(&self, key: &str) -> String;
+    fn freshness(&self, key: &str) -> String;
     /// Whether `key`'s store is known to be truncated (a turn in flight, or one
     /// that ended in error), so a plan may not treat it as current or use it as
     /// a merge base. The peer used to pass a hard-coded `false` here.
@@ -271,9 +271,9 @@ impl DispatchHost for PrefixHost {
             host.cache_session(key);
         }
     }
-    fn session_stamp(&self, key: &str, updated_at: &str) {
+    fn record_freshness(&self, key: &str, updated_at: &str) {
         if let Some(host) = self.host() {
-            host.session_stamp(key, updated_at);
+            host.record_freshness(key, updated_at);
         }
     }
     fn session_mode(&self, key: &str, mode: &str) {
@@ -290,8 +290,8 @@ impl DispatchHost for PrefixHost {
     /// drift that made every roam open replay a tail) and treat an incomplete
     /// store as settled. A `DispatchHost` wrapper that forgets these two is
     /// invisible to the compiler, so the regression test lives next to the peer.
-    fn listed_stamp(&self, key: &str) -> String {
-        self.host().map(|host| host.listed_stamp(key)).unwrap_or_default()
+    fn freshness(&self, key: &str) -> String {
+        self.host().map(|host| host.freshness(key)).unwrap_or_default()
     }
     fn is_incomplete(&self, key: &str) -> bool {
         self.host().is_some_and(|host| host.is_incomplete(key))

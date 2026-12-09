@@ -76,6 +76,26 @@ impl ReplayAsk {
     }
 }
 
+/// The cache-freshness token for a session the server reports `message_count`
+/// messages for — the ONLY value a cached transcript's stamp is compared with.
+///
+/// It is a message count, not `updatedAt`, because the server has two
+/// `updatedAt`s and they never agree (measured 2026-12-09 against goose.gauvin.id):
+/// `session/list` reports the last-activity time (`…Z`), which an open does not
+/// move, while `_goose/unstable/session/info` reports the row's write time
+/// (`…+00:00`), which EVERY `session/load` moves — so a cache stamped from one and
+/// compared with the other was stale on every open, and every open, even a switch
+/// back to a chat left seconds earlier, merged a tail and repainted the chat. The
+/// count is the same in both replies and moves only when a message is persisted.
+/// Empty (unknown) for a negative count, so an unknown never matches.
+pub(crate) fn freshness_token(message_count: i64) -> String {
+    if message_count < 0 {
+        String::new()
+    } else {
+        format!("messages:{message_count}")
+    }
+}
+
 /// Confirm a "the cache is current, throw the replay away" decision against the
 /// server before honouring it, and turn it into a bounded merge when it is wrong.
 ///
@@ -105,13 +125,10 @@ pub(crate) async fn verified_ask(
     let probed = request(endpoint, "_goose/unstable/session/info", params)
         .await
         .ok()
-        .and_then(|reply| {
-            reply
-                .pointer("/session/updatedAt")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-    let listed = host.listed_stamp(key);
+        .and_then(|reply| reply.pointer("/session/_meta/messageCount").and_then(Value::as_i64))
+        .map(freshness_token)
+        .filter(|token| !token.is_empty());
+    let listed = host.freshness(key);
     let ask = ask_with_stamp(ask, &listed, probed.as_deref());
     // The server has moved on since the baseline the paint plan was built from,
     // so record the truth: the next plan reads this baseline instead of the
@@ -119,15 +136,15 @@ pub(crate) async fn verified_ask(
     if !ask.suppress {
         if let Some(stamp) = probed.as_deref().filter(|stamp| !stamp.is_empty() && *stamp != listed)
         {
-            host.session_stamp(key, stamp);
+            host.record_freshness(key, stamp);
         }
     }
     ask
 }
 
 /// The decision half of [`verified_ask`], pure so it can be read and tested
-/// without a wire: `probed` is the server's own `updatedAt` (`None` when the
-/// probe failed or the reply carried no stamp).
+/// without a wire: `probed` is the server's own [`freshness_token`] (`None` when
+/// the probe failed or the reply carried no count).
 pub(crate) fn ask_with_stamp(ask: ReplayAsk, listed: &str, probed: Option<&str>) -> ReplayAsk {
     if !ask.suppress {
         return ask;

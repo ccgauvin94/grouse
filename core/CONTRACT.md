@@ -806,7 +806,8 @@ hard daily cap is not a level: it is a stop-loss, and a test pins that it never 
   a prompt this client echoed and never got back — and must render as unknown, not as
   1970. Caches (per-session transcript + tool
   catalog) are the core's, keyed by display id, with the freshness check
-  (`updatedAt == cachedUpdatedAt`); a peer session's cache key is
+  (`messages:<count>` from `_meta.messageCount` == the cache's stamp — never
+  `updatedAt`, which `session/info` moves on every load); a peer session's cache key is
   `roam:<label>:<raw>`, and `Core::save_cache_for` writes an empty stamp for an
   incomplete store on every transport.
 
