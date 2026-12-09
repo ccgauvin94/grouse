@@ -196,6 +196,43 @@ guard !key.isEmpty else {
     exit(2)
 }
 
+
+/// Only `onSessionProbe` matters to the spike: the reopen mode compares the
+/// list's freshness fields with the server's own probe.
+final class ProbeListener: GrouseUnstableListener, @unchecked Sendable {
+    private let lock = NSLock()
+    private var probes: [String: (String, Int64)] = [:]
+    func probe(_ id: String) -> (String, Int64)? { lock.lock(); defer { lock.unlock() }; return probes[id] }
+    func forget(_ id: String) { lock.lock(); probes[id] = nil; lock.unlock() }
+    func onExport(data: String) {}
+    func onRecipeParams(owner: SessionOwner, requestId: String, parameters: String) {}
+    func onElicitation(owner: SessionOwner, requestId: String, schema: String) {}
+    func onCompactionStatus(message: String) {}
+    func onUsage(used: Int64, size: Int64, cost: Double) {}
+    func onMessageUsage(outputTokens: UInt64, elapsedMs: UInt64, timeToFirstTokenMs: UInt64, cost: Double) {}
+    func onAppResource(key: String, html: String) {}
+    func onRecipes(recipes: String) {}
+    func onSchedules(schedules: String) {}
+    func onProjects(projects: String) {}
+    func onSkills(skills: String) {}
+    func onTools(sessionId: String, tools: String) {}
+    func onExtensions(extensions: String) {}
+    func onSessionExtensions(sessionId: String, extensions: String) {}
+    func onExtensionCatalog(sessionId: String, extensions: String) {}
+    func onConfigValue(key: String, value: String) {}
+    func onSupportedModels(provider: String, models: String) {}
+    func onProviders(providers: String) {}
+    func onPeerProviders(peer: String, providers: String) {}
+    func onSessionProbe(sessionId: String, updatedAt: String, messageCount: Int64) {
+        lock.lock(); probes[sessionId] = (updatedAt, messageCount); lock.unlock()
+    }
+    func onContextReport(sessionId: String, report: String) {}
+    func onToolResult(text: String, isError: Bool) {}
+    func onDictationConfig(providers: String) {}
+    func onTranscript(text: String) {}
+    func onError(method: String, message: String) {}
+}
+
 // MARK: - Poll a pushed value
 
 @discardableResult
@@ -290,11 +327,21 @@ if let usage = buffer.usage {
 if let other = ProcessInfo.processInfo.environment["GROUSE_REOPEN"], !other.isEmpty {
     // Does an open (no prompt) move the server's updatedAt? The cache's freshness test
     // compares against it, so a bump here makes every next open look stale.
-    let before = buffer.sessions.first { $0.id == target.id }?.updatedAt ?? "?"
+    let probeListener = ProbeListener()
+    let unstable = GrouseUnstable(listener: probeListener)
+    func fields(_ when: String) {
+        let row = buffer.sessions.first { $0.id == target.id }
+        probeListener.forget(target.id)
+        DispatchQueue.global().async { unstable.sessionInfo(sessionId: target.id) }
+        _ = waitFor("the probe", seconds: 10, { probeListener.probe(target.id) != nil })
+        let probe = probeListener.probe(target.id)
+        say("  \(when): list updatedAt=\(row?.updatedAt ?? "?") count=\(row?.messageCount ?? -1)"
+            + "   info updatedAt=\(probe?.0 ?? "?") count=\(probe?.1 ?? -1)")
+    }
+    fields("after open ")
     core.listSessions()
-    _ = waitFor("a fresh list", seconds: 5, { false })
-    let after = buffer.sessions.first { $0.id == target.id }?.updatedAt ?? "?"
-    say("  updatedAt before open: \(before)   after open: \(after)")
+    _ = waitFor("a fresh list", seconds: 4, { false })
+    fields("after relist")
     for (label, id) in [("away to \(other)", other), ("back to \(target.id)", target.id)] {
         say("\n3b. switch \(label)")
         buffer.markPhase()
