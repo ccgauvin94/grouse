@@ -6,6 +6,29 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — Android: a notification tap shows the chat at once, at its newest message
+
+- **The chat is on screen before the connection is.** A chat tapped while the
+  app was still connecting (a notification on a cold start, a tap right after
+  unlocking) showed the empty new-chat page until the connect finished. Its
+  saved rows are now painted immediately, and the connect fills in what is new.
+- **A launch from a notification resumes that chat directly.** It used to bring
+  the connection up with nothing bound, then open the chat as a second step; the
+  chat is now bound by the connect itself, so the message the notification
+  announced arrives one round trip sooner.
+- **A Roam chat's notification works from a cold start.** Saved Roam connections
+  were only dialed once the drawer's Roam tab had been shown, so a tap before
+  that opened a blank chat with a spinner that never ended. Opening a Roam chat
+  now dials the saved connections first, and a chat on a connection this device
+  does not have says so.
+- **A Roam chat is painted before its connection is up** (core): its saved rows
+  no longer wait for the dial to finish.
+- **The chat opens at the newest message**, not at the place last scrolled to,
+  when a notification brought you there.
+- Core: `load_cached_transcript` leaves a chat alone when the client already
+  shows it, a turn is running in it or a load holds it, and sets the "older
+  messages" cursor from the saved file.
+
 ### Fixed — a reopened chat no longer gains a second copy of a message
 
 - **An unchanged chat is not re-fetched behind your back.** An open whose cache

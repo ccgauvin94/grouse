@@ -1098,6 +1098,10 @@ class ConnectionManager private constructor(context: Context) {
     val pendingNewChat = mutableStateOf(false)
     // A notification tap that should open a specific session (finished-turn alert). Consumed in MainActivity.
     val pendingOpenSession = mutableStateOf<String?>(null)
+    /** A chat the reader was SENT to (a notification tap): it opens at its newest message,
+     *  not at the place they last read to, because the newest message is why they are
+     *  here. Named by session id; the chat screen consumes it. */
+    val openAtNewest = mutableStateOf<String?>(null)
     /** A task push was tapped: land on My Day and re-read it. Consumed in MainActivity. */
     val pendingOpenMyDay = mutableStateOf(false)
     // Draft attachments live here (process-scoped) so a rotation/recreation doesn't drop picked
@@ -1802,6 +1806,16 @@ class ConnectionManager private constructor(context: Context) {
         if (!store.hasKey()) return false
         if (homeOpened) return false
         homeOpened = true
+        // A launch that already names its chat (a notification tap, a shortcut) on the
+        // main wire is not a landing-page launch. Attaching first made that chat wait for
+        // the attach to finish and then open as a second step; left alone, the open that
+        // follows resumes it in the connect itself, and the core paints its saved rows
+        // before the socket exists. A peer's chat still wants the main wire attached.
+        val named = pendingOpenSession.value
+        if (named != null && peerOf(named) == null) {
+            noteApp("app: launch names $named; resuming it instead of attaching")
+            return false
+        }
         launchQuiet = true
         open(attachOnly = true)
         return true
@@ -1978,10 +1992,24 @@ class ConnectionManager private constructor(context: Context) {
             // consumed later over a peer screen: binding a main session DISPLAYS it.
             pendingResumeAfterConnect = null
             currentRoamPeer = peer
+            // Saved peers are dialed when the drawer's Roam tab is first shown. A chat
+            // opened before that (a notification tapped from a cold start) names a peer
+            // the core has never heard of, and the open was dropped without a word: a
+            // blank chat and a spinner that never ended. Dial the saved peers first.
+            if (roamStatus[peer] == null) loadRoamPeers()
             // Same rule as a main open: the core paints the peer's cached snapshot at
             // once, and reports replay progress itself when there is none to paint.
             replayActive.value = false
             replayProgress.value = 0
+            if (roamPeers.none { it.name == peer }) {
+                // Not a peer this device has saved: nothing can ever answer the open. The
+                // screen is not a peer's either, or the main wire's Ready would skip it.
+                currentRoamPeer = null
+                endOpenWait()
+                openFailed.value = "This chat is on \"$peer\", which is not one of this device's Roam connections."
+                noteApp("app: openSession $sessionId names unknown peer $peer")
+                return
+            }
             beginOpenWait()
             core.roamOpenSession(peer, sessionId)
             return
@@ -5073,7 +5101,18 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // queueing it as a session/new would mint one instead.
         if (connecting) {
             if (attachOnly) return
-            if (resume != null) pendingResumeAfterConnect = resume
+            if (resume != null) {
+                pendingResumeAfterConnect = resume
+                // The wire is still coming up, but the chat's saved rows need no wire.
+                // Without this the chat tapped during a connect (a notification on a cold
+                // start, a tap right after unlocking) showed the empty new-chat page until
+                // the connect finished, then filled in. Ready still opens it properly.
+                if (currentRoamPeer == null && currentSession.value == resume) {
+                    replayActive.value = false
+                    beginOpenWait()
+                    core.loadCachedTranscript(resume)
+                }
+            }
             else pendingNewSessionAfterConnect = true
             return
         }

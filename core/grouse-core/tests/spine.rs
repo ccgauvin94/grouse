@@ -1621,6 +1621,55 @@ fn cold_start_paint_is_not_filed_under_the_transient_session() {
 }
 
 // ---------------------------------------------------------------------------
+// A chat tapped before the wire is up (a notification on a cold start) is shown
+// from its file at once, and asking again does not repaint it.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_saved_chat_paints_before_any_connection_and_only_once() {
+    let h = spine_harness();
+    let cache = h.cache_store();
+    let seeded = vec![
+        item("m-1", grouse_core::ItemKind::User, "the ask"),
+        item("m-2", grouse_core::ItemKind::Agent, "THE-SAVED-ANSWER"),
+    ];
+    assert!(cache.save_transcript("sess-r", &seeded, "messages:2", true));
+
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    let item_ops = |rx: &std::sync::mpsc::Receiver<Ev>| -> Vec<TranscriptOp> {
+        std::thread::sleep(Duration::from_millis(100));
+        rx.try_iter()
+            .filter_map(|ev| match ev {
+                Ev::Item(op) => Some(op),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // No connect has ever been made: the rows come from the file alone.
+    core.load_cached_transcript("sess-r".to_string());
+    let first = item_ops(&ev_rx);
+    assert!(
+        matches!(first.first(), Some(TranscriptOp::Reset { session_id }) if session_id == "sess-r"),
+        "the paint opens with this chat's Reset: {first:?}"
+    );
+    let rows = first.iter().filter(|op| matches!(op, TranscriptOp::Upsert { .. })).count();
+    assert_eq!(rows, 2, "both saved rows are painted: {first:?}");
+    match first.last() {
+        Some(TranscriptOp::Window { has_older, .. }) => {
+            assert!(!has_older, "a complete file has nothing older to offer")
+        }
+        other => panic!("the paint closes with its Window: {other:?}"),
+    }
+
+    // The client already shows this chat: a second ask must not reset it.
+    core.load_cached_transcript("sess-r".to_string());
+    let again = item_ops(&ev_rx);
+    assert!(again.is_empty(), "an already painted chat is left alone: {again:?}");
+}
+
+// ---------------------------------------------------------------------------
 // session/list is PAGED — following the cursor is what keeps a project's chats
 // ---------------------------------------------------------------------------
 

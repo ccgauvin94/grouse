@@ -2015,17 +2015,8 @@ impl Core {
     /// the same `Clear` the open path would; the later open is a no-op when
     /// the cache is fresh.
     pub fn load_cached_transcript(&self, session_id: String) {
-        if let Some((items, _, _)) = self.inner.cache.load_transcript(&session_id) {
-            // Authoritative, NOT provisional: this is the cold-start
-            // placeholder for the chat the user was last in, painted before any
-            // connect. `connect()` binds a throwaway session first and the app
-            // opens the real one afterwards, so nothing here owes a replay. The
-            // path that DOES owe one (`open_session`, and the reconnect's stale
-            // resume) repaints with the provisional mode it decides on, and
-            // `replace` adopts that mode when the content is identical.
-            let store = self.inner.hub.display(&session_id);
-            store.replace_rich(items, false);
-        }
+        let store = self.inner.hub.display(&session_id);
+        self.paint_saved(&store, &session_id);
     }
 
     /// Persist every open transcript NOW: the main session's and each roam
@@ -2492,7 +2483,15 @@ impl Core {
         let Some(peer) = peer else { return };
         *self.inner.active_peer_label.write() = Some(label.to_string());
         // The store is the single display source; the peer paints into it.
-        self.inner.hub.display(&session_id);
+        let store = self.inner.hub.display(&session_id);
+        // Paint the saved chat NOW. The peer's own open (paint, then load) is a
+        // command on its loop, and that loop only runs once the dial is up — so
+        // a chat opened while its peer was still dialing (a notification tapped
+        // from a cold start) sat blank for the whole dial, with its transcript
+        // on disk. The peer's paint that follows is the same rows: a no-op.
+        if session_id.starts_with(crate::session::ROAM_PREFIX) {
+            self.paint_saved(&store, &session_id);
+        }
         // Peer sessions are not in the main session list; the working dir is
         // the only known-good cwd (session/load rewrites working_dir when the
         // cwd differs, so the caller's pick wins on the peer side).
@@ -3266,6 +3265,40 @@ impl Core {
             .get()
             .and_then(|weak| weak.upgrade())
             .expect("core self reference is set at construction")
+    }
+
+    /// Paint `session_id`'s saved transcript into its displayed `store`, ahead of
+    /// the open that will verify it — unless the store is not ours to paint:
+    ///
+    /// - the client already shows it (an open of this same chat is under way, and
+    ///   repainting would reset the paint mode that open armed);
+    /// - a turn is being written into it (the store, not the file, is newest);
+    /// - a load holds it (its rows are mid-replay; a rebuild from the file here
+    ///   would leave the rest of that replay appended to the wrong rows).
+    ///
+    /// Authoritative, NOT provisional: the open that follows repaints with the
+    /// mode it decides on, and `replace_rich` adopts that mode when the rows are
+    /// identical.
+    fn paint_saved(&self, store: &crate::transcript::TranscriptStore, session_id: &str) {
+        if store.client_painted() {
+            return;
+        }
+        let owned = {
+            let state = self.inner.state.lock();
+            state.in_flight.contains(session_id) || state.replaying.contains(session_id)
+        };
+        if owned {
+            return;
+        }
+        let Some(_slot) = store.try_begin_load() else {
+            return;
+        };
+        if let Some((items, _, complete)) = self.inner.cache.load_transcript(session_id) {
+            // The file knows whether it reaches the start of the conversation,
+            // so the "older messages" cursor is right from this first paint.
+            store.set_server_more(!complete);
+            store.replace_rich(items, false);
+        }
     }
 
     /// Decide how to paint a session's cached transcript and which wire load it
