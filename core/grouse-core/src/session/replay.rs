@@ -501,6 +501,11 @@ async fn replay_held(
         // a merge that was already armed by `apply_paint_decision`.
         store.replace_rich_for_merge(store.rich_transcript());
     }
+    // A kept cache paint that already reaches the conversation's origin (the
+    // cache file said so, `apply_paint`). Read BEFORE the load: the reply's
+    // `replaySkipped` is counted from the tail this load asked for, not from
+    // what the store holds.
+    let painted_to_origin = (suppress || merge) && !store.is_empty() && !store.server_more();
     let mut guard = ReplayGuard {
         host,
         store,
@@ -537,7 +542,19 @@ async fn replay_held(
     // emits must already account for it — otherwise a client that drains the
     // history (a hard reload) sees "nothing older" for one frame and stops.
     // `note_backlog` also starts the background fill.
-    host.replay_backlog(key, replay_skipped(&reply), asked);
+    //
+    // A suppressed load asks for ONE message, so the server reports all the rest
+    // as skipped — rows the cache paint already holds. Taking that as a backlog
+    // marked every unchanged chat "more history on the server" and started a
+    // fill that re-fetched the whole conversation behind a chat that was already
+    // complete (and re-saved it, and spliced in a second copy of any row the
+    // server names differently). Only a gap makes the server's count the truth.
+    let skipped = if painted_to_origin && !gap {
+        0
+    } else {
+        replay_skipped(&reply)
+    };
+    host.replay_backlog(key, skipped, asked);
     // A load that ANSWERED settles the store against the server, so a chat left
     // `incomplete` by a dropped turn is no longer owed a full replay on every
     // open — its cache can be stamped settled from now on. Not while a turn is

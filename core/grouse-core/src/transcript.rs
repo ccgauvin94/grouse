@@ -2391,12 +2391,46 @@ impl TranscriptStore {
         if st.bubbles.is_empty() {
             return None;
         }
-        let known: std::collections::HashSet<String> =
-            st.bubbles.iter().map(bubble_item_id).collect();
+        // Every name a held row can be restated under. A row's item id is not
+        // enough: a prompt sent from THIS client is held under the core's `@n`
+        // and the page names it by the server's message id, and a run of tool
+        // calls is one row whose id is only its FIRST call. Matching on the item
+        // id alone spliced a second copy of each of those in front of the chat
+        // (2026-12-09: the first message of a chat shown twice after a reopen).
+        let mut known: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // Prompts echoed here that the server has not named: matched by text.
+        let mut echoes: Vec<String> = Vec::new();
+        for bubble in st.bubbles.iter() {
+            known.insert(bubble_item_id(bubble));
+            match bubble {
+                Bubble::Text { id, uid, role, text, .. } => {
+                    if !id.is_empty() {
+                        known.insert(id.clone());
+                    } else if uid.starts_with('@') && role == "user" {
+                        echoes.push(text.clone());
+                    }
+                }
+                Bubble::ToolGroup(calls, _) => {
+                    known.extend(calls.iter().map(|c| c.tool_call_id.clone()));
+                }
+                _ => {}
+            }
+        }
         let mut fresh: Vec<Bubble> = Vec::new();
         for it in &items {
-            if it.id.is_empty() || known.contains(&it.id) {
+            if it.id.is_empty()
+                || known.contains(&it.id)
+                || (!it.message_id.is_empty() && known.contains(&it.message_id))
+                || it.calls.iter().any(|c| known.contains(&c.id))
+            {
                 continue;
+            }
+            if it.kind == ItemKind::User {
+                let typed = crate::attachments::split_links(&it.text).0;
+                if let Some(at) = echoes.iter().position(|echo| *echo == typed) {
+                    echoes.remove(at);
+                    continue;
+                }
             }
             if let Some(bubble) = bubble_from_item(it) {
                 let id = bubble_item_id(&bubble);
@@ -5776,6 +5810,41 @@ mod tests {
         assert_eq!(ids[0], "old");
         assert_eq!(ids.len(), 81, "the two overlapping rows were dropped: {ids:?}");
         assert_eq!(ids.iter().filter(|id| *id == "m79").count(), 1);
+    }
+
+    #[test]
+    fn a_page_drops_a_prompt_this_client_sent_and_the_server_renamed() {
+        // A prompt echoed here is held under the core's `@n`; the page restates
+        // it under the server's message id. It is the same message.
+        let (l, _e) = listener();
+        let store = TranscriptStore::new(l);
+        store.echo_prompt("the ask", 0, Vec::new(), Vec::new());
+        store.append_chunk("agent", "the answer", Some("a1"), false);
+        let page = vec![
+            text_item("msg_server_1", ItemKind::User, "the ask"),
+            text_item("a1", ItemKind::Agent, "the answer"),
+        ];
+        assert_eq!(store.prepend_rich(page), Some(0), "both rows are already held");
+        let rows = store.rich_transcript();
+        assert_eq!(rows.len(), 2, "the prompt is not shown twice: {rows:?}");
+    }
+
+    #[test]
+    fn a_page_drops_a_prompt_held_under_its_server_id() {
+        // An adopted prompt keeps its `@n` item id and carries the server's id
+        // beside it; the page names it by the server's id only.
+        let (l, _e) = listener();
+        let store = TranscriptStore::new(l);
+        let mut held = text_item("@1", ItemKind::User, "the ask");
+        held.message_id = "msg_server_1".into();
+        store.replace_rich(vec![held, text_item("a1", ItemKind::Agent, "the answer")], false);
+        let page = vec![
+            text_item("older", ItemKind::Agent, "older than everything"),
+            text_item("msg_server_1", ItemKind::User, "the ask, as the server spells it"),
+        ];
+        assert_eq!(store.prepend_rich(page), Some(1));
+        let ids: Vec<String> = store.rich_transcript().iter().map(|i| i.id.clone()).collect();
+        assert_eq!(ids, vec!["older", "@1", "a1"]);
     }
 
     #[test]
