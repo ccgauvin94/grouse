@@ -6,6 +6,47 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a chat no longer re-downloads itself from the start
+
+- **Core:** when the server reported a change to the chat on screen, the app cleared it
+  and replayed the whole conversation. The trigger was the session's "last updated" time,
+  which every load moves, including this app's own background history pages and another
+  device merely opening the chat. On a long conversation over Roam that was a blank
+  screen and then minutes of old messages. The check is now the message count, and the
+  catch-up fetches the recent tail and merges it into the rows already shown.
+- **Core:** the reconnect loop backs off again. Each retry reset its own attempt count,
+  so an unreachable server was dialed every half second for as long as the app lived
+  (120 dials a minute, measured on a phone in the background). It now waits 0.5 s, 1 s,
+  2 s, 4 s, 8 s, 15 s and stops.
+- **Core:** a chat that was opened and closed within one server round trip could have its
+  saved transcript deleted by the stamp probe answering into the cleared store.
+- **Android:** the core's own log lines are copied to logcat (`GrouseCore`), and Roam link
+  status changes are noted, so `adb logcat -s GrouseTurn GrouseCore` shows why a chat
+  reloaded.
+
+### Fixed — Android: a notification tap shows the chat at once, at its newest message
+
+- **The chat is on screen before the connection is.** A chat tapped while the
+  app was still connecting (a notification on a cold start, a tap right after
+  unlocking) showed the empty new-chat page until the connect finished. Its
+  saved rows are now painted immediately, and the connect fills in what is new.
+- **A launch from a notification resumes that chat directly.** It used to bring
+  the connection up with nothing bound, then open the chat as a second step; the
+  chat is now bound by the connect itself, so the message the notification
+  announced arrives one round trip sooner.
+- **A Roam chat's notification works from a cold start.** Saved Roam connections
+  were only dialed once the drawer's Roam tab had been shown, so a tap before
+  that opened a blank chat with a spinner that never ended. Opening a Roam chat
+  now dials the saved connections first, and a chat on a connection this device
+  does not have says so.
+- **A Roam chat is painted before its connection is up** (core): its saved rows
+  no longer wait for the dial to finish.
+- **The chat opens at the newest message**, not at the place last scrolled to,
+  when a notification brought you there.
+- Core: `load_cached_transcript` leaves a chat alone when the client already
+  shows it, a turn is running in it or a load holds it, and sets the "older
+  messages" cursor from the saved file.
+
 ### Fixed — a reopened chat no longer gains a second copy of a message
 
 - **An unchanged chat is not re-fetched behind your back.** An open whose cache

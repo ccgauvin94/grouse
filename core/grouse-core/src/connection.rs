@@ -21,6 +21,28 @@ impl Core {
         Arc<crate::spine::Conn>,
         oneshot::Receiver<Result<(), String>>,
     ) {
+        self.connect_with(config, spec, suppress_replay, merge_replay, true)
+    }
+
+    /// [`Self::connect_impl`], saying whether this is a FRESH connect (someone
+    /// asked for the wire) or one try of the reconnect loop.
+    ///
+    /// Only a fresh connect restarts the backoff. The loop's own tries came
+    /// through `connect_impl` too, which zeroed the attempt count each time: the
+    /// delay never grew past 500 ms and "give up after 6" was unreachable. Read
+    /// off a phone away from its server on 2026-12-09 — 120 dials a minute,
+    /// in the background, for as long as the process lived.
+    fn connect_with(
+        &self,
+        config: ServerConfig,
+        spec: ConnectSpec,
+        suppress_replay: bool,
+        merge_replay: bool,
+        fresh: bool,
+    ) -> (
+        Arc<crate::spine::Conn>,
+        oneshot::Receiver<Result<(), String>>,
+    ) {
         let gen = {
             let mut state = self.inner.state.lock();
             state.conn_gen += 1;
@@ -85,8 +107,10 @@ impl Core {
             let mut state = self.inner.state.lock();
             state.last_config = Some(config);
             state.user_disconnect = false;
-            state.reconnect_gen += 1; // a fresh connect supersedes pending timers
-            state.reconnect_attempts = 0;
+            state.reconnect_gen += 1; // any connect supersedes pending timers
+            if fresh {
+                state.reconnect_attempts = 0;
+            }
         }
         *self.inner.conn.lock() = Some(conn.clone());
         *self.inner.conn_task.lock() = Some(task);
@@ -280,7 +304,13 @@ impl Core {
                     state.sync_stamps.insert(key.clone(), (updated_at, message_count));
                 }
             }
-            if persist && !remote_touched {
+            // Stamping is all this save is for, so it never runs over an EMPTY
+            // store: saving no rows deletes the file. `disconnect()` clears the
+            // displayed store, and a probe still in flight then answered into it —
+            // a chat opened and closed within one round trip lost its saved
+            // transcript (found 2026-12-09 by the push prefetch, which does exactly
+            // that on a slow link).
+            if persist && !remote_touched && !core.store_for(&key).is_empty() {
                 core.save_cache_for(&key);
             }
         });
@@ -366,7 +396,7 @@ impl Core {
         let Some(resume) = resume else {
             // No main-owned chat on screen: bring the wire back WITHOUT binding
             // one (a roam chat or a landing page is still displayed).
-            let (_, _rx) = self.connect_impl(config, ConnectSpec::Attach, false, false);
+            let (_, _rx) = self.connect_with(config, ConnectSpec::Attach, false, false, false);
             return;
         };
         // The reader may have switched to a peer chat during the backoff. The
@@ -380,7 +410,7 @@ impl Core {
                 && !resume.starts_with(crate::session::ROAM_PREFIX)
         };
         if !still_displayed {
-            let (_, _rx) = self.connect_impl(config, ConnectSpec::Attach, false, false);
+            let (_, _rx) = self.connect_with(config, ConnectSpec::Attach, false, false, false);
             return;
         }
         let cwd = self.resolve_cwd(&resume);
@@ -412,13 +442,14 @@ impl Core {
         if !suppress {
             self.store_for(&resume).mark_provisional();
         }
-        let (_, _rx) = self.connect_impl(
+        let (_, _rx) = self.connect_with(
             config,
             ConnectSpec::Resume {
                 session_id: resume,
                 cwd,
             },
             suppress,
+            false,
             false,
         );
     }

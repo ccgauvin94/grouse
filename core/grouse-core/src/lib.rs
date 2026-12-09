@@ -2015,17 +2015,8 @@ impl Core {
     /// the same `Clear` the open path would; the later open is a no-op when
     /// the cache is fresh.
     pub fn load_cached_transcript(&self, session_id: String) {
-        if let Some((items, _, _)) = self.inner.cache.load_transcript(&session_id) {
-            // Authoritative, NOT provisional: this is the cold-start
-            // placeholder for the chat the user was last in, painted before any
-            // connect. `connect()` binds a throwaway session first and the app
-            // opens the real one afterwards, so nothing here owes a replay. The
-            // path that DOES owe one (`open_session`, and the reconnect's stale
-            // resume) repaints with the provisional mode it decides on, and
-            // `replace` adopts that mode when the content is identical.
-            let store = self.inner.hub.display(&session_id);
-            store.replace_rich(items, false);
-        }
+        let store = self.inner.hub.display(&session_id);
+        self.paint_saved(&store, &session_id);
     }
 
     /// Persist every open transcript NOW: the main session's and each roam
@@ -2494,7 +2485,15 @@ impl Core {
         let Some(peer) = peer else { return };
         *self.inner.active_peer_label.write() = Some(label.to_string());
         // The store is the single display source; the peer paints into it.
-        self.inner.hub.display(&session_id);
+        let store = self.inner.hub.display(&session_id);
+        // Paint the saved chat NOW. The peer's own open (paint, then load) is a
+        // command on its loop, and that loop only runs once the dial is up — so
+        // a chat opened while its peer was still dialing (a notification tapped
+        // from a cold start) sat blank for the whole dial, with its transcript
+        // on disk. The peer's paint that follows is the same rows: a no-op.
+        if session_id.starts_with(crate::session::ROAM_PREFIX) {
+            self.paint_saved(&store, &session_id);
+        }
         // Peer sessions are not in the main session list; the working dir is
         // the only known-good cwd (session/load rewrites working_dir when the
         // cwd differs, so the caller's pick wins on the peer side).
@@ -3268,6 +3267,40 @@ impl Core {
             .get()
             .and_then(|weak| weak.upgrade())
             .expect("core self reference is set at construction")
+    }
+
+    /// Paint `session_id`'s saved transcript into its displayed `store`, ahead of
+    /// the open that will verify it — unless the store is not ours to paint:
+    ///
+    /// - the client already shows it (an open of this same chat is under way, and
+    ///   repainting would reset the paint mode that open armed);
+    /// - a turn is being written into it (the store, not the file, is newest);
+    /// - a load holds it (its rows are mid-replay; a rebuild from the file here
+    ///   would leave the rest of that replay appended to the wrong rows).
+    ///
+    /// Authoritative, NOT provisional: the open that follows repaints with the
+    /// mode it decides on, and `replace_rich` adopts that mode when the rows are
+    /// identical.
+    fn paint_saved(&self, store: &crate::transcript::TranscriptStore, session_id: &str) {
+        if store.client_painted() {
+            return;
+        }
+        let owned = {
+            let state = self.inner.state.lock();
+            state.in_flight.contains(session_id) || state.replaying.contains(session_id)
+        };
+        if owned {
+            return;
+        }
+        let Some(_slot) = store.try_begin_load() else {
+            return;
+        };
+        if let Some((items, _, complete)) = self.inner.cache.load_transcript(session_id) {
+            // The file knows whether it reaches the start of the conversation,
+            // so the "older messages" cursor is right from this first paint.
+            store.set_server_more(!complete);
+            store.replace_rich(items, false);
+        }
     }
 
     /// Decide how to paint a session's cached transcript and which wire load it
@@ -4384,10 +4417,14 @@ impl Core {
         let mut replay = None;
         if let Some((updated_at, message_count)) = probe {
             if !updated_at.is_empty() && message_count >= 0 {
+                // The COUNT is the move test. `updatedAt` is the write time, and
+                // every `session/load` moves it — this client's own background
+                // history pages, or another device merely opening the chat — so
+                // comparing it reloaded a conversation in which nothing had been
+                // said (the same reason the cache stamp is a count, see
+                // `session::freshness_token`).
                 let moved = match state.sync_stamps.get(&session_id) {
-                    Some((stamp_at, stamp_count)) => {
-                        *stamp_at != updated_at || *stamp_count != message_count
-                    }
+                    Some((_, stamp_count)) => *stamp_count != message_count,
                     None => true,
                 };
                 if moved {
@@ -4411,8 +4448,19 @@ impl Core {
         }
     }
 
-    /// In-place replay: same state prep as open_session's stale path, minus
-    /// the reconnect — the wire is already live (desktop resyncCurrentSession).
+    /// The server's copy of the chat on screen moved: catch up IN PLACE.
+    ///
+    /// A bounded MERGE, the same load a stale-cache open makes: the rows on
+    /// screen stay, the recent tail is fetched, and the replay replaces them from
+    /// the first row it re-supplies (`TranscriptStore::anchor_merge`). A tail that
+    /// does not meet the held rows (a compaction renamed everything) keeps the
+    /// tail and pages the rest in behind it (`session::replay_held`), so this
+    /// covers a conversation that shrank as well as one that grew.
+    ///
+    /// This used to clear the chat and replay the WHOLE session (`tail: 0`). On a
+    /// long conversation over a roam link that is a blank screen and then minutes
+    /// of download, for what was usually one new message — reported 2026-12-09 as
+    /// "it puts me back months and replays from there, slowly".
     fn resync_current_session(&self, session_id: &str) {
         let Some(owner) = self.owner_for(session_id) else {
             return;
@@ -4421,40 +4469,27 @@ impl Core {
             .session_cwd(session_id)
             .unwrap_or_else(|| self.resolve_cwd(session_id));
         let key = session_id.to_string();
-        // This is a FULL rebuild: the store is cleared and re-supplied, so the
-        // replay must be APPLIED. A previous live load can leave its suppression
-        // armed (open a fresh cache → suppress), and without this reset the
-        // resync's rows would be dropped and the transcript left empty.
+        // The replay must be APPLIED. A previous live load can leave its
+        // suppression armed (open a fresh cache → suppress), and without this
+        // reset the merged tail would be dropped.
         owner.reset_replay_gates();
         self.emit_status(ConnectionStatus::Syncing);
+        self.note(format!("resync {key}: the server moved — merging the recent tail"));
         let core = self.clone();
         crate::roam::runtime().spawn(async move {
             // The SAME lifecycle an open uses: the store's load slot (so a resync
             // can never append its rows beside an open's half-finished replay —
             // that interleaving is what put the first turn's tool runs at the
-            // bottom of a reopened chat), a silent ingest, and ONE repaint at the
-            // end instead of streaming the whole history onto the UI.
+            // bottom of a reopened chat), a silent ingest, and ONE repaint.
             let store = core.store_for(&key);
-            let plan = crate::session::PaintPlan {
-                suppress: false,
-                merge: false,
-                // Never a kept store: a resync exists because the server changed
-                // this session and our rows are what must be rebuilt. The caller
-                // above already skips while a turn is in flight.
-                keep: false,
-                // A resync rebuilds because the SERVER changed this session, so
-                // it must see the whole thing: `0` = no tail, replay everything.
-                tail: 0,
-                items: None, // clear: this is a full rebuild, not a cache paint
-                complete: false,
-            };
-            match crate::session::load_with_plan(
+            match crate::session::replay_session(
                 owner.as_ref(),
                 &core,
                 &store,
                 &key,
                 &cwd,
-                &plan,
+                false,
+                true,
             )
             .await
             {

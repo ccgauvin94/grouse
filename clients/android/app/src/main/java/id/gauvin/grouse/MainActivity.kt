@@ -238,6 +238,9 @@ private fun MainApp(activity: FragmentActivity, cm: ConnectionManager, unlocked:
         if (unlocked) cm.pendingOpenSession.value?.let { sid ->
             if (cm.configured) {
                 cm.pendingOpenSession.value = null
+                // The reader was sent here by the newest message: show that, not the
+                // place they last scrolled to.
+                cm.openAtNewest.value = sid
                 cm.openSession(sid)
                 nav.navigate("chat") { popUpTo("chat") { inclusive = true } }
             }

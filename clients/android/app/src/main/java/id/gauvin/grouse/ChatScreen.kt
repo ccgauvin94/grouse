@@ -543,7 +543,11 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
         mutableStateMapOf<String, String>()
     }
     val sessionKey = cm.currentSession.value.orEmpty()
-    val restore = ReadingPosition.decode(savedPositions[sessionKey]) ?: ReadingPosition(0, 0)
+    // A chat opened from a notification starts at its newest message (see
+    // ConnectionManager.openAtNewest), whatever place was saved for it.
+    val atNewest = sessionKey.isNotEmpty() && cm.openAtNewest.value == sessionKey
+    val restore = ReadingPosition.decode(savedPositions[sessionKey])?.takeUnless { atNewest }
+        ?: ReadingPosition(0, 0)
     val listState = remember(sessionKey) { LazyListState(restore.index, restore.offset) }
     DisposableEffect(sessionKey) {
         onDispose {
@@ -644,7 +648,19 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
     // Hoisted here (with the reading position) so the transcript's follower can be a child
     // without losing the scroll-through-sessions memory on rotation or navigation.
     var follow by remember(sessionKey) {
-        mutableStateOf((ReadingPosition.decode(savedPositions[sessionKey]) ?: ReadingPosition(0, 0)).atBottom)
+        mutableStateOf(atNewest ||
+            (ReadingPosition.decode(savedPositions[sessionKey]) ?: ReadingPosition(0, 0)).atBottom)
+    }
+    // Consume the notification's "start at the newest message": forget the saved place
+    // (the transcript's own restore reads it) and, when this chat was already on screen
+    // and scrolled up, go to the bottom and follow.
+    LaunchedEffect(sessionKey, cm.openAtNewest.value) {
+        if (sessionKey.isNotEmpty() && cm.openAtNewest.value == sessionKey) {
+            savedPositions.remove(sessionKey)
+            cm.openAtNewest.value = null
+            listState.scrollToItem(0)
+            follow = true
+        }
     }
     // A row the reader asked to be taken to (an advisor review names the turn it advises).
     // The transcript resolves the id against its own list, then clears it.

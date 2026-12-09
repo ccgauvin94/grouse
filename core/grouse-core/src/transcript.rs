@@ -2744,9 +2744,14 @@ impl TranscriptStore {
         self.load_gate.lock().await
     }
 
+    /// Whether the client currently shows this store's rows (a paint went out
+    /// since it was last put on screen).
+    pub(crate) fn client_painted(&self) -> bool {
+        self.state.lock().client_painted
+    }
+
     /// Non-blocking form of [`Self::begin_load`], for callers that must not
-    /// wait (tests, and a diagnostic that would rather skip than queue).
-    #[cfg(test)]
+    /// wait: an early cache paint would rather skip than queue behind a load.
     pub(crate) fn try_begin_load(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
         self.load_gate.try_lock().ok()
     }

@@ -1621,6 +1621,55 @@ fn cold_start_paint_is_not_filed_under_the_transient_session() {
 }
 
 // ---------------------------------------------------------------------------
+// A chat tapped before the wire is up (a notification on a cold start) is shown
+// from its file at once, and asking again does not repaint it.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_saved_chat_paints_before_any_connection_and_only_once() {
+    let h = spine_harness();
+    let cache = h.cache_store();
+    let seeded = vec![
+        item("m-1", grouse_core::ItemKind::User, "the ask"),
+        item("m-2", grouse_core::ItemKind::Agent, "THE-SAVED-ANSWER"),
+    ];
+    assert!(cache.save_transcript("sess-r", &seeded, "messages:2", true));
+
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    let item_ops = |rx: &std::sync::mpsc::Receiver<Ev>| -> Vec<TranscriptOp> {
+        std::thread::sleep(Duration::from_millis(100));
+        rx.try_iter()
+            .filter_map(|ev| match ev {
+                Ev::Item(op) => Some(op),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // No connect has ever been made: the rows come from the file alone.
+    core.load_cached_transcript("sess-r".to_string());
+    let first = item_ops(&ev_rx);
+    assert!(
+        matches!(first.first(), Some(TranscriptOp::Reset { session_id }) if session_id == "sess-r"),
+        "the paint opens with this chat's Reset: {first:?}"
+    );
+    let rows = first.iter().filter(|op| matches!(op, TranscriptOp::Upsert { .. })).count();
+    assert_eq!(rows, 2, "both saved rows are painted: {first:?}");
+    match first.last() {
+        Some(TranscriptOp::Window { has_older, .. }) => {
+            assert!(!has_older, "a complete file has nothing older to offer")
+        }
+        other => panic!("the paint closes with its Window: {other:?}"),
+    }
+
+    // The client already shows this chat: a second ask must not reset it.
+    core.load_cached_transcript("sess-r".to_string());
+    let again = item_ops(&ev_rx);
+    assert!(again.is_empty(), "an already painted chat is left alone: {again:?}");
+}
+
+// ---------------------------------------------------------------------------
 // session/list is PAGED — following the cursor is what keeps a project's chats
 // ---------------------------------------------------------------------------
 
@@ -2055,6 +2104,123 @@ fn unstable_config_methods_round_trip_over_the_wire() {
         ]
     );
     assert_eq!(uev_rx.try_iter().count(), 0, "no extra events or errors");
+
+    core.disconnect();
+}
+
+// ---------------------------------------------------------------------------
+// The reconnect loop backs off. Each try used to reset its own attempt count,
+// so an unreachable server was dialed every 500 ms for the life of the process.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_unreachable_server_is_retried_with_backoff() {
+    let h = spine_harness();
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    // A port nothing listens on: every dial is refused at once.
+    let port = {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        socket.local_addr().expect("its address").port()
+    };
+    core.connect(server_config(port));
+    // The first dial, then retries after 0.5 s, 1 s and 2 s: four by 3.5 s, and
+    // the fifth is not due before 7.5 s. Without backoff this window holds nine.
+    std::thread::sleep(Duration::from_millis(4500));
+    let dials = ev_rx
+        .try_iter()
+        .filter(|ev| matches!(ev, Ev::Status(ConnectionStatus::Connecting)))
+        .count();
+    assert!(dials >= 2, "the wire is retried at all: {dials} dials");
+    assert!(dials <= 5, "the retries back off: {dials} dials in 4.5 s");
+    core.disconnect();
+}
+
+// ---------------------------------------------------------------------------
+// The chat on screen catches up with a remote change by merging the recent
+// tail — and only when the message COUNT moved. It used to clear the chat and
+// replay the whole session whenever `updatedAt` moved, which every load does.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_remote_change_merges_the_tail_and_a_moved_timestamp_reloads_nothing() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    *server.history.lock() = 300;
+    *server.info_count.lock() = 300;
+
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "transient ready");
+    core.open_session("sess-r".to_string());
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "open ready");
+    let texts = |core: &grouse_core::Core| -> Vec<String> {
+        core.transcript().iter().map(|m| m.content.clone()).collect()
+    };
+    assert_eq!(texts(&core).last().map(String::as_str), Some("history row 299"));
+
+    let touch = |server: &FakeServer, at: &str| {
+        server.push_notification(json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "sess-r",
+                "update": { "sessionUpdate": "session_info_update", "title": "T", "updatedAt": at }
+            }
+        }));
+    };
+    let loads_for_chat = |server: &FakeServer| -> Vec<Value> {
+        server
+            .frames_for("session/load")
+            .into_iter()
+            .filter(|f| f.pointer("/params/sessionId").and_then(Value::as_str) == Some("sess-r"))
+            .collect()
+    };
+
+    // One touch to settle the baseline whatever the open left behind, then let
+    // the history pages this open owes finish: from here the chat is quiet.
+    touch(&server, "2026-08-12T15:00:00.000Z");
+    std::thread::sleep(Duration::from_millis(2600));
+    let settled = loads_for_chat(&server).len();
+    let rows_before = texts(&core);
+
+    // Only the timestamp moves — what another device's open, or this client's
+    // own history page, does to it. Nothing was said, so nothing is loaded.
+    *server.info_stamp.lock() = "2026-08-12T16:00:00.000Z".to_string();
+    touch(&server, "2026-08-12T16:00:00.000Z");
+    std::thread::sleep(Duration::from_millis(2600));
+    assert_eq!(
+        loads_for_chat(&server).len(),
+        settled,
+        "a moved updatedAt with the same message count must not reload the chat"
+    );
+    assert_eq!(texts(&core), rows_before, "and the rows are untouched");
+
+    // A message was added elsewhere: the count moves, and the catch-up asks for
+    // a bounded tail instead of the whole session.
+    *server.history.lock() = 301;
+    *server.info_count.lock() = 301;
+    touch(&server, "2026-08-12T17:00:00.000Z");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while loads_for_chat(&server).len() <= settled {
+        assert!(Instant::now() < deadline, "the new message was never fetched");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    let load = loads_for_chat(&server).last().cloned().expect("the catch-up load");
+    let tail = load.pointer("/params/_meta/replayTail").and_then(Value::as_u64);
+    assert_eq!(tail, Some(100), "the catch-up is a bounded tail, not the whole session: {load}");
+    let rows = texts(&core);
+    assert_eq!(rows.last().map(String::as_str), Some("history row 300"), "the new message is shown");
+    assert!(
+        rows.len() >= rows_before.len(),
+        "the rows already on screen are kept: {} before, {} after",
+        rows_before.len(),
+        rows.len()
+    );
+    let unique: std::collections::HashSet<&String> = rows.iter().collect();
+    assert_eq!(unique.len(), rows.len(), "no row is shown twice");
 
     core.disconnect();
 }
