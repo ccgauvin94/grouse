@@ -102,13 +102,6 @@ pub(crate) trait DispatchHost: Send + Sync {
     /// Clear `key`'s incomplete flag: a load answered against the server, so the
     /// store is settled up to that answer.
     fn clear_incomplete(&self, key: &str);
-    /// Record that `key`'s transcript is known to be MISSING rows the server holds,
-    /// even though no turn is in flight. A merge gap is the case: the bounded tail
-    /// started past the cache, the rebuild that was owed did not complete, and the
-    /// rows on screen are the paint the client already had. Without this the next
-    /// paint plan compares a cache stamp that says "current" against a transcript
-    /// with a hole in it, and the hole survives every later open.
-    fn mark_incomplete(&self, key: &str);
     /// The mode a session was listed or created with (`chat` / `dev`).
     ///
     /// A tag is write-only, so a mode is learned either at creation or from the
@@ -306,11 +299,6 @@ impl DispatchHost for PrefixHost {
     }
     fn is_incomplete(&self, key: &str) -> bool {
         self.host().is_some_and(|host| host.is_incomplete(key))
-    }
-    fn mark_incomplete(&self, key: &str) {
-        if let Some(host) = self.host() {
-            host.mark_incomplete(key);
-        }
     }
     fn turn_in_flight(&self, key: &str) -> bool {
         self.host().map(|host| host.turn_in_flight(key)).unwrap_or(false)

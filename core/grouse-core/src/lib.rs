@@ -5143,11 +5143,6 @@ impl crate::session::DispatchHost for Core {
     fn is_incomplete(&self, key: &str) -> bool {
         self.inner.state.lock().incomplete.contains(key)
     }
-    fn mark_incomplete(&self, key: &str) {
-        // A transcript with a hole in it, with no turn to explain it: the next plan
-        // must not read it as current, and a save must not stamp it fresh.
-        self.inner.state.lock().incomplete.insert(key.to_string());
-    }
     fn turn_in_flight(&self, key: &str) -> bool {
         self.inner.state.lock().in_flight.contains(key)
     }

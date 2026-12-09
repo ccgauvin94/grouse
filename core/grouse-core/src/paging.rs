@@ -190,9 +190,11 @@ impl Core {
                 done = entry.skipped == 0;
                 drop(state);
                 store.set_server_more(!done);
-                if done {
-                    // The cache is the whole conversation now: the next open must
-                    // not page for what is already here.
+                if done || spliced > 0 {
+                    // Every page that landed is saved, not only the last: the next
+                    // open paints from the cache, so history paged in and not
+                    // saved was painted away on a reopen and paged in AGAIN. The
+                    // file's `complete` flag says whether paging is finished.
                     self.save_cache_for(key);
                 }
             }

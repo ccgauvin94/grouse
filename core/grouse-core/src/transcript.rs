@@ -500,6 +500,10 @@ struct State {
     /// even when nothing about it changed).
     merge_dropped: Vec<Bubble>,
     merge_at: usize,
+    /// How many rows the merge's cache paint had. On a GAP (no anchor) the
+    /// replayed rows were appended after them, so `bubbles[merge_base..]` is
+    /// exactly the newest tail the server just sent.
+    merge_base: usize,
     /// The client is showing exactly this store's emitted rows: the last full
     /// paint reached it and the store has stayed on screen since. False until
     /// the first paint, and again whenever the store is put back on screen
@@ -1247,6 +1251,7 @@ impl TranscriptStore {
                 merge_overlap: false,
                 merge_dropped: Vec::new(),
                 merge_at: 0,
+                merge_base: 0,
                 client_painted: false,
                 held_view: None,
                 session_id: String::new(),
@@ -2819,6 +2824,7 @@ impl TranscriptStore {
     pub fn replace_for_merge(&self, messages: Vec<Message>) {
         self.replace_inner(messages, false);
         let mut st = self.state.lock();
+        st.merge_base = st.bubbles.len();
         st.merging = true;
         st.merge_anchored = false;
         st.merge_overlap = false;
@@ -2829,15 +2835,50 @@ impl TranscriptStore {
     pub fn replace_rich_for_merge(&self, items: Vec<Item>) {
         self.replace_rich(items, false);
         let mut st = self.state.lock();
+        st.merge_base = st.bubbles.len();
         st.merging = true;
         st.merge_anchored = false;
         st.merge_overlap = false;
         st.provisional = false;
     }
 
+    /// After a merge GAP (`end_merge` returned true): keep only the tail the
+    /// replay just delivered and drop the cached rows in front of it. The tail
+    /// is the newest part of the chat and is correct on its own; what lies
+    /// between it and the cache is the server's backlog, which the background
+    /// fill pages in (`server_more`). Before 2026-12-09 a gap cleared the store
+    /// and reloaded the WHOLE session (4.4 s for 2,110 messages, a progress bar,
+    /// and a blank chat if it failed).
+    ///
+    /// Returns false, changing nothing, when the replay delivered no rows (a
+    /// failed or empty load): the cache paint is then the best thing to show.
+    pub fn keep_merge_tail(&self) -> bool {
+        let mut st = self.state.lock();
+        let base = st.merge_base.min(st.bubbles.len());
+        if base == 0 || base == st.bubbles.len() {
+            return false;
+        }
+        st.bubbles.drain(..base);
+        let st = &mut *st;
+        st.tool_by_id.clear();
+        index_bubbles(&mut st.tool_by_id, &st.bubbles);
+        st.stream_idx = None;
+        st.stream_role.clear();
+        st.stream_msg_id.clear();
+        st.rebuild_pending_echo();
+        st.emitted_from = st.bubbles.len().saturating_sub(CLIENT_WINDOW);
+        // The server holds everything before the tail; the load's own
+        // `replaySkipped` (`set_server_more`) confirms it right after.
+        st.server_more = true;
+        // A page opened against the old rows must not be spliced onto these.
+        st.generation += 1;
+        true
+    }
+
     /// End replay-merge once the replay has completed. Returns true when the
-    /// tail never overlapped the cache (a gap): the caller must clear and do a
-    /// full reload rather than leave a hole. Idempotent.
+    /// tail never overlapped the cache (a gap): the caller then keeps the tail
+    /// ([`Self::keep_merge_tail`]) and lets the background fill page in the
+    /// history behind it, never leaving a hole. Idempotent.
     ///
     /// On a successful merge the store now holds the painted PREFIX plus the
     /// replayed tail, but clients have been appending the tail on top of their

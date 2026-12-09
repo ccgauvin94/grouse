@@ -6,6 +6,20 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a chat that moved on a lot shows its newest messages, not a reload
+
+- **A merge gap no longer reloads the whole chat.** When a chat gained more than
+  100 messages since it was cached, the catch-up tail did not meet the cache and
+  the core cleared the chat and loaded all of it in one request (4.4 s for 2,110
+  messages, with a loading bar, and an empty or older chat if it failed). Now
+  the newest tail is shown in place of the stale cache, and the older history
+  fills in behind it page by page, as it does for a chat opened for the first
+  time. Measured on goose.gauvin.id with a cache cut 270 rows short: one cache
+  paint, one repaint of the newest messages, no whole-chat request.
+- **Fetched history is kept.** Each page of older history is saved to the cache
+  as it arrives, instead of only once the whole chat was paged in, so reopening
+  a half-filled chat no longer paints the history away and fetches it again.
+
 ### Fixed — opening a chat paints once, and catching up sends only what changed
 
 - **A chat is painted the moment it is opened, every time.** Switching back to a

@@ -288,7 +288,6 @@ mod tests {
                 true
             }
             fn clear_incomplete(&self, _k: &str) {}
-            fn mark_incomplete(&self, _k: &str) {}
             fn tool_run(&self, _k: &str, _r: &str) {}
             fn step_closed(&self, _k: &str) {}
             fn stamp_probe(&self, _k: &str, _p: bool) {}
@@ -376,119 +375,37 @@ mod tests {
         );
     }
 
-    /// A painted cache, a tail that cannot anchor, and a rebuild that fails.
+    /// A merge GAP keeps the newest tail and never reloads the whole session.
     ///
-    /// The gap path clears the store before rebuilding it from the whole session. That
-    /// rebuild is capped (`REBUILD_TIMEOUT_SECS`) and a roam link can drop mid-stream, so
-    /// it can fail — and the store has already been cleared by then. The release then
-    /// painted whatever prefix had arrived, so the chat came back showing an OLDER turn
-    /// with nothing reported. It must keep the transcript the client was looking at, and
-    /// mark the session incomplete so the hole cannot survive as a "fresh" cache.
+    /// The tail the server replays starts past the cache (the chat gained more than
+    /// the tail since it was cached). Before 2026-12-09 the core cleared the store
+    /// and loaded the WHOLE session in one request — 4.4 s for 2,110 messages, a
+    /// progress bar, and a blank or older chat when that load failed. Now the tail
+    /// IS the transcript (it is the newest part, correct on its own), the cached
+    /// rows in front of it go, and `replaySkipped` leaves the history behind it to
+    /// the background fill.
     #[test]
-    fn a_failed_gap_rebuild_keeps_the_painted_transcript() {
-        use futures::future::BoxFuture;
-
-        struct Host {
+    fn a_merge_gap_keeps_the_newest_tail_and_never_reloads_the_session() {
+        struct GapServer {
             store: Arc<crate::transcript::TranscriptStore>,
-            incomplete: StdMutex<Vec<String>>,
-            events: StdMutex<Vec<String>>,
+            loads: StdMutex<Vec<Option<u64>>>,
         }
-        impl DispatchHost for Host {
-            fn display_id(&self, wire: &str) -> String {
-                wire.to_string()
-            }
-            fn store(&self, _key: &str) -> Arc<crate::transcript::TranscriptStore> {
-                self.store.clone()
-            }
-            fn touched(&self, _k: String, _t: String, _u: String) {}
-            fn active_run(&self, _k: String, _r: String) {}
-            fn turn_lost(&self, _k: &str) {}
-            fn config(&self, _k: &str, _o: Vec<ConfigOption>) {}
-            fn usage(&self, _k: &str, _u: i64, _s: i64, _c: f64, _cur: String) {}
-            fn commands(&self, _k: &str, _n: Vec<String>) {}
-            fn permission(&self, _k: &str, _r: PermissionRequest) {}
-            fn begin_replay(&self, key: &str, suppress: bool) {
-                self.events
-                    .lock()
-                    .unwrap()
-                    .push(format!("begin {key} suppress={suppress}"));
-            }
-            fn end_replay(&self, key: &str) {
-                self.events.lock().unwrap().push(format!("end {key}"));
-            }
-            fn replaying(&self, _k: &str) -> bool {
-                false
-            }
-            fn replay_tick(&self, _k: &str, _m: &str) {}
-            fn paging(&self, _k: &str) -> bool {
-                false
-            }
-            fn replay_backlog(&self, _k: &str, _s: usize, _t: usize) {}
-            fn accepts_chat(&self, _k: &str) -> bool {
-                true
-            }
-            fn background(&self, _k: &str) {}
-            fn endpoint_ready(&self, _l: Option<&str>) {}
-            fn cache_session(&self, _k: &str) {}
-            fn record_freshness(&self, _k: &str, _u: &str) {}
-            fn freshness(&self, _k: &str) -> String {
-                String::new()
-            }
-            fn is_incomplete(&self, _k: &str) -> bool {
-                false
-            }
-            fn mark_incomplete(&self, key: &str) {
-                self.incomplete.lock().unwrap().push(key.to_string());
-            }
-            fn turn_in_flight(&self, k: &str) -> bool {
-                self.events
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|e| e == &format!("in_flight {k}"))
-            }
-            fn clear_incomplete(&self, key: &str) {
-                self.events
-                    .lock()
-                    .unwrap()
-                    .push(format!("settled {key}"));
-            }
-            fn tool_run(&self, _k: &str, _r: &str) {}
-            fn step_closed(&self, _k: &str) {}
-            fn stamp_probe(&self, _k: &str, _p: bool) {}
-            fn is_summarizer(&self, _k: &str) -> bool {
-                false
-            }
-            fn summarizer_chunk(&self, _k: &str, _t: &str) -> bool {
-                false
-            }
-            fn take_summarizer_reply(&self, _k: &str) -> String {
-                String::new()
-            }
-        }
-
-        /// The server: a bounded tail that streams one row the paint cannot name (so
-        /// the merge finds no anchor), and a whole-session rebuild that dies.
-        struct Server(Arc<crate::transcript::TranscriptStore>);
-        impl ChatEndpoint for Server {
+        impl ChatEndpoint for GapServer {
             fn request(
                 &self,
                 method: &str,
                 params: Value,
             ) -> BoxFuture<'static, Result<Value, AcpError>> {
-                assert_eq!(method, "session/load", "only a load is expected here");
-                let full = params
-                    .pointer("/_meta/replayTail")
-                    .and_then(Value::as_u64)
-                    .is_none();
-                if full {
-                    return Box::pin(async {
-                        Err(AcpError::internal_error().data("link died mid-rebuild"))
-                    });
+                if method == "_goose/unstable/session/info" {
+                    return Box::pin(async { Ok(json!({ "session": { "_meta": { "messageCount": 90 } } })) });
                 }
-                self.0
-                    .append_chunk("agent", "a row the paint cannot name", Some("z9"), false);
-                Box::pin(async { Ok(json!({ "ok": true })) })
+                assert_eq!(method, "session/load");
+                let tail = params.pointer("/_meta/replayTail").and_then(Value::as_u64);
+                self.loads.lock().unwrap().push(tail);
+                assert!(tail.is_some(), "a gap must never ask for the whole session");
+                self.store.append_chunk("user", "a newer question", Some("z1"), false);
+                self.store.append_chunk("agent", "a newer answer", Some("z2"), false);
+                Box::pin(async { Ok(json!({ "_meta": { "replaySkipped": 88 } })) })
             }
             fn notify(&self, _m: &str, _p: Value) -> Result<(), AcpError> {
                 Ok(())
@@ -504,70 +421,43 @@ mod tests {
             }
         }
 
-        // What the cache would have painted: an older turn this client had seen.
-        let seed = crate::transcript::TranscriptStore::new(Box::new(NullListener));
-        seed.set_session("roam:Phaethon:s1");
-        seed.append_chunk("user", "an older question", Some("m1"), false);
-        seed.append_chunk("agent", "an older answer", Some("m2"), false);
-        let painted = seed.rich_transcript();
-
         let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
-        store.set_session("roam:Phaethon:s1");
-        let host = Host {
+        let painted = seed_painted(&store);
+        let host = TestHost::new(store.clone());
+        let server = GapServer {
             store: store.clone(),
-            incomplete: StdMutex::new(Vec::new()),
-            events: StdMutex::new(Vec::new()),
+            loads: StdMutex::new(Vec::new()),
         };
         let plan = PaintPlan {
             suppress: false,
             merge: true,
             keep: false,
             tail: REPLAY_TAIL,
-            items: Some(painted.clone()),
+            items: Some(painted),
             complete: true,
         };
-        let server = Server(store.clone());
         crate::roam::runtime()
-            .block_on(load_with_plan(
-                &server,
-                &host,
-                &store,
-                "roam:Phaethon:s1",
-                "/work",
-                &plan,
-            ))
-            .expect("the open itself succeeded; only the rebuild failed");
+            .block_on(load_with_plan(&server, host.as_ref(), &store, "s1", "/w", &plan))
+            .expect("the load answered");
 
-        let kept = store.rich_transcript();
-        // Compare identity and content, not `seq`: that is a position stamp the store
-        // assigns itself, and the point here is WHICH rows survived.
-        let shape = |items: &[crate::Item]| -> Vec<(String, crate::ItemKind, String)> {
-            items
-                .iter()
-                .map(|i| (i.id.clone(), i.kind, i.text.clone()))
-                .collect()
-        };
         assert_eq!(
-            shape(&kept),
-            shape(&painted),
-            "the rows the client was reading are what survives — not a prefix of the rebuild"
+            server.loads.lock().unwrap().as_slice(),
+            [Some(REPLAY_TAIL as u64)],
+            "one bounded load, no rebuild"
         );
         assert_eq!(
-            host.incomplete.lock().unwrap().as_slice(),
-            ["roam:Phaethon:s1"],
-            "a transcript with a hole in it must never read back as current"
+            shape(&store.rich_transcript()),
+            vec![
+                ("z1".into(), crate::ItemKind::User, "a newer question".into()),
+                ("z2".into(), crate::ItemKind::Agent, "a newer answer".into()),
+            ],
+            "the newest tail is the transcript; the stale cache in front of it is gone"
         );
-        // The bar belongs to the whole load: it must not finish before the rebuild it caused.
-        let events = host.events.lock().unwrap().clone();
+        assert!(store.server_more(), "the history behind the tail is owed by the server");
         assert_eq!(
-            events.iter().filter(|e| e.starts_with("begin")).count(),
-            1,
-            "{events:?}"
-        );
-        assert_eq!(
-            events.last().map(String::as_str),
-            Some("end roam:Phaethon:s1"),
-            "the replay ends only after the rebuild: {events:?}"
+            host.events.lock().unwrap().as_slice(),
+            ["begin s1 suppress=false", "end s1"],
+            "one replay, begun and ended once"
         );
     }
 
@@ -579,7 +469,6 @@ mod tests {
         listed: StdMutex<String>,
         stamps: StdMutex<Vec<String>>,
         events: StdMutex<Vec<String>>,
-        incomplete: StdMutex<Vec<String>>,
     }
 
     impl TestHost {
@@ -589,7 +478,6 @@ mod tests {
                 listed: StdMutex::new(freshness_token(3)),
                 stamps: StdMutex::new(Vec::new()),
                 events: StdMutex::new(Vec::new()),
-                incomplete: StdMutex::new(Vec::new()),
             })
         }
     }
@@ -644,9 +532,6 @@ mod tests {
             false
         }
         fn clear_incomplete(&self, _key: &str) {}
-        fn mark_incomplete(&self, key: &str) {
-            self.incomplete.lock().unwrap().push(key.to_string());
-        }
         fn tool_run(&self, _key: &str, _run: &str) {}
         fn step_closed(&self, _key: &str) {}
         fn stamp_probe(&self, _key: &str, _persist: bool) {}
@@ -974,102 +859,6 @@ mod tests {
             host.events.lock().unwrap().as_slice(),
             ["begin s1 suppress=false", "end s1"],
             "a failed load still ends its replay"
-        );
-    }
-
-    #[test]
-    fn a_cancelled_gap_rebuild_restores_the_painted_rows() {
-        use futures::future::BoxFuture;
-        struct CancelledRebuild {
-            store: Arc<crate::transcript::TranscriptStore>,
-            full_started: Arc<std::sync::atomic::AtomicBool>,
-        }
-        impl ChatEndpoint for CancelledRebuild {
-            fn request(
-                &self,
-                method: &str,
-                params: Value,
-            ) -> BoxFuture<'static, Result<Value, AcpError>> {
-                assert_eq!(method, "session/load");
-                if params.pointer("/_meta/replayTail").is_none() {
-                    // The whole-session rebuild: park here so the test can
-                    // cancel with the store already cleared.
-                    self.full_started
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                    return Box::pin(futures::future::pending());
-                }
-                let store = self.store.clone();
-                Box::pin(async move {
-                    // An id the paint cannot name ⇒ a merge gap ⇒ full rebuild.
-                    store.append_chunk("agent", "unmatched", Some("z9"), false);
-                    Ok(json!({ "ok": true }))
-                })
-            }
-            fn notify(&self, _m: &str, _p: Value) -> Result<(), AcpError> {
-                Ok(())
-            }
-            fn wire_id(&self, display: &str) -> String {
-                display.to_string()
-            }
-            fn accepts_prompt(&self) -> bool {
-                true
-            }
-            fn label(&self) -> Option<String> {
-                None
-            }
-        }
-
-        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
-        let painted = seed_painted(&store);
-        let host = TestHost::new(store.clone());
-        let full_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let seen_started = full_started.clone();
-        let server = CancelledRebuild {
-            store: store.clone(),
-            full_started: full_started.clone(),
-        };
-        let task_store = store.clone();
-        let task_host = host.clone();
-        let task_painted = painted.clone();
-        crate::roam::runtime().block_on(async move {
-            let task = crate::roam::runtime().spawn(async move {
-                let plan = PaintPlan {
-                    suppress: false,
-                    merge: true,
-                    keep: false,
-                    tail: REPLAY_TAIL,
-                    items: Some(task_painted),
-                    complete: true,
-                };
-                load_with_plan(&server, task_host.as_ref(), &task_store, "s1", "/w", &plan).await
-            });
-            for _ in 0..200 {
-                if seen_started.load(std::sync::atomic::Ordering::SeqCst) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            assert!(
-                seen_started.load(std::sync::atomic::Ordering::SeqCst),
-                "the rebuild must have started before the cancellation"
-            );
-            task.abort();
-            let _ = task.await;
-        });
-
-        assert_eq!(
-            shape(&store.rich_transcript()),
-            shape(&painted),
-            "a dropped rebuild must not leave the chat empty or half-loaded"
-        );
-        assert_eq!(
-            host.incomplete.lock().unwrap().as_slice(),
-            ["s1"],
-            "the restored paint has a hole, so it cannot read back as current"
-        );
-        assert!(
-            host.events.lock().unwrap().iter().any(|e| e == "end s1"),
-            "the replay bar must end even for a cancelled load"
         );
     }
 
