@@ -35,6 +35,7 @@ impl RoamPeer {
             host,
             hub,
             cache,
+            wake: tokio::sync::Notify::new(),
         });
         // Own the identity bytes exactly once. Every retry shares this Arc;
         // the old code cloned the base64 String per attempt, leaving copies
@@ -93,7 +94,15 @@ impl RoamPeer {
                         // across the retry sleep. The line is kept short — it
                         // renders beside the peer name on one row.
                         task.emit_status(&format!("connecting: reconnect {attempts}"));
-                        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                        if task.backoff(delay).await {
+                            // A network change or a foreground return ended the sleep:
+                            // that is new news about the path, so the next failures
+                            // count from a fresh budget instead of running out on it.
+                            eprintln!(
+                                "grouse-core: roam peer '{label}' woken from backoff {attempts}"
+                            );
+                            attempts = 0;
+                        }
                     }
                 }
             }

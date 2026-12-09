@@ -2388,6 +2388,26 @@ impl Core {
         self.inner.peers.lock().push(peer);
     }
 
+    /// The device's network changed, or the app came back from the background
+    /// (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
+    /// Android cannot tell iroh itself, so without this a dial after a Wi-Fi /
+    /// cellular switch or a freeze runs over dead paths until it times out — and
+    /// ends every peer's re-dial backoff, so a dropped link dials again now. Never
+    /// dials a peer that is connected, dialing or closed. Cheap and idempotent:
+    /// call it on every network callback and every foreground return.
+    pub fn roam_network_changed(&self) {
+        let told = grouse_roam_core::roam_network_changed();
+        let peers: Vec<Arc<RoamPeer>> = self.inner.peers.lock().clone();
+        for peer in &peers {
+            peer.wake_redial();
+        }
+        eprintln!(
+            "grouse-core: roam network change: endpoint {}, {} peer(s) woken from backoff",
+            if told { "told" } else { "not bound yet" },
+            peers.len()
+        );
+    }
+
     /// Disconnect a roam peer (parallel peers stay live; only the named one
     /// is closed). Turns owned by that peer are lost with its link: without
     /// this they kept `in_flight`/`active_runs`/`incomplete` keys alive, so

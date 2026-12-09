@@ -179,9 +179,6 @@ pub fn card_fingerprint(card: &str) -> Result<String, RoamError> {
 /// handed out keep their own `Arc`, so replacing the shared node never cuts a
 /// live connection.
 fn shared_node(secret: &RoamSecret) -> Result<Arc<RoamingNode>, RoamError> {
-    /// The bound endpoint and the public id it was bound under.
-    type BoundNode = parking_lot::Mutex<Option<(String, Arc<RoamingNode>)>>;
-    static NODE: OnceLock<BoundNode> = OnceLock::new();
     let bytes = secret.key_bytes()?;
     let mut key: [u8; 32] = bytes.0.as_slice().try_into()
         .map_err(|_| RoamError::Message("identity must be 32 bytes".into()))?;
@@ -204,6 +201,29 @@ fn shared_node(secret: &RoamSecret) -> Result<Arc<RoamingNode>, RoamError> {
     })?;
     *held = Some((node_id, node.clone()));
     Ok(node)
+}
+
+/// The bound endpoint and the public id it was bound under (see [`shared_node`]).
+type BoundNode = parking_lot::Mutex<Option<(String, Arc<RoamingNode>)>>;
+static NODE: OnceLock<BoundNode> = OnceLock::new();
+
+/// Tell the shared endpoint that the device's network may have changed.
+///
+/// iroh watches the network itself on desktop systems, but Android does not expose
+/// network changes to native code (iroh's `Endpoint::network_change` documentation):
+/// without this call, an endpoint that went through a Wi-Fi/cellular switch or a
+/// background freeze keeps using dead paths and a dead relay connection, and every
+/// re-dial waits out its 30 s timeout. Harmless when nothing changed. Returns whether
+/// an endpoint was bound to tell; it does not wait for iroh to finish re-probing.
+pub fn roam_network_changed() -> bool {
+    let node = NODE
+        .get()
+        .and_then(|slot| slot.lock().as_ref().map(|(_, node)| node.clone()));
+    let Some(node) = node else { return false };
+    runtime().spawn(async move {
+        node.endpoint().network_change().await;
+    });
+    true
 }
 
 /// Upper bound on one iroh dial + roam handshake. Past a healthy relay this is
