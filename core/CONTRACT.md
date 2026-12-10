@@ -100,7 +100,7 @@ defaulting to real verification; roam byte stream). The UI supplies only
 | `rename_session(session_id, title)` / `archive_session` / `unarchive_session` / `delete_session` | — | re-list after |
 | `roam_connect(card, label)` | — | parallel peer (see §6) |
 | `roam_disconnect(label)` | | |
-| `roam_network_changed()` | — | the device's network changed or the app was foregrounded: re-check the shared roam endpoint and end every peer's re-dial backoff (§6). Dials nothing that is connected, dialing or closed |
+| `roam_network_changed()` | — | the device's network changed or the app was foregrounded: re-check the shared roam endpoint, end every peer's re-dial backoff, and restart a dial still in flight after 3 s (§6). Dials nothing that is connected or closed |
 | `roam_open_session(label, session_id)` | | |
 | `tasks_refresh()` | — | My Day (§3.6): open items, the done tail and handed-over tasks arrive in ONE `on_tasks` |
 | `activity()` | → `Vec<ActiveWork>` | §3.7: the chat's work lanes — delegate/sub-agent runs only (deliberate background work), oldest first. An ordinary call, even one still in flight, is the transcript's business, not a lane. Print `outcome`, not `status`: a delegate's call completes its ack in a second while the child works, and `cancelled` is set when the turn that fired it was stopped. A getter over the transcript the core holds (no network, no extra state), so it answers for a roam chat and a replayed one alike |
@@ -1066,7 +1066,11 @@ sets the drawer's green dot via `SessionHub::mark_new` instead of painting.
   whose next failures then count from a fresh budget. Without it, a link that
   dropped while the app was frozen re-dialed over the paths and relay
   connection the endpoint had before the freeze, each attempt waiting out its
-  30 s dial timeout. Uniffi only; the desktop does not need it.
+  30 s dial timeout. A dial already in flight when the call arrives is given
+  until it is 3 s old and then abandoned and restarted: the dial is one blocking
+  call that cannot be redirected, and one started just before a foreground
+  return otherwise held the peer for the rest of its timeout (29 s measured).
+  Uniffi only; the desktop does not need it.
 - **Card pins (ABI 20).** A peer whose card fingerprint was enrolled is
   rejected on dial when its card changes. The core owns the pin store (0600,
   under the app cache); clients only manage it through

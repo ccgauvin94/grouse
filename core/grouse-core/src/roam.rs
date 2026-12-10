@@ -135,6 +135,10 @@ pub enum Outcome {
     /// Terminal — retrying cannot fix a changed trust anchor; the user must
     /// clear the pin. `fail()` already emitted the reason.
     Refused,
+    /// A network change or a foreground return found the dial still running
+    /// ([`RoamPeer::await_dial`]): it was abandoned. Dial again now, with a
+    /// fresh budget and no backoff — nothing failed.
+    Redial,
 }
 
 /// One active roam endpoint: a direct iroh peer running its own goose (the
@@ -271,6 +275,42 @@ impl RoamPeer {
     /// hidden ones survive; only beyond the cap do we drop any other key.
     const MAX_SESSION_CWDS: usize = 4096;
 
+    /// How long a dial that a wake found in flight may keep running, measured
+    /// from its own start. A dial on a working path lands in about a second
+    /// (0.3–1.5 s measured on a phone, 2026-12-09), so one still running after
+    /// this is waiting on the paths it started with.
+    pub(crate) const DIAL_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// Wait for a dial — unless a wake ([`Self::wake_redial`]) finds it still
+    /// running once it is `grace` old. Then the handle comes back as `Err` for the
+    /// caller to abandon, so the supervisor can dial again over the network as it
+    /// is now.
+    ///
+    /// The dial is one blocking call with a 30 s timeout and nothing can reach
+    /// into it. Measured 2026-12-09: a dial that started 3 s before the app came
+    /// back to the foreground ran out its whole timeout, and the peer was ready
+    /// 29 s after the main connection was; the dial after it took under a second.
+    ///
+    /// A wake that lands while the dial is younger than `grace` does not abandon
+    /// it at once: the dial keeps the rest of its grace. That is what stops a
+    /// burst of network callbacks from restarting a healthy dial over and over.
+    /// With no wake at all, the dial runs to its own end as before.
+    pub(crate) async fn await_dial<T>(
+        &self,
+        mut dial: tokio::task::JoinHandle<T>,
+        grace: std::time::Duration,
+    ) -> Result<Result<T, tokio::task::JoinError>, tokio::task::JoinHandle<T>> {
+        let started = tokio::time::Instant::now();
+        tokio::select! {
+            done = &mut dial => return Ok(done),
+            _ = self.wake.notified() => {}
+        }
+        match tokio::time::timeout_at(started + grace, &mut dial).await {
+            Ok(done) => Ok(done),
+            Err(_) => Err(dial),
+        }
+    }
+
     /// Sleep out one re-dial backoff, or less: [`Self::wake_redial`] ends it early.
     /// True when it was woken.
     pub(crate) async fn backoff(&self, delay_ms: u64) -> bool {
@@ -280,8 +320,9 @@ impl RoamPeer {
         }
     }
 
-    /// End a re-dial backoff now. Only a supervisor that is asleep between attempts
-    /// is woken (`notify_waiters` stores no permit), so a connected, dialing or closed
+    /// End a re-dial backoff now, and put a dial in flight on notice
+    /// ([`Self::await_dial`]). Only a supervisor that is waiting in one of those two
+    /// places hears it (`notify_waiters` stores no permit), so a connected or closed
     /// peer is untouched and this can never start a second link.
     pub(crate) fn wake_redial(&self) {
         self.wake.notify_waiters();
@@ -808,6 +849,75 @@ mod tests {
         peer.wake_redial();
         let woken = rt.block_on(peer.backoff(30));
         assert!(!woken);
+    }
+
+    /// A dial that a wake finds still running after its grace is handed back to
+    /// be abandoned, instead of holding the peer for the rest of its 30 s timeout.
+    #[test]
+    fn a_wake_hands_back_a_dial_that_outlived_its_grace() {
+        let (peer, _rx) =
+            offline_peer("laptop", test_listener(), gate(Arc::new(AtomicBool::new(true))));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let started = std::time::Instant::now();
+        let stale = rt.block_on(async {
+            let dial = tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                "connected"
+            });
+            let waiter = peer.clone();
+            let task = tokio::spawn(async move {
+                waiter.await_dial(dial, std::time::Duration::from_millis(20)).await
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            peer.wake_redial();
+            let outcome = task.await.unwrap();
+            if let Err(handle) = &outcome {
+                handle.abort();
+            }
+            outcome.is_err()
+        });
+        assert!(stale, "the dial must come back for the caller to abandon");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// A wake that lands on a young dial does not abandon it: the dial keeps the
+    /// rest of its grace, so a burst of network callbacks cannot restart a dial
+    /// that is about to land.
+    #[test]
+    fn a_wake_leaves_a_young_dial_its_grace() {
+        let (peer, _rx) =
+            offline_peer("laptop", test_listener(), gate(Arc::new(AtomicBool::new(true))));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let landed = rt.block_on(async {
+            let dial = tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                "connected"
+            });
+            let waiter = peer.clone();
+            let task = tokio::spawn(async move {
+                waiter.await_dial(dial, std::time::Duration::from_secs(30)).await
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            peer.wake_redial();
+            task.await.unwrap()
+        });
+        assert_eq!(landed.ok().map(|joined| joined.unwrap()), Some("connected"));
+    }
+
+    /// With no wake, a slow dial is never cut short: only its own timeout ends it.
+    #[test]
+    fn a_dial_nobody_woke_runs_past_its_grace() {
+        let (peer, _rx) =
+            offline_peer("laptop", test_listener(), gate(Arc::new(AtomicBool::new(true))));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let landed = rt.block_on(async {
+            let dial = tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                "connected"
+            });
+            peer.await_dial(dial, std::time::Duration::from_millis(10)).await
+        });
+        assert_eq!(landed.ok().map(|joined| joined.unwrap()), Some("connected"));
     }
 
     #[test]

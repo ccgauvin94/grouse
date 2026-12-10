@@ -2398,9 +2398,11 @@ impl Core {
     /// (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
     /// Android cannot tell iroh itself, so without this a dial after a Wi-Fi /
     /// cellular switch or a freeze runs over dead paths until it times out — and
-    /// ends every peer's re-dial backoff, so a dropped link dials again now. Never
-    /// dials a peer that is connected, dialing or closed. Cheap and idempotent:
-    /// call it on every network callback and every foreground return.
+    /// ends every peer's re-dial backoff, so a dropped link dials again now. A dial
+    /// already in flight is abandoned and restarted once it is
+    /// `RoamPeer::DIAL_GRACE` old, because it started on the network as it was.
+    /// Never dials a peer that is connected or closed. Cheap and idempotent: call
+    /// it on every network callback and every foreground return.
     pub fn roam_network_changed(&self) {
         let told = grouse_roam_core::roam_network_changed();
         let peers: Vec<Arc<RoamPeer>> = self.inner.peers.lock().clone();
@@ -2408,7 +2410,7 @@ impl Core {
             peer.wake_redial();
         }
         eprintln!(
-            "grouse-core: roam network change: endpoint {}, {} peer(s) woken from backoff",
+            "grouse-core: roam network change: endpoint {}, {} peer(s) woken",
             if told { "told" } else { "not bound yet" },
             peers.len()
         );

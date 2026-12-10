@@ -54,6 +54,15 @@ impl RoamPeer {
                 }
                 match task.attempt(&secret, &card, &label).await {
                     Outcome::Closed | Outcome::Refused => return,
+                    Outcome::Redial => {
+                        // The dial did not fail: it was abandoned because the
+                        // network it started on is old news. No backoff, and the
+                        // next failures count from a fresh budget.
+                        eprintln!(
+                            "grouse-core: roam peer '{label}' dial abandoned on a network change; dialing again"
+                        );
+                        attempts = 0;
+                    }
                     Outcome::Retry(reason) => {
                         if task.inner.lock().closing {
                             return;
@@ -138,13 +147,30 @@ impl RoamPeer {
         }
         // 1. Dial (blocking, seconds) off the runtime.
         self.emit_status("connecting: dialing");
-        let dialed = tokio::task::spawn_blocking({
+        let dial = tokio::task::spawn_blocking({
             let secret = secret.clone();
             let card = card.to_string();
             let label = label.to_string();
             move || grouse_roam_core::roam_connect_with_secret(&secret, &card, Some(label))
-        })
-        .await;
+        });
+        let dialed = match self.await_dial(dial, Self::DIAL_GRACE).await {
+            Ok(dialed) => dialed,
+            Err(stale) => {
+                // The blocking dial cannot be cancelled; it ends by itself within
+                // its timeout. If it lands after all, that link has no owner:
+                // close it, or the host keeps a connection nobody reads.
+                runtime().spawn(async move {
+                    if let Ok(Ok(stream)) = stale.await {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            stream.shutdown();
+                            stream.cancel();
+                        })
+                        .await;
+                    }
+                });
+                return Outcome::Redial;
+            }
+        };
         let stream = match dialed {
             Ok(Ok(stream)) => stream,
             Ok(Err(error)) => return Outcome::Retry(format!("roam connect: {error}")),
