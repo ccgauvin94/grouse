@@ -9,6 +9,8 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+# The core's one JNI entry point resolves this class and method by name.
+-keep class id.gauvin.grouse.AndroidContext { *; }
 
 # JNA itself reflects over Structure fields and Library interfaces.
 -keep class com.sun.jna.** { *; }

@@ -385,6 +385,10 @@ class ConnectionManager private constructor(context: Context) {
 
     /** The last core log line already copied to logcat (see [mirrorCoreLog]). */
     private var coreLogSeen: String? = null
+    /** How many untimed core log lines (recorded panics) are already mirrored. */
+    private var coreLogOtherSeen = 0
+    /** A core log line proper: `  12345ms  text`. Anything else is panic text. */
+    private val coreLogTimed = Regex("""^\s*\d+ms\s""")
 
     /** Copy the core's new turn-log lines to logcat under `GrouseCore`.
      *
@@ -396,13 +400,24 @@ class ConnectionManager private constructor(context: Context) {
      *  MAIN THREAD ONLY, and never from inside a core callback: `core.turnLog()` takes the
      *  core's state lock. */
     private fun mirrorCoreLog() {
-        val lines = runCatching { core.turnLog() }.getOrNull().orEmpty()
+        val all = runCatching { core.turnLog() }.getOrNull().orEmpty()
             .lines().filter { it.isNotBlank() }
+        // The core appends its recorded panics AFTER the timed lines, every time.
+        // Tracking "the last line seen" over the whole text therefore stopped at a
+        // panic line for good, and nothing was mirrored again (found 2026-12-09 on
+        // a phone whose core had caught two panics). Timed lines and the rest are
+        // tracked apart.
+        val timed = all.filter { coreLogTimed.containsMatchIn(it) }
         // The core's buffer is a ring: when the line we stopped at has rotated out,
         // everything it holds is new.
-        val from = coreLogSeen?.let { lines.lastIndexOf(it) + 1 } ?: 0
-        for (line in lines.drop(from)) runCatching { android.util.Log.i("GrouseCore", line) }
-        lines.lastOrNull()?.let { coreLogSeen = it }
+        val from = coreLogSeen?.let { timed.lastIndexOf(it) + 1 } ?: 0
+        for (line in timed.drop(from)) runCatching { android.util.Log.i("GrouseCore", line) }
+        timed.lastOrNull()?.let { coreLogSeen = it }
+        val other = all.filterNot { coreLogTimed.containsMatchIn(it) }
+        for (line in other.drop(coreLogOtherSeen)) {
+            runCatching { android.util.Log.w("GrouseCore", line.take(600)) }
+        }
+        coreLogOtherSeen = maxOf(coreLogOtherSeen, other.size)
     }
 
     /** Absolute path of the app-private turn log (pull with `adb shell run-as`). */
@@ -4443,6 +4458,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // saying "running" after the turn is over.
         refreshActivity()
         noteApp("app: runEnded $sessionId stop=$stopReason shown=${sessionId == currentSession.value} current=${currentSession.value}")
+        mirrorCoreLog()
         // The turn is over. A queued follow-up in this same chat re-acquires below,
         // before the short release grace expires, so the CPU hold never lapses
         // between back-to-back turns.

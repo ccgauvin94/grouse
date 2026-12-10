@@ -146,6 +146,10 @@ final class Buffer: CoreListener, @unchecked Sendable {
         lock.lock(); _usage = (used, size); lock.unlock()
     }
 
+    func onActiveRun(sessionId: String, runId: String) {
+        note("activeRun \(sessionId) run=\(runId.isEmpty ? "(none)" : String(runId.prefix(8)))")
+    }
+
     func onRunEnded(sessionId: String, stopReason: String) {
         lock.lock(); _runEnds += 1; lock.unlock()
         say("  turn ended (\(stopReason))")
@@ -324,6 +328,40 @@ guard waitFor("the wire to come up", seconds: 30, { buffer.status == "ready" }) 
 // connect just created), then switch to <other> and back twice, printing every row op.
 // This is the path an idle-chat reopen cannot show: what the cache is stamped with after
 // a turn, and whether the next opens merge, repaint or stay quiet.
+// GROUSE_DELETE=<session id>: delete a chat a test run created, and nothing else.
+if let sid = ProcessInfo.processInfo.environment["GROUSE_DELETE"], !sid.isEmpty {
+    core.deleteSession(sessionId: sid)
+    Thread.sleep(forTimeInterval: 3)
+    say("deleted \(sid)")
+    core.disconnect()
+    exit(0)
+}
+
+// GROUSE_ATTACH=<session id>: open a chat whose turn another connection is running, and
+// watch what this one is told for GROUSE_WATCH seconds — is the run announced, do its
+// rows stream here, does its end arrive.
+if let sid = ProcessInfo.processInfo.environment["GROUSE_ATTACH"], !sid.isEmpty {
+    buffer.markPhase()
+    core.openSession(sessionId: sid)
+    _ = waitFor("the open answer", seconds: 60, { buffer.opened })
+    let watch = Double(env("GROUSE_WATCH", "30")) ?? 30
+    let step = 5.0
+    var waited = 0.0
+    while waited < watch {
+        Thread.sleep(forTimeInterval: step)
+        waited += step
+        say(String(format: "  +%.0fs  turnInFlight=%@ rows=%d runEnds=%d", waited,
+                   String(core.turnInFlight(sessionId: sid)), buffer.rows.count, buffer.runEnds))
+    }
+    for line in buffer.timeline { say("    \(line)") }
+    say("    -- last rows")
+    for row in buffer.rows.suffix(4) { say("      \(oneLine(row))") }
+    say("    -- core log")
+    say(core.turnLog())
+    core.disconnect()
+    exit(0)
+}
+
 if let other = ProcessInfo.processInfo.environment["GROUSE_TURN"], !other.isEmpty {
     core.listSessions()
     _ = waitFor("sessions", seconds: 30, { !buffer.sessions.isEmpty })

@@ -2224,3 +2224,120 @@ fn a_remote_change_merges_the_tail_and_a_moved_timestamp_reloads_nothing() {
 
     core.disconnect();
 }
+
+// ---------------------------------------------------------------------------
+// A turn another connection is running: the server streams it to that
+// connection only, so this client is told it exists (session/info) and nothing
+// more. It follows the run by asking again: steps appear as the server saves
+// them, and the turn ends when the server stops reporting the run.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_turn_running_elsewhere_is_followed_to_its_end() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    *server.history.lock() = 3;
+    *server.info_count.lock() = 3;
+    *server.info_run.lock() = Some("run-elsewhere".to_string());
+
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "transient ready");
+    core.open_session("sess-r".to_string());
+
+    // The open finds the run and the chat reads as working.
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::ActiveRun(sid, run) if sid == "sess-r" && run == "run-elsewhere"),
+        "the running turn is announced",
+    );
+    assert!(core.turn_in_flight("sess-r".to_string()), "a run found on open is a turn in flight");
+    let last_row = |core: &grouse_core::Core| -> String {
+        core.transcript().last().map(|m| m.content.clone()).unwrap_or_default()
+    };
+    assert_eq!(last_row(&core), "history row 2");
+
+    // The turn saves two more messages. Nothing is pushed to this client; it
+    // finds them itself while the run is still live.
+    *server.history.lock() = 5;
+    *server.info_count.lock() = 5;
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while last_row(&core) != "history row 4" {
+        assert!(
+            Instant::now() < deadline,
+            "the turn's saved steps never appeared: {}\n{}",
+            last_row(&core),
+            core.turn_log()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(core.turn_in_flight("sess-r".to_string()), "still working: the run has not ended");
+
+    // The run finishes with one last message. Again nothing is pushed.
+    *server.history.lock() = 6;
+    *server.info_count.lock() = 6;
+    *server.info_run.lock() = None;
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::RunEnded(sid, stop) if sid == "sess-r" && stop == "ended"),
+        "the followed turn ends",
+    );
+    assert!(!core.turn_in_flight("sess-r".to_string()), "the chat is released");
+    assert_eq!(last_row(&core), "history row 5", "the reply is on screen when the turn ends");
+    let rows: Vec<String> = core.transcript().iter().map(|m| m.content.clone()).collect();
+    let unique: std::collections::HashSet<&String> = rows.iter().collect();
+    assert_eq!(unique.len(), rows.len(), "no row is shown twice: {rows:?}");
+
+    core.disconnect();
+}
+
+#[test]
+fn a_reload_during_a_followed_turn_fetches_from_the_server() {
+    // A chat that adopted a run used to answer every reload with "turn in flight,
+    // keeping the live store": correct for a turn streamed HERE (the store is the
+    // only copy of the reply), wrong for one streamed elsewhere, where the store
+    // holds nothing the server lacks. The chat could not show a message another
+    // client had sent until the app was restarted.
+    let h = spine_harness();
+    let (server, port) = h.server();
+    *server.history.lock() = 3;
+    *server.info_count.lock() = 3;
+    *server.info_run.lock() = Some("run-elsewhere".to_string());
+
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "transient ready");
+    core.open_session("sess-f".to_string());
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::ActiveRun(sid, run) if sid == "sess-f" && run == "run-elsewhere"),
+        "the running turn is announced",
+    );
+    let last_row = |core: &grouse_core::Core| -> String {
+        core.transcript().last().map(|m| m.content.clone()).unwrap_or_default()
+    };
+    assert_eq!(last_row(&core), "history row 2");
+
+    // The server holds two more messages. The reported count is left alone so
+    // the follower has no reason to fetch them: only the reload can.
+    *server.history.lock() = 5;
+    core.refresh_session("sess-f".to_string(), grouse_core::RefreshMode::Full);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while last_row(&core) != "history row 4" {
+        assert!(
+            Instant::now() < deadline,
+            "the reload fetched nothing: {}\n{}",
+            last_row(&core),
+            core.turn_log()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(core.turn_in_flight("sess-f".to_string()), "the run is still live");
+    let rows: Vec<String> = core.transcript().iter().map(|m| m.content.clone()).collect();
+    let unique: std::collections::HashSet<&String> = rows.iter().collect();
+    assert_eq!(unique.len(), rows.len(), "no row is shown twice: {rows:?}");
+
+    core.disconnect();
+}

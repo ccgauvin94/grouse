@@ -1469,6 +1469,8 @@ dependencies = [
  "grouse-roam-core",
  "grouse-unstable",
  "image",
+ "jni 0.21.1",
+ "ndk-context",
  "parking_lot",
  "rustls",
  "serde",
