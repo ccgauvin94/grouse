@@ -6,6 +6,17 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — roam reconnects promptly after returning to the app
+
+- **Core (roam):** a roam dial that was already running when the app came back to the
+  foreground kept waiting out its 30 s timeout, so the peer was ready long after the
+  main connection was. Measured on a phone: main back in 1.6 s, roam in 29 s; the dial
+  after the stuck one took under a second. `roam_network_changed()` used to wake only a
+  peer asleep between dials. It now also restarts a dial that is still running once it
+  is 3 s old. A younger dial keeps the rest of those 3 s, so a burst of network
+  callbacks does not restart a dial that is about to land. Needs `just android-libs`
+  to reach the APK.
+
 ### Fixed — Android: the main connection comes back after the phone sleeps
 
 - **Android:** with a roam chat on screen, a main connection that dropped while the
