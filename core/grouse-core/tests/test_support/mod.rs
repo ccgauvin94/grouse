@@ -418,6 +418,9 @@ pub(crate) struct FakeServer {
     /// The `_meta.messageCount` that probe reports — the cache-freshness token's
     /// source. A case moves it to play "another client wrote to this chat".
     pub(crate) info_count: Arc<Mutex<i64>>,
+    /// The run that probe reports as live (`_meta.goose.activeRunId`); `None`
+    /// reports an explicit null, which is what goose says when the chat is idle.
+    pub(crate) info_run: Arc<Mutex<Option<String>>>,
     /// Extra `session/list` rows after the default one, so a case can list the
     /// chats it opens (every real chat is listed before it is tapped, and the
     /// list's `_meta.messageCount` is what a cold open's cache is stamped with).
@@ -502,6 +505,7 @@ impl FakeServer {
             replay_alt_id: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             info_stamp: Arc::new(Mutex::new("2026-08-12T13:00:00.000Z".to_string())),
             info_count: Arc::new(Mutex::new(3)),
+            info_run: Arc::new(Mutex::new(None)),
             extra_list_rows: Arc::new(Mutex::new(Vec::new())),
             push: Arc::new(Mutex::new(None)),
             tool_turn: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1004,7 +1008,10 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 "sessionId": params.get("sessionId").cloned().unwrap_or(Value::Null),
                 "session": {
                     "updatedAt": server.info_stamp.lock().clone(),
-                    "_meta": { "messageCount": *server.info_count.lock() }
+                    "_meta": {
+                        "messageCount": *server.info_count.lock(),
+                        "goose": { "activeRunId": server.info_run.lock().clone() }
+                    }
                 }
             }),
             // goose's real shape for a select set: the CURRENT list with the

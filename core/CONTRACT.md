@@ -152,6 +152,10 @@ pub trait CoreListener {
     // The live turn's run id for a session (session_info_update
     // _meta.goose.activeRunId); empty run_id = the run ended. The steer key:
     // a UI holds it to inject mid-turn input via GrouseUnstable::steer.
+    // Also emitted for a run found by a session/info probe on open: one that
+    // another connection started. goose streams nothing of it here, so the core
+    // polls session/info until the run is gone, merges the saved tail, and then
+    // emits the empty run_id and on_run_ended itself (src/followed_run.rs).
     fn on_active_run(&self, session_id: String, run_id: String);
     // Slash commands the server can execute right now (available_commands_update).
     fn on_commands(&self, commands: Vec<String>);

@@ -6,6 +6,24 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a turn running on another device shows as working, and finishes
+
+- **Core:** opening a chat whose turn another device started marked it as working and
+  then never released it. goose streams a turn only to the connection that sent the
+  prompt, so the second client was told the run existed and nothing after that: no
+  rows and no end. The chat stayed on "working" (and on Android kept its wake lock)
+  until it was reopened. The core now follows such a run by asking the server about it
+  every 3 seconds. Messages the server has saved since the last look are merged in as
+  the turn goes, and when the server stops reporting the run the reply is fetched and
+  the turn ends as any other does. Checked against the live server with two
+  connections: the second one showed the reply and released the chat when the first
+  one's turn finished.
+- The reply does not stream word by word on the second device. goose does not send
+  it there; it appears when the server has saved it.
+- The turn-state line reads "running on another connection" for such a turn.
+- No client change and no new FFI method: the clients already show a chat as working
+  when the core announces a run.
+
 ### Fixed — a chat no longer re-downloads itself from the start
 
 - **Core:** when the server reported a change to the chat on screen, the app cleared it

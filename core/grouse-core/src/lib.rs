@@ -36,6 +36,7 @@ uniffi::setup_scaffolding!();
 mod advisor;
 mod attachments;
 mod connection;
+mod followed_run;
 mod hidden;
 mod my_day;
 mod paging;
@@ -1094,6 +1095,10 @@ struct CoreState {
     /// it on its connection (and the peer had none, so the peer's fresh-cache
     /// opens appended the last turn again).
     suppressing: HashSet<String>,
+    /// Chat → the run a probe found running there, while no live row of it has
+    /// reached this client. Such a run is followed by polling
+    /// (`Core::follow_adopted_run`); the first live row removes the entry.
+    unstreamed_runs: HashMap<String, String>,
     /// Sessions whose replay runs behind rows already on screen (a merge
     /// catch-up): no progress events (see `DispatchHost::quiet_replay`).
     quiet_replays: HashSet<String>,
@@ -2704,11 +2709,17 @@ impl Core {
             Some(id) if !id.is_empty() => id.chars().take(8).collect::<String>(),
             _ => "none".to_string(),
         };
+        let server = if run == "none" {
+            " · no server run"
+        } else if self.follows_a_run(&session_id) {
+            " · running on another connection"
+        } else {
+            " · server run live"
+        };
         format!(
-            "run {run} · idle {idle}s · {} items · {}{}",
+            "run {run} · idle {idle}s · {} items · {}{server}",
             store.rich_transcript().len(),
             if replaying { "replaying" } else { "live" },
-            if run == "none" { " · no server run" } else { " · server run live" },
         )
     }
 
@@ -4979,7 +4990,13 @@ impl Core {
         self.note(format!("run-adopt {key} run={run} (session/info)"));
         // The notification path, reused whole: it records the run, marks the chat
         // in-flight (so sends queue), and emits `on_active_run` to the clients.
-        crate::session::DispatchHost::active_run(self, key.to_string(), run);
+        crate::session::DispatchHost::active_run(self, key.to_string(), run.clone());
+        // Nothing will tell this client when that run ends (goose streams a turn
+        // to the connection that started it), so ask until it does.
+        let adopted = self.inner.state.lock().active_runs.get(key) == Some(&run);
+        if adopted {
+            self.follow_adopted_run(key, &run);
+        }
     }
 }
 
@@ -5206,7 +5223,17 @@ impl crate::session::DispatchHost for Core {
     /// session, so it can never drop another chat's chunks — a chat on a peer
     /// went silent when the main connection happened to be in that window.
     fn accepts_chat(&self, key: &str) -> bool {
-        !self.inner.state.lock().suppressing.contains(key)
+        let mut state = self.inner.state.lock();
+        // A LIVE row (not a replayed or paged one) for a run being followed by
+        // polling: the stream reaches this client after all, so its own
+        // notifications end it (`Core::follow_adopted_run`).
+        if !state.unstreamed_runs.is_empty()
+            && !state.replaying.contains(key)
+            && !state.backfill.get(key).is_some_and(|b| b.page.is_some())
+        {
+            state.unstreamed_runs.remove(key);
+        }
+        !state.suppressing.contains(key)
     }
     fn background(&self, key: &str) {
         self.inner.hub.mark_new(key);
