@@ -5209,7 +5209,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // A fresh config (first connect of the process, or host/port/key/cwd changed) needs a
         // real `connect()` — the core's new/open intents reuse the LAST config only. connect()
         // is the one blocking core intent (bounded ≤15s), so it runs on a worker thread.
-        if (lastConfig != base) {
+        // So does an attach whose wire is down: nothing else would dial for it (`openMustDial`).
+        if (openMustDial(configChanged = lastConfig != base, wireUp = canReuseLive, attachOnly = attachOnly)) {
             lastConfig = base
             // Warm the freshness table + session dir so connect_resume's
             // suppress-vs-replay decision can match the cache stamp (no wire
@@ -5264,6 +5265,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             core.openSession(resume)
         }
         // An attach on a live wire is already satisfied: it is up, and nothing is bound.
+        // (An attach on a DEAD wire dialed above.)
         else if (!attachOnly) core.newSessionWithMode(pendingRecipeId.also { pendingRecipeId = null },
                                      pendingProjectId.also { pendingProjectId = null },
                                      pendingMode.also { pendingMode = null })

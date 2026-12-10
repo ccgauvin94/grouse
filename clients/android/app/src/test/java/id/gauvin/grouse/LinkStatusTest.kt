@@ -101,4 +101,28 @@ class LinkStatusTest {
         assertFalse(linkFailureIsTerminal("connection reset by peer"))
         assertFalse(linkFailureIsTerminal(""))
     }
+
+    @Test
+    fun `an attach dials when the wire is down, even with the same configuration`() {
+        // The foreground return after the core gave up: nothing else would dial, and the
+        // app sat "connecting" for good with a stale chat list.
+        assertTrue(openMustDial(configChanged = false, wireUp = false, attachOnly = true))
+    }
+
+    @Test
+    fun `an attach on a live wire is already satisfied`() {
+        assertFalse(openMustDial(configChanged = false, wireUp = true, attachOnly = true))
+    }
+
+    @Test
+    fun `a resume or a new chat on the same configuration is the core's to reconnect`() {
+        assertFalse(openMustDial(configChanged = false, wireUp = false, attachOnly = false))
+        assertFalse(openMustDial(configChanged = false, wireUp = true, attachOnly = false))
+    }
+
+    @Test
+    fun `a changed configuration always dials`() {
+        assertTrue(openMustDial(configChanged = true, wireUp = true, attachOnly = false))
+        assertTrue(openMustDial(configChanged = true, wireUp = true, attachOnly = true))
+    }
 }

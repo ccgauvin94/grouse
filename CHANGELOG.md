@@ -6,6 +6,16 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — Android: the main connection comes back after the phone sleeps
+
+- **Android:** with a roam chat on screen, a main connection that dropped while the
+  phone slept never came back: the chat list went stale, and opening a main chat sat on
+  "Loading conversation…" until the app was restarted. The foreground return asks for
+  the wire only (it must not bind a chat over the roam one), and with an unchanged
+  configuration that request dialed nothing while still marking the app as connecting,
+  so every later open queued behind it. The core used to hide this by retrying forever;
+  since it stops after six attempts, the app has to dial. It now does.
+
 ### Fixed — Android: roam connects again with a VPN up
 
 - **Android:** 0.3.56 gave the core the JVM so iroh could read the phone's own DNS
