@@ -123,8 +123,10 @@ private convention (Android historically `GROUSE_PUSH_ENDPOINT`, desktop
 ```
 
 Anything that is not a JSON object is treated as a briefing (`text` = the raw
-body). `text` is optional — a sender that cannot know the reply (a server-side
-hook never sees the transcript) may omit it.
+body), and so is an object that names neither `type` nor `text`. For a `turn`,
+`text` is optional — a sender that cannot know the reply (a server-side hook never
+sees the transcript) may omit it, and the notification then reads "The reply is
+ready." A `notify` or `task` with no text is dropped: there is nothing to say.
 
 The three known types differ in where a TAP lands, which is the whole reason
 `task` exists apart from `briefing`:
