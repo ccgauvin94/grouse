@@ -240,7 +240,14 @@ final class ProbeListener: GrouseUnstableListener, @unchecked Sendable {
     func onExtensions(extensions: String) {}
     func onSessionExtensions(sessionId: String, extensions: String) {}
     func onExtensionCatalog(sessionId: String, extensions: String) {}
-    func onConfigValue(key: String, value: String) {}
+    private var configValues: [String: String] = [:]
+    func onConfigValue(key: String, value: String) {
+        lock.lock(); configValues[key] = value; lock.unlock()
+    }
+    func configValue(_ key: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return configValues[key]
+    }
     func onSupportedModels(provider: String, models: String) {}
     func onProviders(providers: String) {}
     func onPeerProviders(peer: String, providers: String) {}
@@ -337,7 +344,24 @@ if let sid = ProcessInfo.processInfo.environment["GROUSE_DELETE"], !sid.isEmpty 
     exit(0)
 }
 
-// GROUSE_ATTACH=<session id>: open a chat whose turn another connection is running, and
+// GROUSE_CONFIG_READ=<key> with GROUSE_CONFIG_OUT=<file>: read one server config value
+// into a file. The value is never printed: it can be a capability URL.
+if let key = ProcessInfo.processInfo.environment["GROUSE_CONFIG_READ"], !key.isEmpty {
+    let out = env("GROUSE_CONFIG_OUT", "")
+    let configListener = ProbeListener()
+    let unstable = GrouseUnstable(listener: configListener)
+    DispatchQueue.global().async { unstable.configRead(key: key) }
+    _ = waitFor("the config value", seconds: 20, { configListener.configValue(key) != nil })
+    let value = configListener.configValue(key) ?? ""
+    if !out.isEmpty {
+        FileManager.default.createFile(atPath: out, contents: Data(value.utf8),
+                                       attributes: [.posixPermissions: 0o600])
+    }
+    say("config \(key): \(value.count) characters\(out.isEmpty ? "" : " written to the file")")
+    core.disconnect()
+    exit(0)
+}
+
 // watch what this one is told for GROUSE_WATCH seconds — is the run announced, do its
 // rows stream here, does its end arrive.
 if let sid = ProcessInfo.processInfo.environment["GROUSE_ATTACH"], !sid.isEmpty {
