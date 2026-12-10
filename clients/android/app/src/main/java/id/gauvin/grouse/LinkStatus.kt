@@ -71,6 +71,22 @@ fun roamLinkState(status: String?): LinkState = when {
  *  decides. */
 val LINK_RETRY_DELAYS_MS = longArrayOf(1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 30_000)
 
+/** Must this open DIAL, rather than ask the core to act on the wire it already has?
+ *
+ *  A changed configuration always dials. With the same configuration, a resume or a new
+ *  chat is handed to the core, which reconnects by itself when its wire is down. An
+ *  ATTACH has no such call behind it: it asks for the wire and nothing else, so when the
+ *  wire is down the app has to dial for it.
+ *
+ *  It did not, and it still marked itself as connecting. Measured 2026-12-09: the main
+ *  wire dropped while a roam chat was on screen, the core spent its six retries with the
+ *  screen off, and the foreground return's attach dialed nothing. Every later open then
+ *  queued behind a connect that was not happening: a stale chat list and "Loading
+ *  conversation…" until the app was restarted. The core's retry loop used to hide this
+ *  by never giving up. */
+fun openMustDial(configChanged: Boolean, wireUp: Boolean, attachOnly: Boolean): Boolean =
+    configChanged || (attachOnly && !wireUp)
+
 /** Is this failure one that retrying cannot fix?
  *
  *  The host ANSWERED and refused us (a rotated secret key, a cert the app will not trust).
