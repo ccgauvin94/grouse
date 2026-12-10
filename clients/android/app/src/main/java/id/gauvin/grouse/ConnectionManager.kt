@@ -2011,10 +2011,20 @@ class ConnectionManager private constructor(context: Context) {
         // take a tap, a scroll position or a send meant for that one. A chat seen recently
         // is put back from memory in this same message (see [shelf]); any other paints
         // within milliseconds from the core's cache.
-        shelveShownChat(sessionId)
-        discardRepaint()
-        messages.clear(); lastSessionId = sessionId; currentSession.value = sessionId
-        unshelve(sessionId)
+        //
+        // The chat ALREADY on screen is the exception, and keeps its rows: the core sends
+        // an open as the difference from what this client shows, which for a chat it is
+        // still showing is nothing at all. Clearing here left the right title over an
+        // empty chat until the app was restarted (see `opensChatOnScreen`).
+        if (opensChatOnScreen(currentSession.value, sessionId)) {
+            flushRepaint()   // rows of a repaint still being collected are this chat's too
+            lastSessionId = sessionId
+        } else {
+            shelveShownChat(sessionId)
+            discardRepaint()
+            messages.clear(); lastSessionId = sessionId; currentSession.value = sessionId
+            unshelve(sessionId)
+        }
 
         voiceChatChanged()
         resetContextUsage()
@@ -5433,6 +5443,20 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         fun roamPeer(sessionId: String?): String? =
             sessionId?.takeIf { it.startsWith("roam:") }
                 ?.removePrefix("roam:")?.substringBefore(':')?.ifBlank { null }
+
+        /** Is an open asking for the chat this screen already shows?
+         *
+         *  Then the rows on screen stay. The core tracks what a client shows per chat and
+         *  paints an open as the difference from it (`core/CONTRACT.md` §3.2); it only
+         *  repaints in full after the client showed ANOTHER chat. For the chat still on
+         *  screen the difference is nothing, so a client that clears its list first is
+         *  left with none.
+         *
+         *  Measured 2026-12-09: send a prompt, leave the app, tap the "Grouse replied"
+         *  notification. The tap opens the chat that was left on screen, and it came up
+         *  with the right title and no messages. This is the most common way to reach a
+         *  finished reply. */
+        fun opensChatOnScreen(shown: String?, opening: String): Boolean = shown == opening
 
         /** The chat a MAIN-wire reconnect may resume: the one on screen, and only when this
          *  wire owns it.

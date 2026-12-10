@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — Android: tapping a reply notification no longer opens a blank chat
+
+- **Android:** send a prompt, leave the app, tap the "Grouse replied" notification: the
+  chat came up with the right title and no messages, and stayed that way until the app
+  was restarted. The tap opens the chat that was left on screen, and the open cleared
+  the list before asking the core for it. The core sends an open as the difference from
+  what the client shows, which for a chat it is still showing is nothing. Opening the
+  chat already on screen now keeps its rows. Measured on a phone, with a turn that
+  finished in the background.
 ### Fixed — a push with no text no longer shows raw JSON
 
 - **Core (notifications):** a pushed envelope whose `text` was empty or missing was
