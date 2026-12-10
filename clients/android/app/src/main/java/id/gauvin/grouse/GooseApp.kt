@@ -11,6 +11,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 class GooseApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Before the core exists: its network stack reads this on first use.
+        AndroidContext.installOnce(this)
         val cm = ConnectionManager.get(this)
         Push.refresh(this)   // re-register the UnifiedPush endpoint if push is enabled
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

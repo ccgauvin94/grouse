@@ -35,6 +35,8 @@ uniffi::setup_scaffolding!();
 
 mod advisor;
 mod attachments;
+#[cfg(target_os = "android")]
+mod android_context;
 mod connection;
 mod followed_run;
 mod hidden;
@@ -1869,7 +1871,9 @@ impl Core {
             // contain the reply being streamed, and clearing the store here would
             // throw away the only copy of it. The live store is repainted as-is
             // (open_session_inner / the peer's load_session take it from here).
-            let live_turn = self.inner.state.lock().in_flight.contains(&session_id);
+            // (A turn that runs on another connection streams nothing here, so
+            // it is reloaded like any other chat: `turn_streams_here`.)
+            let live_turn = self.turn_streams_here(&session_id);
             if live_turn {
                 self.note(format!(
                     "refresh {session_id}: turn in flight — keeping the live store, not rebuilding"
@@ -1923,7 +1927,7 @@ impl Core {
         // away mid-reply, come back, the reply is gone or restarts mid-sentence).
         // So the live store is painted back to the newly displayed client and the
         // wire is only asked to bind.
-        let live_turn = self.inner.state.lock().in_flight.contains(&session_id);
+        let live_turn = self.turn_streams_here(&session_id);
         let paint = if live_turn {
             self.note(format!(
                 "open {session_id}: turn in flight — painting the live store, binding only"
@@ -5253,7 +5257,9 @@ impl crate::session::DispatchHost for Core {
         self.inner.state.lock().incomplete.contains(key)
     }
     fn turn_in_flight(&self, key: &str) -> bool {
-        self.inner.state.lock().in_flight.contains(key)
+        // The trait's meaning is "the store is newer than the server", which a
+        // turn streamed elsewhere is not.
+        self.turn_streams_here(key)
     }
     fn clear_incomplete(&self, key: &str) {
         self.inner.state.lock().incomplete.remove(key);

@@ -41,3 +41,11 @@ uniffi = "0.32"
 # Trust store for WebPKI server-certificate verification (S-RC-1). The goosed
 # public host serves a Let's Encrypt chain; trust-all is only the opt-out.
 webpki-roots = "1.0.9"
+
+# Android only: the one JNI entry point (src/android_context.rs), which hands the
+# JVM and the application Context to the crates below the core that read system
+# state through `ndk_context` (iroh's DNS resolver, netdev). Versions match what
+# those crates already resolve to, so no new package enters the lock.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"

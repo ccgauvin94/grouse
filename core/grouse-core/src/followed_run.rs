@@ -75,6 +75,21 @@ impl Core {
         self.inner.state.lock().unstreamed_runs.contains_key(key)
     }
 
+    /// Whether a turn is being STREAMED into `key`'s store: the one state in
+    /// which the store is newer than the server, so an open or a reload must
+    /// keep it and only bind (`PaintPlan::bind_only`).
+    ///
+    /// A followed run is in flight but not streamed here. Its store holds
+    /// nothing the server lacks, so it loads like any other chat. Treating it
+    /// as streamed is what made a reload fetch nothing: found on a phone on
+    /// 2026-12-09, where a roam chat that had adopted a run answered two
+    /// reloads with "turn in flight — keeping the live store" and never showed
+    /// the messages another client had sent.
+    pub(crate) fn turn_streams_here(&self, key: &str) -> bool {
+        let state = self.inner.state.lock();
+        state.in_flight.contains(key) && !state.unstreamed_runs.contains_key(key)
+    }
+
     async fn follow_until_ended(&self, key: &str, run: &str) {
         // The message count the store was last brought up to.
         let mut seen: Option<i64> = None;

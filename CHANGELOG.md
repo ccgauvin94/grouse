@@ -18,11 +18,32 @@ All notable changes to Grouse are recorded here. The format is based on
   the turn ends as any other does. Checked against the live server with two
   connections: the second one showed the reply and released the chat when the first
   one's turn finished.
+- **Core:** a reload works during such a turn. A chat that had picked up a run answered
+  every reload with "turn in flight, keeping the live store" and fetched nothing, so a
+  message another client had sent could not be loaded until the app was restarted
+  (read from a phone's own log on a roam chat). Keeping the store is right only for a
+  turn streamed to this client, where the store is the one copy of the reply. A turn
+  streamed elsewhere is now opened and reloaded from the server like any other chat.
 - The reply does not stream word by word on the second device. goose does not send
   it there; it appears when the server has saved it.
 - The turn-state line reads "running on another connection" for such a turn.
 - No client change and no new FFI method: the clients already show a chat as working
   when the core announces a run.
+
+### Fixed — Android: roam uses the phone's own DNS servers
+
+- **Core, Android:** iroh reads the active network's name servers through JNI, and
+  nothing had given the core a JVM to do it with, because the app reaches the core
+  through JNA. Each attempt panicked ("android context was not initialized"); iroh
+  caught it and used public name servers instead, whatever network or VPN the phone
+  was on. The core now has one JNI entry point, called from `Application.onCreate`,
+  that installs the JVM and the application Context. A library built before this
+  change has no such symbol; the app logs that and carries on as before. Not yet
+  run on a device: it needs the Android libraries rebuilt.
+- **Android:** the core log mirror to logcat (`GrouseCore`) stopped for good once the
+  core had recorded a panic, because the panic text is always the last line and the
+  mirror tracked "the last line seen". Timed lines and panic text are now tracked
+  apart, and the log is also mirrored when a turn ends.
 
 ### Fixed — a chat no longer re-downloads itself from the start
 
