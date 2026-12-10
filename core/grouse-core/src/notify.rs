@@ -31,7 +31,9 @@ pub enum PushKind {
 
 /// A decoded push envelope. Senders produce `{type,session,text}` JSON; anything
 /// that is not a JSON object is a briefing whose text is the raw body (the oldest
-/// senders posted bare text).
+/// senders posted bare text). An envelope that carries no text has an EMPTY `text`
+/// (which [`decide_notify_run`] never shows), except a `turn`, whose text a sender
+/// may leave out: that one carries [`TURN_WITHOUT_TEXT`].
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PushEnvelope {
     pub kind: PushKind,
@@ -119,8 +121,19 @@ impl NotifyDecision {
     }
 }
 
+/// The body of a `turn` push whose sender left the text out. The envelope allows
+/// that: a server-side hook sees the turn end but never the transcript.
+pub const TURN_WITHOUT_TEXT: &str = "The reply is ready.";
+
 /// Decode a push body. Never fails: an unparseable body is a briefing carrying the
 /// raw text, because a sender that got the envelope wrong should still reach the user.
+///
+/// The raw body stands in for the text ONLY when the body is not an envelope at all
+/// (not JSON, not an object, or an object naming neither `type` nor `text`). It used
+/// to stand in for any empty `text` too, so `{"type":"notify","text":""}` was shown
+/// with that JSON as its message, and the "empty text is not a notification" rule in
+/// [`decide_notify_run`] could never fire for a pushed envelope (measured on a phone,
+/// 2026-12-09).
 #[uniffi::export]
 pub fn parse_push(raw: &str) -> PushEnvelope {
     let trimmed = raw.trim();
@@ -131,12 +144,19 @@ pub fn parse_push(raw: &str) -> PushEnvelope {
     let Some(obj) = value.as_object() else {
         return briefing(trimmed);
     };
-    let text = obj
+    let kind = obj.get("type").and_then(serde_json::Value::as_str);
+    if kind.is_none() && !obj.contains_key("text") {
+        return briefing(trimmed);
+    }
+    let said = obj
         .get("text")
         .and_then(serde_json::Value::as_str)
-        .filter(|t| !t.is_empty())
-        .unwrap_or(trimmed)
-        .to_string();
+        .filter(|t| !t.trim().is_empty());
+    let text = match (said, kind) {
+        (Some(text), _) => text.to_string(),
+        (None, Some("turn")) => TURN_WITHOUT_TEXT.to_string(),
+        (None, _) => String::new(),
+    };
     let session_id = obj
         .get("session")
         .and_then(serde_json::Value::as_str)
@@ -434,10 +454,48 @@ mod tests {
         assert_eq!(e.kind, PushKind::Briefing);
         assert_eq!(e.text, r#"{"type":"turn","text":"#);
 
-        // An envelope with a missing/empty text falls back to the raw body.
-        let e = parse_push(r#"{"type":"turn","session":"s1"}"#);
-        assert_eq!(e.kind, PushKind::Turn);
-        assert_eq!(e.text, r#"{"type":"turn","session":"s1"}"#);
+        // A JSON object that is not an envelope (no `type`, no `text`) is a sender
+        // that got it wrong: the raw body still reaches the user.
+        let e = parse_push(r#"{"message":"hello"}"#);
+        assert_eq!(e.kind, PushKind::Briefing);
+        assert_eq!(e.text, r#"{"message":"hello"}"#);
+    }
+
+    /// A turn's text is optional (a server-side hook never sees the transcript), so
+    /// a turn without one is still announced, with a line that says what happened.
+    /// It used to carry the raw JSON as its message.
+    #[test]
+    fn a_turn_without_text_is_announced_with_a_plain_line() {
+        for raw in [
+            r#"{"type":"turn","session":"s1"}"#,
+            r#"{"type":"turn","session":"s1","text":""}"#,
+            r#"{"type":"turn","session":"s1","text":"  "}"#,
+        ] {
+            let e = parse_push(raw);
+            assert_eq!(e.kind, PushKind::Turn, "{raw}");
+            assert_eq!(e.text, TURN_WITHOUT_TEXT, "{raw}");
+            let d = decide_notify(e, phone_ctx(false, Some("s1")));
+            assert!(d.show, "{raw}");
+            assert_eq!(d.body, TURN_WITHOUT_TEXT, "{raw}");
+        }
+    }
+
+    /// A briefing or a task with nothing to say is a sender bug, not a notification.
+    /// The raw JSON used to be shown as the message instead.
+    #[test]
+    fn a_briefing_or_task_without_text_is_not_shown() {
+        for raw in [
+            r#"{"type":"notify","text":""}"#,
+            r#"{"type":"notify"}"#,
+            r#"{"type":"notify","text":"   "}"#,
+            r#"{"type":"task","text":""}"#,
+            r#"{"type":"tasks"}"#,
+            r#"{"text":""}"#,
+        ] {
+            let e = parse_push(raw);
+            assert_eq!(e.text, "", "{raw}");
+            assert!(!decide_notify(e, phone_ctx(false, None)).show, "{raw}");
+        }
     }
 
     #[test]

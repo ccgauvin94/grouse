@@ -6,6 +6,17 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — a push with no text no longer shows raw JSON
+
+- **Core (notifications):** a pushed envelope whose `text` was empty or missing was
+  shown with the whole JSON body as its message, on every client. Measured on a phone:
+  `{"type":"notify","text":""}` arrived as a "Grouse briefing" reading exactly that. The
+  parser used the raw body as a stand-in for any empty text, so the rule that drops an
+  empty push could never apply. Now a briefing or task with no text is dropped, and a
+  turn with no text (which the envelope allows) reads "The reply is ready." A body that
+  is not an envelope at all still reaches the user as before. Needs `just android-libs`
+  to reach the APK.
+
 ### Fixed — roam reconnects promptly after returning to the app
 
 - **Core (roam):** a roam dial that was already running when the app came back to the

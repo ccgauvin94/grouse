@@ -976,7 +976,10 @@ and the desktop.
 - `parse_push(raw: String) -> PushEnvelope` — `{kind: Turn|Briefing|Tasks,
   session_id?, text, run_id?}`. Never fails: a body that is not a JSON object
   (or does not parse) is a briefing carrying the raw text, because a sender with
-  a broken envelope should still reach the user. `run_id` is optional for older
+  a broken envelope should still reach the user. An envelope with no text has an
+  empty `text` (never shown), except a `turn`, which may omit it and then carries
+  "The reply is ready." — the raw body is not a stand-in for a missing text.
+  `run_id` is optional for older
   senders (goose's Stop hook has none); clients that watched the turn end pass
   it through `decide_notify_run` instead. **`session_id` is sender-supplied and
   untrusted**: it says what a push claims to be about, never where a Reply goes.
