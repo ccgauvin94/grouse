@@ -6,6 +6,16 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — Android: roam connects again with a VPN up
+
+- **Android:** 0.3.56 gave the core the JVM so iroh could read the phone's own DNS
+  servers. A VPN network on Android can report an empty server list, and iroh uses a
+  list it read successfully as it is, so roam resolved nothing and every dial timed out
+  after 30 s. Measured on a phone: five failed dials with the VPN on, connected 14 s
+  after it was turned off. The app no longer installs the context, which restores the
+  earlier behavior (public name servers). The entry point stays in the core, unused,
+  until the roam endpoint can be given fallback servers.
+
 ### Fixed — a turn running on another device shows as working, and finishes
 
 - **Core:** opening a chat whose turn another device started marked it as working and
@@ -38,8 +48,9 @@ All notable changes to Grouse are recorded here. The format is based on
   caught it and used public name servers instead, whatever network or VPN the phone
   was on. The core now has one JNI entry point, called from `Application.onCreate`,
   that installs the JVM and the application Context. A library built before this
-  change has no such symbol; the app logs that and carries on as before. Not yet
-  run on a device: it needs the Android libraries rebuilt.
+  change has no such symbol; the app logs that and carries on as before. **Withdrawn
+  after 0.3.56** (see "roam connects again with a VPN up"): the entry point remains,
+  the app no longer calls it.
 - **Android:** the core log mirror to logcat (`GrouseCore`) stopped for good once the
   core had recorded a panic, because the panic text is always the last line and the
   mirror tracked "the last line seen". Timed lines and panic text are now tracked
