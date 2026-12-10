@@ -1817,7 +1817,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_func_decide_notify_run() and 0xFFFF) != 10388) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_func_parse_push() and 0xFFFF) != 24581) {
+    if ((lib.uniffi_grouse_core_checksum_func_parse_push() and 0xFFFF) != 14407) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_active_session_id() and 0xFFFF) != 8270) {
@@ -1940,7 +1940,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_roam_disconnect() and 0xFFFF) != 23631) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_roam_network_changed() and 0xFFFF) != 38293) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_roam_network_changed() and 0xFFFF) != 18293) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_roam_new_session() and 0xFFFF) != 41163) {
@@ -3211,9 +3211,11 @@ public interface CoreInterface {
      * (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
      * Android cannot tell iroh itself, so without this a dial after a Wi-Fi /
      * cellular switch or a freeze runs over dead paths until it times out — and
-     * ends every peer's re-dial backoff, so a dropped link dials again now. Never
-     * dials a peer that is connected, dialing or closed. Cheap and idempotent:
-     * call it on every network callback and every foreground return.
+     * ends every peer's re-dial backoff, so a dropped link dials again now. A dial
+     * already in flight is abandoned and restarted once it is
+     * `RoamPeer::DIAL_GRACE` old, because it started on the network as it was.
+     * Never dials a peer that is connected or closed. Cheap and idempotent: call
+     * it on every network callback and every foreground return.
      */
     fun `roamNetworkChanged`()
     
@@ -4403,9 +4405,11 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
      * Android cannot tell iroh itself, so without this a dial after a Wi-Fi /
      * cellular switch or a freeze runs over dead paths until it times out — and
-     * ends every peer's re-dial backoff, so a dropped link dials again now. Never
-     * dials a peer that is connected, dialing or closed. Cheap and idempotent:
-     * call it on every network callback and every foreground return.
+     * ends every peer's re-dial backoff, so a dropped link dials again now. A dial
+     * already in flight is abandoned and restarted once it is
+     * `RoamPeer::DIAL_GRACE` old, because it started on the network as it was.
+     * Never dials a peer that is connected or closed. Cheap and idempotent: call
+     * it on every network callback and every foreground return.
      */override fun `roamNetworkChanged`()
         = 
     callWithHandle {
@@ -7884,7 +7888,9 @@ public object FfiConverterTypePrompt: FfiConverterRustBuffer<Prompt> {
 /**
  * A decoded push envelope. Senders produce `{type,session,text}` JSON; anything
  * that is not a JSON object is a briefing whose text is the raw body (the oldest
- * senders posted bare text).
+ * senders posted bare text). An envelope that carries no text has an EMPTY `text`
+ * (which [`decide_notify_run`] never shows), except a `turn`, whose text a sender
+ * may leave out: that one carries [`TURN_WITHOUT_TEXT`].
  */
 data class PushEnvelope (
     var `kind`: PushKind
@@ -11581,6 +11587,13 @@ public object FfiConverterSequenceTypePromptBlock: FfiConverterRustBuffer<List<P
         /**
          * Decode a push body. Never fails: an unparseable body is a briefing carrying the
          * raw text, because a sender that got the envelope wrong should still reach the user.
+         *
+         * The raw body stands in for the text ONLY when the body is not an envelope at all
+         * (not JSON, not an object, or an object naming neither `type` nor `text`). It used
+         * to stand in for any empty `text` too, so `{"type":"notify","text":""}` was shown
+         * with that JSON as its message, and the "empty text is not a notification" rule in
+         * [`decide_notify_run`] could never fire for a pushed envelope (measured on a phone,
+         * 2026-12-09).
          */ fun `parsePush`(`raw`: kotlin.String): PushEnvelope {
             return FfiConverterTypePushEnvelope.lift(
     uniffiRustCall() { _status ->
