@@ -112,9 +112,16 @@ struct ModelPickerButton: View {
         Button {
             showing = true
         } label: {
-            Label(store.summary, systemImage: "cpu")
-                .labelStyle(.titleAndIcon)
-                .lineLimit(1)
+            HStack(spacing: 5) {
+                Image(systemName: "cpu")
+                    .foregroundStyle(.secondary)
+                Text(store.summary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
         }
         .disabled(store.options["model"] == nil && store.options["provider"] == nil)
         .help("Choose the provider and model for this chat")

@@ -6,6 +6,26 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — macOS: a cleaner composer and sidebar, and adjustable chat text
+
+- **macOS composer:** the text sits in a rounded box with its controls underneath:
+  attach (📎, or drop files on the box), the model picker (moved out of the toolbar),
+  the context ring, and a larger round Send button that becomes Stop while a reply runs
+  and nothing is typed. Stop left the toolbar; ⌘. stops too.
+- **macOS sidebar:** two tabs, Chats and Roam. Chats has a collapsible Projects section,
+  one card per project, then a collapsible Chats section; Roam has one card per peer and
+  an Add Roam Peer button. Chevrons are larger and on the leading side, and counts stay
+  clear of the scroll bar. Opening a chat shows its tab and expands what holds it; ↑/↓
+  still walk the list.
+- **macOS chat text size:** View ▸ Bigger Text / Smaller Text / Actual Size (⌘= ⌘- ⌘0),
+  or Settings ▸ Chat. Scales messages, thinking, headings and code (10–24 pt).
+
+### Changed — macOS: Return sends the message
+
+- **macOS:** Return in the composer sends (it was ⌘↩). ⌥↩ starts a new line, and a
+  pasted paragraph keeps its line breaks. The field takes the next message without a
+  click.
+
 ### Fixed — the advisor no longer talks over you
 
 - **A prompt of yours supersedes the review of a turn you have left.** Every
@@ -14,9 +34,15 @@ All notable changes to Grouse are recorded here. The format is based on
   review call still running is cancelled on its hidden session. A follow-up turn
   already on the wire is cancelled too, so it can never answer beside your
   message.
-- Measured in one dev chat over two days: **84 of 84** follow-ups landed as a
-  second user message directly before the reader's own, and the agent spent
-  those turns explaining that the note was about a turn it never took.
+- **The follow-up marker is captured when its turn seals**, not read from live
+  state at review time: taking it at review time meant whichever turn was
+  withdrawn next consumed it, so a prompt you sent in between went unreviewed and
+  the agent's answer to the notes was reviewed in its place.
+- Measured in one dev chat (2026-12-10/11): **85 of 85** advisor notes were
+  delivered as a second user message immediately before the reader's own — never
+  answered as a turn of their own. Staleness is narrower than that: of the eight
+  sampled, two were about a non-latest turn, and four assistant replies over the
+  chat say so outright.
 
 ### Fixed — Android: tapping a reply notification no longer opens a blank chat
 

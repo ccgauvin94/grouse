@@ -90,6 +90,9 @@ private struct ChatSettings: View {
 
     var body: some View {
         Form {
+            Section("Text") {
+                ChatTextSizeSetting()
+            }
             Section("Model picker") {
                 Toggle("Show configured providers only", isOn: $store.configuredOnly)
                 Text("Hides providers goose has no credentials for. The current provider is always shown.")
@@ -101,6 +104,30 @@ private struct ChatSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct ChatTextSizeSetting: View {
+    @AppStorage(ChatTextSize.key) private var size = ChatTextSize.standard
+
+    var body: some View {
+        LabeledContent("Chat text size") {
+            HStack(spacing: 10) {
+                Text("A").font(.system(size: 11))
+                Slider(value: $size, in: ChatTextSize.range, step: ChatTextSize.step)
+                    .frame(width: 180)
+                Text("A").font(.system(size: 18))
+                Text("\(Int(size)) pt")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, alignment: .trailing)
+                Button("Reset") { size = ChatTextSize.standard }
+                    .disabled(size == ChatTextSize.standard)
+            }
+        }
+        Text("Also in View ▸ Bigger Text (⌘=), Smaller Text (⌘-) and Actual Size (⌘0).")
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import GrouseCore
 import SwiftUI
 
@@ -7,6 +8,9 @@ struct ChatView: View {
     @EnvironmentObject private var bridge: CoreBridge
     @ObservedObject private var chat: ChatModel
     @State private var draft = ""
+    /// Files picked for the next message. Not carried to another chat: a file meant for
+    /// one conversation must not be sent into the next one opened.
+    @State private var attachments: [URL] = []
     /// The pin mode (AGENTS.md "Scroll is a mode"). Owned here because sending pins.
     @State private var following = true
 
@@ -22,12 +26,14 @@ struct ChatView: View {
                 AdvisorCard(report: report) { bridge.dismissAdvisorReport() }
             }
 
-            ComposerView(draft: $draft) {
+            ComposerView(draft: $draft, attachments: $attachments) {
                 let text = draft
+                let paths = attachments.map(\.path)
                 draft = ""
+                attachments = []
                 bridge.clearDraft(for: bridge.currentSessionId)
                 following = true
-                bridge.send(text)
+                bridge.send(text, attachments: paths)
             }
         }
         .navigationTitle(title)
@@ -35,23 +41,13 @@ struct ChatView: View {
         .onChange(of: bridge.currentSessionId) { old, new in
             bridge.saveDraft(draft, for: old)
             draft = bridge.draft(for: new)
+            attachments = []
             following = true
         }
+        // The model picker and Stop live in the composer, next to what they act on.
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                ModelPickerButton(store: bridge.configStore)
-            }
             ToolbarItem(placement: .primaryAction) {
                 PermissionModeMenu(store: bridge.configStore)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    bridge.cancel()
-                } label: {
-                    Label("Stop", systemImage: "stop.circle")
-                }
-                .disabled(!bridge.prompting)
-                .help("Stop the running turn")
             }
             ToolbarItem(placement: .primaryAction) {
                 // Downloads are reported per request id (and per chat) by on_file; their
@@ -112,6 +108,7 @@ struct TranscriptView: View {
     @State private var pinsInWindow = 0
     /// The chat whose first paint has landed. A paint for any other chat is an open.
     @State private var paintedSession = ""
+    @AppStorage(ChatTextSize.key) private var textSize = ChatTextSize.standard
 
     private static let endSlack: CGFloat = 24
     private static let loadOlderThreshold: CGFloat = 160
@@ -141,6 +138,10 @@ struct TranscriptView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Every text without its own style takes the reader's size; Markdown headings
+            // and code derive theirs from `chatTextSize`. Tool chips keep their small sizes.
+            .font(.system(size: CGFloat(textSize)))
+            .environment(\.chatTextSize, CGFloat(textSize))
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
@@ -185,6 +186,7 @@ struct TranscriptView: View {
             }
         }
         .onChange(of: following) { _, now in if now { requestPin() } }
+        .onChange(of: textSize) { _, _ in if following { requestPin() } }
         .overlay(alignment: .bottomTrailing) {
             if !atEnd && !following {
                 Button {
@@ -285,36 +287,199 @@ private struct WorkingIndicator: View {
     }
 }
 
+/// The message box: attachments, the text, then a row of controls under it —
+/// attach, model, context, and one round button that is Send, or Stop while a reply runs
+/// and nothing is typed (typing turns it back into Send, which queues behind the turn).
 struct ComposerView: View {
     @EnvironmentObject private var bridge: CoreBridge
     @Binding var draft: String
+    @Binding var attachments: [URL]
     let onSend: () -> Void
+    @FocusState private var focused: Bool
+
+    private var hasText: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var canSend: Bool { hasText || !attachments.isEmpty }
+    private var showsStop: Bool { bridge.prompting && !canSend }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            ContextRing(store: bridge.contextStore)
-                .padding(.bottom, 6)
+        VStack(alignment: .leading, spacing: 10) {
+            if !attachments.isEmpty {
+                AttachmentChips(attachments: $attachments)
+            }
             TextField(bridge.prompting ? "Queue a message…" : "Message Goose…",
                       text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .lineLimit(1...10)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .font(.system(size: 14))
+                .lineLimit(1...12)
+                .focused($focused)
+                // Return sends, the way a Mac text field submits; ⌥↩ is the field's own
+                // newline. `onSubmit` and not a key handler: it fires after an input method
+                // has finished composing, so the Return that picks a candidate does not send.
+                .onSubmit {
+                    if canSend { onSend() }
+                    // Submitting ends the edit; the next message is typed without a click.
+                    focused = true
+                }
 
-            Button(action: onSend) {
-                Image(systemName: "arrow.up.circle.fill").font(.title2)
+            HStack(spacing: 6) {
+                Button(action: pickFiles) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ComposerChipStyle())
+                .help("Attach files (or drop them here)")
+
+                ModelPickerButton(store: bridge.configStore)
+                    .buttonStyle(ComposerChipStyle())
+                    .font(.callout)
+                    .frame(maxWidth: 360, alignment: .leading)
+
+                Spacer(minLength: 8)
+
+                ContextRing(store: bridge.contextStore)
+
+                SendStopButton(mode: showsStop ? .stop : .send,
+                               enabled: showsStop || canSend) {
+                    if showsStop { bridge.cancel() } else { onSend() }
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            // ⌘↩ sends and Return inserts a newline: a chat composer that sends on plain
-            // Return cannot hold a pasted paragraph.
-            .keyboardShortcut(.return, modifiers: .command)
-            .help("Send (⌘↩)")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator.opacity(0.6)))
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .dropDestination(for: URL.self) { urls, _ in
+            add(urls)
+            return true
+        }
+        .onAppear { focused = true }
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.prompt = "Attach"
+        panel.begin { response in
+            guard response == .OK else { return }
+            add(panel.urls)
+            focused = true
+        }
+    }
+
+    private func add(_ urls: [URL]) {
+        for url in urls where url.isFileURL && !attachments.contains(url) {
+            attachments.append(url)
+        }
+    }
+}
+
+/// The files waiting to go with the next message, each removable.
+private struct AttachmentChips: View {
+    @Binding var attachments: [URL]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(attachments, id: \.self) { url in
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc")
+                            .foregroundStyle(.secondary)
+                        Text(url.lastPathComponent)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 200, alignment: .leading)
+                        Button {
+                            attachments.removeAll { $0 == url }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove \(url.lastPathComponent)")
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.quaternary, in: Capsule())
+                    .help(url.path)
+                }
+            }
+        }
+    }
+}
+
+/// A quiet rounded button for the composer's control row; shaded on hover and press.
+private struct ComposerChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ChipBody(configuration: configuration)
+    }
+
+    private struct ChipBody: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .lineLimit(1)
+                .foregroundStyle(enabled ? .primary : .tertiary)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.08 : 0))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// The composer's round action button: an arrow to send, a square to stop.
+private struct SendStopButton: View {
+    enum Mode { case send, stop }
+    let mode: Mode
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(fill)
+                Image(systemName: mode == .stop ? "stop.fill" : "arrow.up")
+                    .font(.system(size: mode == .stop ? 13 : 16, weight: .bold))
+                    .foregroundStyle(glyph)
+            }
+            .frame(width: 34, height: 34)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(mode == .stop ? "Stop the reply (⌘.)" : "Send (↩) · new line (⌥↩)")
+        .animation(.easeOut(duration: 0.12), value: mode)
+    }
+
+    private var fill: AnyShapeStyle {
+        if !enabled { return AnyShapeStyle(.quaternary) }
+        return mode == .stop ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.accentColor)
+    }
+
+    private var glyph: AnyShapeStyle {
+        if !enabled { return AnyShapeStyle(.tertiary) }
+        return mode == .stop ? AnyShapeStyle(.background) : AnyShapeStyle(Color.white)
     }
 }
 
