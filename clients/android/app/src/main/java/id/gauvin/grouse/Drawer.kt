@@ -241,6 +241,8 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline, maxLines = 1)
             }
+            // A turn still running in a chat that is not on screen.
+            if (cm.runningElsewhere(s.sessionId)) RunningTurnMarker()
             // Green dot: backgrounded content arrived for a chat that's not on
             // screen (serve parity with the roam staging indicator).
             if (s.hasNew) {
@@ -341,7 +343,8 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant,
                                     modifier = Modifier.padding(horizontal = 10.dp))
                                 inProject.forEach { s ->
-                                    ProjectSessionRow(s, onOpen = { cm.openSession(s.sessionId); onOpen() },
+                                    ProjectSessionRow(s, running = cm.runningElsewhere(s.sessionId),
+                                        onOpen = { cm.openSession(s.sessionId); onOpen() },
                                         onLongPress = { actionsFor = s })
                                 }
                             }
@@ -420,7 +423,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
  *  opens the session actions dialog. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectSessionRow(s: SessionInfo, onOpen: () -> Unit, onLongPress: () -> Unit) {
+private fun ProjectSessionRow(s: SessionInfo, running: Boolean, onOpen: () -> Unit, onLongPress: () -> Unit) {
     Row(Modifier.fillMaxWidth()
         .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
         .padding(start = 30.dp, end = 12.dp).padding(vertical = 9.dp),
@@ -449,6 +452,7 @@ private fun ProjectSessionRow(s: SessionInfo, onOpen: () -> Unit, onLongPress: (
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline, maxLines = 1)
         }
+        if (running) RunningTurnMarker()
         if (s.hasNew) {
             Spacer(Modifier.width(10.dp))
             Box(Modifier.size(10.dp).background(MaterialTheme.statusColors.online, CircleShape))

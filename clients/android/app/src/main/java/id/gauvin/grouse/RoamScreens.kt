@@ -386,6 +386,7 @@ fun RoamBrowse(cm: ConnectionManager, nav: NavController, onOpen: () -> Unit,
                                                 color = MaterialTheme.colorScheme.outline,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
+                                    if (cm.runningElsewhere(s.sessionId)) RunningTurnMarker()
                                     // Green dot: backgrounded content arrived for a
                                     // chat that's not on screen (roam staging).
                                     if (s.hasNew) {
@@ -714,6 +715,7 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
                                         color = MaterialTheme.colorScheme.outline,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                            if (cm.runningElsewhere(s.sessionId)) RunningTurnMarker()
                             if (s.hasNew) {
                                 Spacer(Modifier.width(10.dp))
                                 Box(Modifier.size(10.dp).background(MaterialTheme.statusColors.online, CircleShape))

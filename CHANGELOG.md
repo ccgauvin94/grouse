@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — a mark on chats with a turn still running
+
+- **Android and macOS:** a chat whose turn is still running while you look at another
+  chat shows a small spinner in the chat list (drawer, project cards and roam on the
+  phone; the sidebar on the Mac). It covers turns this device started and left, and turns
+  it picked up from another device by opening the chat. The server's session list says
+  nothing about runs, so a turn another device started in a chat this device has not
+  opened is not marked.
+
 ### Changed — macOS: a cleaner composer and sidebar, and adjustable chat text
 
 - **macOS composer:** the text sits in a rounded box with its controls underneath:
