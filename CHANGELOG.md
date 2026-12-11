@@ -6,6 +6,12 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — macOS: Return sends the message
+
+- **macOS:** Return in the composer sends (it was ⌘↩). ⌥↩ starts a new line, and a
+  pasted paragraph keeps its line breaks. The field takes the next message without a
+  click.
+
 ### Fixed — Android: tapping a reply notification no longer opens a blank chat
 
 - **Android:** send a prompt, leave the app, tap the "Grouse replied" notification: the

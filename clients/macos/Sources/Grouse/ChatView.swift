@@ -289,6 +289,11 @@ struct ComposerView: View {
     @EnvironmentObject private var bridge: CoreBridge
     @Binding var draft: String
     let onSend: () -> Void
+    @FocusState private var focused: Bool
+
+    private var empty: Bool {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -301,16 +306,23 @@ struct ComposerView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .focused($focused)
+                // Return sends, the way a Mac text field submits; ⌥↩ is the field's own
+                // newline, and a pasted paragraph keeps its line breaks. `onSubmit` and not
+                // a key handler: it fires after an input method has finished composing, so
+                // the Return that picks a candidate does not send half a word.
+                .onSubmit {
+                    if !empty { onSend() }
+                    // Submitting ends the edit; the next message is typed without a click.
+                    focused = true
+                }
 
             Button(action: onSend) {
                 Image(systemName: "arrow.up.circle.fill").font(.title2)
             }
             .buttonStyle(.plain)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            // ⌘↩ sends and Return inserts a newline: a chat composer that sends on plain
-            // Return cannot hold a pasted paragraph.
-            .keyboardShortcut(.return, modifiers: .command)
-            .help("Send (⌘↩)")
+            .disabled(empty)
+            .help("Send (↩) · new line (⌥↩)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
