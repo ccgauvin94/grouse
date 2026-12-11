@@ -21,13 +21,24 @@ struct GrouseApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                 Divider()
                 Button("Reload Session List") { bridge.listSessions() }
-                    .keyboardShortcut("r", modifiers: .command)
             }
             CommandMenu("Chat") {
                 // ⌘. is the Mac's "stop"; the composer's button is the same action.
                 Button("Stop") { bridge.cancel() }
                     .keyboardShortcut(".", modifiers: .command)
                     .disabled(!bridge.prompting)
+                Divider()
+                Button("Reload Chat") { bridge.reloadChat(full: false) }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(bridge.currentSessionId.isEmpty)
+                Button("Full Reload from Server") { bridge.reloadChat(full: true) }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(bridge.currentSessionId.isEmpty)
+                Divider()
+                Button("Compact Context") { bridge.compactContext() }
+                    .disabled(bridge.currentSessionId.isEmpty)
+                Button("Clear Context…") { bridge.confirmingClearContext = true }
+                    .disabled(bridge.currentSessionId.isEmpty)
             }
             ChatTextSizeCommands()
         }

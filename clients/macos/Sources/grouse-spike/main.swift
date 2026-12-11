@@ -254,7 +254,14 @@ final class ProbeListener: GrouseUnstableListener, @unchecked Sendable {
     func onSessionProbe(sessionId: String, updatedAt: String, messageCount: Int64) {
         lock.lock(); probes[sessionId] = (updatedAt, messageCount); lock.unlock()
     }
-    func onContextReport(sessionId: String, report: String) {}
+    private var reports: [String: String] = [:]
+    func onContextReport(sessionId: String, report: String) {
+        lock.lock(); reports[sessionId] = report; lock.unlock()
+    }
+    func contextReport(_ sessionId: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return reports[sessionId]
+    }
     func onToolResult(text: String, isError: Bool) {}
     func onDictationConfig(providers: String) {}
     func onTranscript(text: String) {}
@@ -340,6 +347,45 @@ if let sid = ProcessInfo.processInfo.environment["GROUSE_DELETE"], !sid.isEmpty 
     core.deleteSession(sessionId: sid)
     Thread.sleep(forTimeInterval: 3)
     say("deleted \(sid)")
+    core.disconnect()
+    exit(0)
+}
+
+// GROUSE_CONTEXT=<session id>: ask the server for that chat's context report and print its
+// SHAPE — keys, categories, labels' lengths and token counts — never its text, which
+// quotes the conversation.
+if let sid = ProcessInfo.processInfo.environment["GROUSE_CONTEXT"], !sid.isEmpty {
+    core.openSession(sessionId: sid)
+    _ = waitFor("the open answer", seconds: 60, { buffer.opened })
+    let reportListener = ProbeListener()
+    let unstable = GrouseUnstable(listener: reportListener)
+    DispatchQueue.global().async { unstable.contextReport(sessionId: sid) }
+    _ = waitFor("the context report", seconds: 30, { reportListener.contextReport(sid) != nil })
+    let json = reportListener.contextReport(sid) ?? ""
+    say("report: \(json.count) characters")
+    func shape(_ value: Any, _ depth: Int) -> String {
+        switch value {
+        case let dict as [String: Any]:
+            let inner = dict.keys.sorted().map { key -> String in
+                let v = dict[key]!
+                if v is String, !["category", "role", "kind", "type"].contains(key) {
+                    return "\(key): <\((v as! String).count) chars>"
+                }
+                return "\(key): \(shape(v, depth + 1))"
+            }
+            return "{" + inner.joined(separator: ", ") + "}"
+        case let array as [Any]:
+            guard let first = array.first else { return "[]" }
+            return "[\(array.count) × \(shape(first, depth + 1))]"
+        case let string as String:
+            return "\"\(string)\""
+        default:
+            return "\(value)"
+        }
+    }
+    if let data = json.data(using: .utf8), let root = try? JSONSerialization.jsonObject(with: data) {
+        say("shape: \(shape(root, 0))")
+    }
     core.disconnect()
     exit(0)
 }

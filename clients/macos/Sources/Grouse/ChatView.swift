@@ -44,8 +44,27 @@ struct ChatView: View {
             attachments = []
             following = true
         }
+        .confirmationDialog("Clear this chat's context?", isPresented: $bridge.confirmingClearContext) {
+            Button("Clear Context", role: .destructive) { bridge.clearContext() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("goose forgets the conversation so far. The transcript stays on screen.")
+        }
         // The model picker and Stop live in the composer, next to what they act on.
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                // Click: fetch what changed. The arrow (or Chat ▸ Full Reload, ⇧⌘R):
+                // replay the whole chat from the server.
+                Menu {
+                    Button("Reload Changes") { bridge.reloadChat(full: false) }
+                    Button("Full Reload from Server") { bridge.reloadChat(full: true) }
+                } label: {
+                    Label("Reload", systemImage: "arrow.clockwise")
+                } primaryAction: {
+                    bridge.reloadChat(full: false)
+                }
+                .help("Reload this chat (⌘R) · full reload from the menu (⇧⌘R)")
+            }
             ToolbarItem(placement: .primaryAction) {
                 PermissionModeMenu(store: bridge.configStore)
             }
@@ -351,13 +370,17 @@ struct ComposerView: View {
         .padding(.horizontal, 14)
         .padding(.top, 12)
         .padding(.bottom, 10)
-        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator.opacity(0.6)))
+        // A click on the box's empty space focuses the text. The gesture is on the
+        // BACKGROUND, under the controls, so it can never take a button's click.
+        .background {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(.quaternary.opacity(0.55))
+                .onTapGesture { focused = true }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.separator.opacity(0.6)).allowsHitTesting(false))
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 12)
-        .contentShape(Rectangle())
-        .onTapGesture { focused = true }
         .dropDestination(for: URL.self) { urls, _ in
             add(urls)
             return true
