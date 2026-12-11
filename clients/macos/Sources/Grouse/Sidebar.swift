@@ -1,13 +1,14 @@
 import GrouseCore
 import SwiftUI
 
-// The sidebar, matching the desktop's main.qml / sessionlistmodel.cpp:
+// The sidebar: two tabs.
 //
-//   Projects (one collapsible group per project, by name) → roam peers → Chats (unfiled).
-//   A peer is ALWAYS a group, even with no chats: its header is the endpoint itself
-//   (status dot, actions), its rows are that peer's chats. Peers sit above Chats
-//   because Chats is long and a peer at the bottom was effectively invisible.
+//   Chats — a collapsible PROJECTS section (one card per project, each collapsible), then
+//           a collapsible CHATS section (unfiled chats).
+//   Roam  — one card per roam peer, always shown even with no chats: its header is the
+//           endpoint itself (status dot, actions), its rows are that peer's chats.
 //   Sessions newest first within a group. Archived rows stay in place, greyed.
+//   Collapse state and the tab are remembered (UserDefaults); a search expands everything.
 //
 // * Projects come from the unstable `sourcesList("project")` (the stable onProjects is
 //   effectively never emitted). A session's projectId arrives as a short name or a full
@@ -131,16 +132,30 @@ enum SidebarGrouping {
     }
 }
 
+/// The sidebar's two tabs. Roam peers are a tab of their own: a peer is a separate
+/// connection with its own chats, and mixing them into the main list buried them.
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case chats, roam
+    var id: String { rawValue }
+    var title: String { self == .chats ? "Chats" : "Roam" }
+}
+
 struct SidebarView: View {
     @EnvironmentObject private var bridge: CoreBridge
     @State private var showPeerSheet = false
     @State private var filter = ""
     @AppStorage("sidebarCollapsed") private var collapsedRaw = ""
+    @AppStorage("sidebarTab") private var tabRaw = SidebarTab.chats.rawValue
+    @FocusState private var listFocused: Bool
+
+    private var tab: SidebarTab { SidebarTab(rawValue: tabRaw) ?? .chats }
 
     private var collapsed: Set<String> {
         Set(collapsedRaw.split(separator: "\n").map(String.init))
     }
 
+    /// Collapse state per section/card id, remembered across launches. A search expands
+    /// everything, so a match is never hidden inside a closed card.
     private func isExpanded(_ id: String) -> Binding<Bool> {
         Binding(
             get: { !filter.isEmpty || !collapsed.contains(id) },
@@ -160,38 +175,65 @@ struct SidebarView: View {
             peers: bridge.roamPeers.map(\.label),
             filter: filter
         )
-        List(selection: Binding(
-            get: { bridge.currentSessionId },
-            set: { id in if let id, id != bridge.currentSessionId { bridge.open(sessionId: id) } }
-        )) {
-            ForEach(groups) { group in
-                Section(isExpanded: isExpanded(group.id)) {
-                    ForEach(group.sessions) { session in
-                        SessionRow(session: session,
-                                   unread: bridge.isUnread(session),
-                                   isRoam: bridge.peerLabel(for: session.id) != nil)
-                            .tag(session.id)
-                    }
-                } header: {
-                    GroupHeader(group: group)
+        let projects = groups.filter { if case .project = $0.kind { return true } else { return false } }
+        let peers = groups.filter { if case .peer = $0.kind { return true } else { return false } }
+        let chats = groups.first { $0.kind == .chats }
+        let order = visibleOrder(projects: projects, peers: peers, chats: chats)
+
+        VStack(spacing: 0) {
+            Picker("Sidebar", selection: $tabRaw) {
+                ForEach(SidebarTab.allCases) { tab in
+                    Text(tabLabel(tab, peers: peers)).tag(tab.rawValue)
                 }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    switch tab {
+                    case .chats:
+                        chatsTab(projects: projects, chats: chats)
+                    case .roam:
+                        roamTab(peers: peers)
+                    }
+                }
+                .padding(.leading, 10)
+                // The overlay scroller draws over the last ~12 pt; counts and buttons stay
+                // clear of it.
+                .padding(.trailing, 16)
+                .padding(.bottom, 12)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($listFocused)
+            .onKeyPress(.downArrow) { step(1, in: order) }
+            .onKeyPress(.upArrow) { step(-1, in: order) }
         }
-        .listStyle(.sidebar)
         .searchable(text: $filter, placement: .sidebar, prompt: "Search chats")
         .sheet(isPresented: $showPeerSheet) {
             PeerConnectSheet()
         }
         .overlay {
-            if bridge.sessions.isEmpty {
+            if tab == .chats && bridge.sessions.isEmpty {
                 ContentUnavailableView(
                     "No chats yet",
                     systemImage: "bubble.left.and.bubble.right",
                     description: Text("Start one with ⌘N, or ⌘⇧N for a dev chat.")
                 )
-            } else if !filter.isEmpty && groups.allSatisfy({ $0.sessions.isEmpty }) {
+            } else if !filter.isEmpty && order.isEmpty {
                 ContentUnavailableView.search(text: filter)
             }
+        }
+        // Opening a chat from elsewhere (a menu, a new chat on a peer, a launch) shows the
+        // tab it is in and opens the section and card that hold it.
+        .onChange(of: bridge.currentSessionId, initial: true) { _, id in
+            reveal(id)
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -209,58 +251,282 @@ struct SidebarView: View {
             }
         }
     }
-}
 
-private struct GroupHeader: View {
-    @EnvironmentObject private var bridge: CoreBridge
-    let group: SidebarGroup
+    // MARK: Tabs
 
-    var body: some View {
-        if case .peer(let label) = group.kind {
-            PeerHeader(label: label, chatCount: group.sessions.count)
-        } else {
-            standardHeader
+    @ViewBuilder
+    private func chatsTab(projects: [SidebarGroup], chats: SidebarGroup?) -> some View {
+        if !projects.isEmpty {
+            let open = isExpanded("section:projects")
+            SidebarSectionHeader(title: "Projects", count: projects.count, expanded: open)
+            if open.wrappedValue {
+                ForEach(projects) { group in
+                    GroupCard(group: group, expanded: isExpanded(group.id))
+                }
+            }
+        }
+        if let chats {
+            let open = isExpanded("section:chats")
+            SidebarSectionHeader(title: "Chats", count: chats.sessions.count, expanded: open,
+                                 addHelp: "New chat") { bridge.newChat() }
+                .padding(.top, projects.isEmpty ? 0 : 8)
+            if open.wrappedValue {
+                ForEach(chats.sessions) { session in
+                    sessionRow(session)
+                }
+            }
         }
     }
 
-    private var standardHeader: some View {
-        Group {
-            if case .project = group.kind {
-                // Projects are the sidebar's main structure, so their headers read as
-                // titles (headline, primary colour, filled accent folder) rather than the
-                // small grey section caption the Chats and peer groups keep.
-                HStack(spacing: 6) {
-                    Image(systemName: "folder.fill")
-                        .foregroundStyle(.tint)
-                    Text(group.title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    if !group.sessions.isEmpty {
-                        Text("\(group.sessions.count)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.top, 6)
+    @ViewBuilder
+    private func roamTab(peers: [SidebarGroup]) -> some View {
+        if peers.isEmpty && filter.isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.tertiary)
+                Text("No roam peers")
+                    .font(.headline)
+                Text("Add a peer's connection card to reach the goose running on it.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+        }
+        ForEach(peers) { group in
+            GroupCard(group: group, expanded: isExpanded(group.id))
+        }
+        if filter.isEmpty {
+            Button {
+                showPeerSheet = true
+            } label: {
+                Label("Add Roam Peer…", systemImage: "plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            .padding(.top, 6)
+        }
+    }
+
+    private func sessionRow(_ session: SessionSummary) -> some View {
+        SessionRow(session: session,
+                   unread: bridge.isUnread(session),
+                   isRoam: bridge.peerLabel(for: session.id) != nil,
+                   selected: session.id == bridge.currentSessionId)
+    }
+
+    private func tabLabel(_ tab: SidebarTab, peers: [SidebarGroup]) -> String {
+        guard tab == .roam else { return tab.title }
+        // A peer chat with news is otherwise invisible from the Chats tab.
+        let unread = peers.contains { $0.sessions.contains(where: bridge.isUnread) }
+        return unread ? "Roam •" : "Roam"
+    }
+
+    private func reveal(_ id: String) {
+        guard !id.isEmpty else { return }
+        var open: [String] = []
+        if let label = bridge.peerLabel(for: id) {
+            if tab != .roam { tabRaw = SidebarTab.roam.rawValue }
+            open = ["peer:\(label)"]
+        } else {
+            if tab != .chats { tabRaw = SidebarTab.chats.rawValue }
+            let raw = bridge.sessions.first { $0.id == id }?.projectId ?? ""
+            let key = ProjectInfo.key(from: raw)
+            if !key.isEmpty, bridge.projectInfos.contains(where: { $0.key == key }) {
+                open = ["section:projects", "project:\(key)"]
             } else {
-                HStack {
-                    Text(group.title)
-                    Spacer()
+                open = ["section:chats"]
+            }
+        }
+        let set = collapsed.subtracting(open)
+        if set != collapsed { collapsedRaw = set.sorted().joined(separator: "\n") }
+    }
+
+    // MARK: Keyboard
+
+    /// The session ids in the order they are drawn on the current tab (collapsed cards
+    /// and sections excluded): what ↑/↓ walk through.
+    private func visibleOrder(projects: [SidebarGroup], peers: [SidebarGroup], chats: SidebarGroup?) -> [String] {
+        func open(_ id: String) -> Bool { !filter.isEmpty || !collapsed.contains(id) }
+        var ids: [String] = []
+        switch tab {
+        case .chats:
+            if open("section:projects") {
+                for group in projects where open(group.id) { ids += group.sessions.map(\.id) }
+            }
+            if let chats, open("section:chats") { ids += chats.sessions.map(\.id) }
+        case .roam:
+            for group in peers where open(group.id) { ids += group.sessions.map(\.id) }
+        }
+        return ids
+    }
+
+    private func step(_ delta: Int, in order: [String]) -> KeyPress.Result {
+        guard !order.isEmpty else { return .ignored }
+        let current = order.firstIndex(of: bridge.currentSessionId)
+        let next: Int
+        if let current {
+            next = min(max(current + delta, 0), order.count - 1)
+        } else {
+            next = delta > 0 ? 0 : order.count - 1
+        }
+        if order[next] != bridge.currentSessionId { bridge.open(sessionId: order[next]) }
+        return .handled
+    }
+}
+
+/// The chevron every collapsible thing in the sidebar uses: large enough to hit, and on
+/// the LEADING side, where the scroller cannot cover it.
+struct SidebarChevron: View {
+    let expanded: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(.secondary)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .frame(width: 18, height: 18)
+            .animation(.easeOut(duration: 0.15), value: expanded)
+    }
+}
+
+/// "PROJECTS" / "CHATS": a collapsible section title with a count and an optional +.
+private struct SidebarSectionHeader: View {
+    let title: String
+    let count: Int
+    @Binding var expanded: Bool
+    var addHelp: String? = nil
+    var onAdd: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            SidebarChevron(expanded: expanded)
+            Text(title.uppercased())
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.6)
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(.tertiary)
+            Spacer()
+            if let onAdd {
+                Button(action: onAdd) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(addHelp ?? "New")
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() } }
+    }
+}
+
+/// A project or a roam peer: a card whose header collapses its chats.
+private struct GroupCard: View {
+    @EnvironmentObject private var bridge: CoreBridge
+    let group: SidebarGroup
+    @Binding var expanded: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                SidebarChevron(expanded: expanded)
+                header
+                addButton
+            }
+            .padding(.vertical, 4)
+            .padding(.trailing, 2)
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() } }
+
+            if expanded {
+                if group.sessions.isEmpty {
+                    Text("No chats yet")
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 26)
+                        .padding(.vertical, 4)
+                }
+                ForEach(group.sessions) { session in
+                    SessionRow(session: session,
+                               unread: bridge.isUnread(session),
+                               isRoam: bridge.peerLabel(for: session.id) != nil,
+                               selected: session.id == bridge.currentSessionId)
                 }
             }
         }
-        .contextMenu {
-            switch group.kind {
-            case .project(let project):
+        .padding(6)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator.opacity(0.5)))
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        switch group.kind {
+        case .project(let project):
+            HStack(spacing: 7) {
+                Image(systemName: "folder.fill")
+                    .foregroundStyle(.tint)
+                Text(project.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !group.sessions.isEmpty {
+                    Text("\(group.sessions.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .contextMenu {
                 Button("New Chat in \(project.name)") { bridge.newChat(projectKey: project.key) }
                 Button("New Dev Chat in \(project.name)") { bridge.newChat(mode: "dev", projectKey: project.key) }
-            case .chats:
-                Button("New Chat") { bridge.newChat() }
-            case .peer:
-                EmptyView()   // PeerHeader owns its own menu
             }
+        case .peer(let label):
+            PeerHeader(label: label, chatCount: group.sessions.count)
+        case .chats:
+            Text(group.title)
         }
+    }
+
+    @ViewBuilder
+    private var addButton: some View {
+        switch group.kind {
+        case .project(let project):
+            CardAddButton(help: "New chat in \(project.name)") { bridge.newChat(projectKey: project.key) }
+        case .peer(let label):
+            let ready = bridge.roamPeers.first { $0.label == label }?.status.hasPrefix("ready") ?? false
+            CardAddButton(help: "New chat on \(label)") { bridge.newChat(peer: label) }
+                .disabled(!ready)
+        case .chats:
+            EmptyView()
+        }
+    }
+}
+
+private struct CardAddButton: View {
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(help)
     }
 }
 
@@ -269,6 +535,8 @@ struct SessionRow: View {
     let session: SessionSummary
     let unread: Bool
     let isRoam: Bool
+    let selected: Bool
+    @State private var hovering = false
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var confirmDelete = false
@@ -301,7 +569,18 @@ struct SessionRow: View {
                 Circle().fill(Color.accentColor).frame(width: 7, height: 7).help("New activity")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(selected ? Color.accentColor.opacity(0.32)
+                               : Color.primary.opacity(hovering ? 0.07 : 0))
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+        .onHover { hovering = $0 }
+        .onTapGesture {
+            if !selected { bridge.open(sessionId: session.id) }
+        }
         .opacity(session.archived ? 0.5 : 1)
         .contextMenu {
             Button("Rename…") {
@@ -366,8 +645,9 @@ struct PeerHeader: View {
             Image(systemName: "point.3.connected.trianglepath.dotted")
                 .foregroundStyle(.tint)
             Text(label)
-                .font(.headline)
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
+                .lineLimit(1)
             Circle().fill(dotColor).frame(width: 7, height: 7).help(status)
             if !isReady {
                 Text(status)
@@ -383,7 +663,6 @@ struct PeerHeader: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.top, 6)
         .contextMenu {
             Button("New Chat on \(label)") { bridge.newChat(peer: label) }
                 .disabled(!isReady)

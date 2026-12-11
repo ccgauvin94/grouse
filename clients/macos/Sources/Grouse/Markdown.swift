@@ -264,6 +264,7 @@ enum MarkdownParser {
 /// Finished Markdown, drawn as one view per block.
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
+    @Environment(\.chatTextSize) private var size
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -307,12 +308,14 @@ struct MarkdownView: View {
         }
     }
 
+    /// Relative to the chat text size, in the same proportions as the system styles they
+    /// replaced (title2 17, title3 15, headline 13 bold, subheadline 11 at a 13 pt body).
     private func headingFont(_ level: Int) -> Font {
         switch level {
-        case 1: return .title2.weight(.semibold)
-        case 2: return .title3.weight(.semibold)
-        case 3: return .headline
-        default: return .subheadline.weight(.semibold)
+        case 1: return .system(size: size * 17 / 13, weight: .semibold)
+        case 2: return .system(size: size * 15 / 13, weight: .semibold)
+        case 3: return .system(size: size, weight: .bold)
+        default: return .system(size: size * 11 / 13, weight: .semibold)
         }
     }
 }
@@ -322,6 +325,7 @@ struct CodeBlockView: View {
     let language: String
     let code: String
     @State private var copied = false
+    @Environment(\.chatTextSize) private var size
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -347,7 +351,7 @@ struct CodeBlockView: View {
 
             ScrollView([.horizontal, .vertical]) {
                 Text(code)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(.system(size: size * 12 / 13, design: .monospaced))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(10)

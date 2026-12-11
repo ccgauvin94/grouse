@@ -6,6 +6,20 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — macOS: a cleaner composer and sidebar, and adjustable chat text
+
+- **macOS composer:** the text sits in a rounded box with its controls underneath:
+  attach (📎, or drop files on the box), the model picker (moved out of the toolbar),
+  the context ring, and a larger round Send button that becomes Stop while a reply runs
+  and nothing is typed. Stop left the toolbar; ⌘. stops too.
+- **macOS sidebar:** two tabs, Chats and Roam. Chats has a collapsible Projects section,
+  one card per project, then a collapsible Chats section; Roam has one card per peer and
+  an Add Roam Peer button. Chevrons are larger and on the leading side, and counts stay
+  clear of the scroll bar. Opening a chat shows its tab and expands what holds it; ↑/↓
+  still walk the list.
+- **macOS chat text size:** View ▸ Bigger Text / Smaller Text / Actual Size (⌘= ⌘- ⌘0),
+  or Settings ▸ Chat. Scales messages, thinking, headings and code (10–24 pt).
+
 ### Changed — macOS: Return sends the message
 
 - **macOS:** Return in the composer sends (it was ⌘↩). ⌥↩ starts a new line, and a
