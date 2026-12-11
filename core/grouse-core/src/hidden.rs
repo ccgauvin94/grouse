@@ -458,7 +458,13 @@ impl Core {
         //
         // A follow-up turn is the agent answering the advisor: reviewing it would start the
         // next follow-up, and the chat would take turns with itself forever.
-        if self.inner.state.lock().advisor_followup.remove(&key) {
+        //
+        // The marker is read from the SNAPSHOT (set when THAT turn sealed), not from live
+        // state: taking it here meant "whichever turn is withdrawn next", so a turn the
+        // reader sent in between consumed it — that turn went unreviewed and the follow-up
+        // answer was reviewed in its place, which is how a review came to critique notes the
+        // agent had written *about* notes (2026-12-11).
+        if snapshot.followup {
             self.note(format!("advisor {key}: this turn IS the follow-up — not reviewing it"));
             return;
         }
@@ -530,6 +536,8 @@ impl Core {
             reply,
             steers,
             runs: _,
+            epoch,
+            followup: _,
         } = snapshot;
         // Review priorities are per SERVER and per PROJECT: an operator document read from the
         // chat's own goose, plus the project's `.grouse/ADVISOR.md` (which the advisor reads
@@ -555,6 +563,12 @@ rules, cwd={cwd}",
             .lock()
             .summarizer_ids
             .insert(hidden.clone());
+        // Published so a human send can cancel THIS call: the review is about a turn the
+        // reader may already be leaving, and its answer is not worth the tokens then.
+        self.inner.state.lock().advisor_review.insert(
+            key.clone(),
+            (owner.clone(), wire.clone()),
+        );
         let params = crate::session::prompt_params(
             &Prompt {
                 blocks: vec![PromptBlock::Text {
@@ -579,6 +593,7 @@ rules, cwd={cwd}",
         {
             let mut state = self.inner.state.lock();
             state.summarizer_ids.remove(&hidden);
+            state.advisor_review.remove(&key);
             if sent_err.is_some() || truncated_err.is_some() {
                 state.summarizer_sessions.remove(&slot);
                 state.summarizer_replies.remove(&hidden);
@@ -591,9 +606,21 @@ rules, cwd={cwd}",
             self.hidden_failed(&purpose);
             return;
         }
+        let raw = text.trim().to_string();
+        // The reader has moved on: a prompt sent since this turn sealed makes
+        // these notes advice about a conversation that no longer exists. In one
+        // measured dev chat every follow-up (84 of 84) landed as a second user
+        // message immediately before the reader's own, and the agent spent the
+        // turn telling them so. Drop it here, before it becomes a row.
+        if !self.advisor_epoch_current(&key, epoch) {
+            self.note(format!(
+                "advisor {key}: superseded by a newer turn — dropped {} note(s)",
+                crate::advisor::notes(&raw).len()
+            ));
+            return;
+        }
         // Delivered as NOTES, not as whatever the model typed: empty acknowledgements,
         // repeats and the seventh bullet are dropped here rather than drawn in the card.
-        let raw = text.trim().to_string();
         if raw.is_empty() || crate::advisor::nothing_material(&raw) {
             self.note(format!("advisor {key}: nothing material ({} chars)", raw.len()));
             return;
@@ -639,6 +666,13 @@ rules, cwd={cwd}",
         self.inner.listener.on_advisor_report(key.clone(), wire.clone());
         self.queue_advisor_notes(&key, &wire);
         self.maybe_follow_up(&key);
+    }
+
+    /// Is `epoch` still the chat's human-send epoch? False means the reader sent a
+    /// prompt after the reviewed turn sealed, so its notes describe a conversation
+    /// that no longer exists.
+    pub(crate) fn advisor_epoch_current(&self, key: &str, epoch: u64) -> bool {
+        self.inner.state.lock().advisor_epoch.get(key).copied().unwrap_or(0) == epoch
     }
 
     /// Hold the notes until the agent can answer them (`Core::maybe_follow_up`).

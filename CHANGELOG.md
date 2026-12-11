@@ -6,6 +6,18 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — the advisor no longer talks over you
+
+- **A prompt of yours supersedes the review of a turn you have left.** Every
+  human send bumps the chat's advisor epoch and drops the notes it was holding;
+  a review that finishes afterwards is discarded before it becomes a row, and a
+  review call still running is cancelled on its hidden session. A follow-up turn
+  already on the wire is cancelled too, so it can never answer beside your
+  message.
+- Measured in one dev chat over two days: **84 of 84** follow-ups landed as a
+  second user message directly before the reader's own, and the agent spent
+  those turns explaining that the note was about a turn it never took.
+
 ### Fixed — Android: tapping a reply notification no longer opens a blank chat
 
 - **Android:** send a prompt, leave the app, tap the "Grouse replied" notification: the

@@ -61,6 +61,15 @@ A second opinion on the turn that just ended, in a **dev** chat (`grouse.mode=de
     busy holds its notes and `finish_turn` retries, so a review that lands mid-turn is answered
     when the turn releases. The follow-up turn is never reviewed itself (a marker in core state),
     or two models would take turns forever.
+  - **A reader who speaks first supersedes the advisor** (2026-12-11). Every prompt *the reader*
+    sends bumps that chat's advisor epoch; a review carries the epoch of the turn it reviews and
+    is dropped, unshown, if it has moved by the time the notes are ready. That same send drops
+    any notes already held, cancels a review call still running (on its hidden session) and
+    cancels a follow-up turn already on the wire. Measured in one dev chat over two days: **84 of
+    84** follow-ups arrived as a second user message immediately before the reader's own, so the
+    agent spent those turns explaining that the note was about a turn it never took. The advisor
+    is a second opinion on the turn that just ended — not a queue of obligations that outlives
+    the reader's attention.
   - **Rejected alternatives, measured.** A one-turn system-prompt extra
     (`session/system-prompt/set`, keyed, replaced at the next send) is the only non-impersonating
     channel, but it delivers the advice with the user's *next* ask — not at the end of the turn,

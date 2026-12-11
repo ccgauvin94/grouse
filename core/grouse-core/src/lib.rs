@@ -1189,6 +1189,16 @@ struct CoreState {
     /// this a cautious advisor and a cooperative agent would answer each other forever, one turn
     /// at a time.
     advisor_followup: HashSet<String>,
+    /// Bumped for every HUMAN prompt sent into a chat. A review carries the epoch of the turn it
+    /// reviews; when the chat has moved on by the time the notes are ready they are dropped
+    /// instead of answered. Measured 2026-12-11: 84 of 84 follow-ups in one dev chat arrived as a
+    /// second user message directly before the reader's own, so the agent spent the turn saying
+    /// "that note is about a turn I didn't take".
+    advisor_epoch: HashMap<String, u64>,
+    /// The advisor's review prompt while it is running: the endpoint and the hidden session's
+    /// wire id, so a human send can CANCEL it rather than let it finish a review nobody will read
+    /// (the same reason the follow-up turn itself is cancelled).
+    advisor_review: HashMap<String, (Arc<dyn crate::session::ChatEndpoint>, String)>,
 }
 
 /// What a review is given about the turn it is reviewing, captured the moment the turn sealed.
@@ -1201,6 +1211,14 @@ pub(crate) struct TurnSnapshot {
     pub steers: String,
     /// The turn's tool-run ids, in order.
     pub runs: Vec<String>,
+    /// The chat's human-send epoch when this turn ended. A review may only
+    /// deliver when it still matches: any prompt the reader sent since makes the
+    /// notes advice about a turn they have already left behind.
+    pub epoch: u64,
+    /// This turn was the advisor's own follow-up (the agent answering notes). It is
+    /// never reviewed; the marker is captured HERE, at seal, so a turn the reader
+    /// sends in between can neither consume it nor be mistaken for it.
+    pub followup: bool,
 }
 
 struct CoreInner {
@@ -2096,6 +2114,41 @@ impl Core {
         self.send_prompt_inner(prompt, Vec::new(), expect);
     }
 
+    /// The reader has spoken in `key`: everything the advisor is still working on
+    /// for that chat is now advice about a turn they have left behind.
+    ///
+    /// Three things go, all of them silently to the reader and noisily to the
+    /// turn log: the notes it was holding for the agent to answer, the review
+    /// call still running (cancelled on its hidden session), and a follow-up turn
+    /// already on the wire (cancelled, so it cannot answer beside this message).
+    /// The epoch is bumped for the one case none of those cover — a review that
+    /// has not reached its model call yet.
+    fn supersede_advisor(&self, key: &str) {
+        let (held, review, follow_up) = {
+            let mut state = self.inner.state.lock();
+            *state.advisor_epoch.entry(key.to_string()).or_insert(0) += 1;
+            (
+                state.advisor_notes.remove(key).map_or(0, |notes| notes.len()),
+                state.advisor_review.remove(key),
+                state.advisor_followup.contains(key) && state.in_flight.contains(key),
+            )
+        };
+        if let Some((owner, wire)) = review {
+            let _ = owner.notify("session/cancel", json!({ "sessionId": wire }));
+        }
+        if follow_up {
+            if let Some(owner) = self.owner_for(key) {
+                let _ = owner.notify("session/cancel", json!({ "sessionId": owner.wire_id(key) }));
+            }
+        }
+        if held > 0 || follow_up {
+            self.note(format!(
+                "advisor {key}: superseded by the reader — dropped {held} held note(s){}",
+                if follow_up { ", cancelled its follow-up turn" } else { "" }
+            ));
+        }
+    }
+
     /// The single funnel both public send entry points go through.
     fn send_prompt_inner(
         &self,
@@ -2126,6 +2179,9 @@ impl Core {
             eprintln!("grouse-core: send_prompt rejected — unknown session");
             return;
         }
+        // The reader has spoken: the advisor does not get to answer a turn they
+        // have left, and its own follow-up must not run beside this message.
+        self.supersede_advisor(&target);
         let Some(owner) = self.owner_for(&target) else {
             self.queue_prompt(prompt, files, expect);
             return;
@@ -3792,13 +3848,19 @@ impl Core {
         // one — so this is the only moment its ask, its reply and its mid-turn messages can be
         // read together without racing the next turn.
         {
-            let (ask, mark, runs) = {
+            let ((ask, mark, runs), epoch, followup) = {
                 let mut state = self.inner.state.lock();
                 (
-                    state.turn_ask.remove(key).unwrap_or_default(),
-                    state.turn_mark.remove(key).flatten(),
-                    // Taken here for the same reason: a queued prompt clears this list at send.
-                    state.turn_runs.remove(key).unwrap_or_default(),
+                    (
+                        state.turn_ask.remove(key).unwrap_or_default(),
+                        state.turn_mark.remove(key).flatten(),
+                        // Taken here for the same reason: a queued prompt clears this list at send.
+                        state.turn_runs.remove(key).unwrap_or_default(),
+                    ),
+                    state.advisor_epoch.get(key).copied().unwrap_or(0),
+                    // Consumed at SEAL: after this line the flag means "no follow-up is
+                    // running", so a reader's send can never cancel their own turn.
+                    state.advisor_followup.remove(key),
                 )
             };
             let (reply, steers) = self.store_for(key).turn_texts_since(mark.as_deref());
@@ -3809,6 +3871,8 @@ impl Core {
                     reply,
                     steers,
                     runs,
+                    epoch,
+                    followup,
                 },
             );
         }
@@ -5696,9 +5760,47 @@ mod tests {
         assert_eq!(events.run_ends().len(), 1);
     }
 
+    /// A reader who speaks after a review began supersedes it: the notes describe a
+    /// turn they have left, so they are dropped rather than answered.
+    ///
+    /// Measured 2026-12-11 in one dev chat: 84 of 84 follow-ups arrived as a second
+    /// user message directly before the reader's own, and the agent spent those turns
+    /// saying "that note is about a turn I didn't take".
     #[test]
-    fn a_run_adopted_after_a_reconnect_still_ends_its_turn() {
-        // The turn was started before the link dropped, so the core's own send is
+    fn a_reader_send_drops_the_advisor_notes_it_had_held() {
+        let (core, _events) = core();
+        let key = "20261211_1";
+        core.inner.state.lock().advisor_notes.insert(
+            key.to_string(),
+            vec![AdvisorNote {
+                severity: "blocker".to_string(),
+                text: "the load-bearing number is asserted, not measured".to_string(),
+            }],
+        );
+        assert!(core.advisor_epoch_current(key, 0));
+
+        core.supersede_advisor(key);
+
+        let state = core.inner.state.lock();
+        assert!(
+            !state.advisor_notes.contains_key(key),
+            "held notes are about the turn the reader has just left"
+        );
+        assert_eq!(
+            state.advisor_epoch.get(key).copied(),
+            Some(1),
+            "the epoch is what blocks a review that has not answered yet"
+        );
+        drop(state);
+        assert!(
+            !core.advisor_epoch_current(key, 0),
+            "a review that started before this send may not deliver"
+        );
+        assert!(core.advisor_epoch_current(key, 1));
+    }
+
+    #[test]
+    fn a_run_adopted_after_a_reconnect_still_ends_its_turn() {        // The turn was started before the link dropped, so the core's own send is
         // gone (`turn_lost` released it). On reconnect goose re-announces the
         // still-running run, and the app marks that chat busy the moment it sees
         // an id — so the CORE must count it as a turn too, or nothing emits
