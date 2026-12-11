@@ -2081,12 +2081,10 @@ class ConnectionManager private constructor(context: Context) {
      *  store still replays in full — and either way the replay is ingested
      *  silently and painted once, so the chat lands on its newest messages.
      *
-     *  No gesture calls this any more: the pull-up handle's armed pull is the
-     *  FULL reload (what the label promised, and what the desktop's Reload
-     *  button means), and QUICK is the automatic path on every open and on a
-     *  reconnect's resume. It stays exported because a client may want a cheap
-     *  "catch up" that never repaints — and because `Full` is the wrong tool for
-     *  a chat the core already knows is behind. */
+     *  The pull-up handle's first stop (see [reloadPullAction]); also the
+     *  automatic path on every open and on a reconnect's resume. Safe as the
+     *  default because the core checks the server's message count before it
+     *  suppresses a replay, so a chat another client moved on is fetched. */
     fun refreshCurrent() = reloadCurrent(full = false)
 
     /** Replay the open chat from its first prompt, ignoring cache freshness
@@ -2126,7 +2124,9 @@ class ConnectionManager private constructor(context: Context) {
         // here -- a peer refresh and a main refresh are the same intent.
         drainingHistory = full
         core.refreshSession(sid, if (full) RefreshMode.FULL else RefreshMode.QUICK)
-        if (full) backgroundNotice.value = "Replaying this chat from the start…"
+        // Every reload says what it is doing: a changes-only reload of a current chat
+        // fetches nothing and repaints nothing, which must not look like a dead gesture.
+        backgroundNotice.value = if (full) "Replaying this chat from the start…" else "Checking for new messages…"
         // The bar is armed optimistically, so SOMETHING has to disarm it if the core
         // never reports. Two silent paths exist: the core refuses a forced reload while
         // it believes one is already in flight, and a roam peer that is not connected
