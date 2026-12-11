@@ -1165,6 +1165,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_status(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_supersede_advisor(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_task_close(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_task_react(
@@ -1542,6 +1544,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_status(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_supersede_advisor(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_task_close(`ptr`: Long,`id`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,`resolution`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_task_react(`ptr`: Long,`id`: RustBuffer.ByValue,`reaction`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1998,6 +2002,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_status() and 0xFFFF) != 4077) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_supersede_advisor() and 0xFFFF) != 18323) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_task_close() and 0xFFFF) != 9972) {
@@ -3363,6 +3370,19 @@ public interface CoreInterface {
     fun `setRunSummaries`(`on`: kotlin.Boolean)
     
     fun `status`(): ConnectionStatus
+    
+    /**
+     * The reader has spoken in `key`: everything the advisor is still working on
+     * for that chat is now advice about a turn they have left behind.
+     *
+     * Three things go, all of them silently to the reader and noisily to the
+     * turn log: the notes it was holding for the agent to answer, the review
+     * call still running (cancelled on its hidden session), and a follow-up turn
+     * already on the wire (cancelled, so it cannot answer beside this message).
+     * The epoch is bumped for the one case none of those cover — a review that
+     * has not reached its model call yet.
+     */
+    fun `supersedeAdvisor`(`key`: kotlin.String)
     
     /**
      * Close an item: `done` (it happened), `dropped` (it no longer matters) or
@@ -4787,6 +4807,30 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * The reader has spoken in `key`: everything the advisor is still working on
+     * for that chat is now advice about a turn they have left behind.
+     *
+     * Three things go, all of them silently to the reader and noisily to the
+     * turn log: the notes it was holding for the agent to answer, the review
+     * call still running (cancelled on its hidden session), and a follow-up turn
+     * already on the wire (cancelled, so it cannot answer beside this message).
+     * The epoch is bumped for the one case none of those cover — a review that
+     * has not reached its model call yet.
+     */override fun `supersedeAdvisor`(`key`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_supersede_advisor(
+        it,
+        
+        FfiConverterString.lower(`key`),_status)
+}
+    }
+    
     
 
     
