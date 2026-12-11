@@ -95,11 +95,17 @@ that makes it pleasant:
 
 - **connect** over TLS with `X-Secret-Key`; settings in `UserDefaults`, cache in
   `~/Library/Application Support/grouse`
-- **sidebar** of sessions with the `</>` dev marker, and **new chat / new dev chat** (⌘N,
+- **sidebar** in two tabs — Chats (a collapsible Projects section of cards, then a
+  collapsible Chats section) and Roam (one card per peer) — with the `</>` dev marker, and **new chat / new dev chat** (⌘N,
   ⌘⇧N) — a mode is written at creation because it cannot be changed afterwards
 - **transcript** built from the core's item ops, keyed by the core's row ids, plain while
   streaming and rendered once the turn ends
-- **composer**: Return sends, ⌥↩ starts a new line; **Stop** in the toolbar
+- **composer**: Return sends, ⌥↩ starts a new line. Under the text: attach (📎, or drop
+  files on the box; uploaded through the core's `sendPromptWithPaths`), the model picker,
+  the context ring, and one round button that is Send, or Stop while a reply runs and
+  nothing is typed (⌘. also stops)
+- **chat text size**: View ▸ Bigger/Smaller/Actual Size (⌘= ⌘- ⌘0) or Settings ▸ Chat;
+  scales messages, thinking, Markdown headings and code, not the chrome
 - **tool approval** driven by the server's own options (the four answers the KDE dialog
   lost for months). Requests are queued by tool-call id and the sheet names the owning
   chat and wire, so a second approval cannot strand the first; recipe-parameter and

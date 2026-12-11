@@ -302,16 +302,24 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         reconcileTurn(sessionId: sessionId)
     }
 
-    func send(_ text: String) {
+    /// Send the composer's text, with any attached files named by local path. Files go
+    /// through the core's upload (`sendPromptWithPaths`): uploaded to the chat's owner, then
+    /// linked after the text. A file that cannot be read aborts the send with an alert.
+    func send(_ text: String, attachments paths: [String] = []) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let core else { return }
+        guard !trimmed.isEmpty || !paths.isEmpty, let core else { return }
         // A turn may have ended without an end notification; the core has already let
         // it go, so do not keep a dead flag that disables the honest Stop state.
         reconcileTurn()
         // The core echoes the prompt into the transcript itself, so the UI does not add a
         // row: doing both is how a chat doubles its own messages.
         let expect = currentSessionId.isEmpty ? nil : SendExpect(sessionId: currentSessionId)
-        core.sendPrompt(prompt: Prompt(blocks: [.text(text: trimmed)]), expect: expect)
+        let prompt = Prompt(blocks: trimmed.isEmpty ? [] : [.text(text: trimmed)])
+        if paths.isEmpty {
+            core.sendPrompt(prompt: prompt, expect: expect)
+        } else {
+            core.sendPromptWithPaths(prompt: prompt, paths: paths, expect: expect)
+        }
         prompting = true   // optimistic until onActiveRun confirms the run
     }
 
