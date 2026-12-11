@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Changed — Android: the pull-up reload fetches only what changed
+
+- **Android:** pulling the handle under a chat now gets new messages without
+  re-downloading the chat; pull further (the bar widens and changes colour) or hold the
+  handle to replay the whole chat from the server. Each reload shows a short notice, so a
+  chat that was already current does not look like a dead gesture. Safe as the default
+  because the core checks the server's message count before it skips a replay, so
+  messages another device added are fetched.
+
 ### Changed — macOS: a cleaner composer and sidebar, and adjustable chat text
 
 - **macOS composer:** the text sits in a rounded box with its controls underneath:
