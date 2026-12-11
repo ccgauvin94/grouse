@@ -520,23 +520,16 @@ internal fun ColumnScope.ChatTranscript(
                 }
 
 
-                // Pull-up reload handle: a dropped turn can leave the local view
-                // partial, and there is otherwise no way to force a re-fetch. When
-                // already at the bottom the ARMED pull reloads FROM THE START; when
-                // scrolled back it just tails, because the reader asked to see the
-                // end, not to re-download the chat. A dedicated handle (not a
-                // list-edge swipe) because the transcript is reverseLayout, where an
-                // upward drag is ordinary scroll-back.
+                // Pull-up reload handle (see ReloadHandle / reloadPullAction): the first
+                // stop fetches only what changed, the second replays the whole chat.
                 //
-                // The armed pull is the FULL reload (grouse#18), matching what the
-                // desktop's Reload button means, and it used to be the QUICK one:
-                // QUICK is allowed to decide the cache is current and fetch nothing,
-                // so the one gesture the phone offers could look exactly like a
-                // reload that silently did nothing — reported 2026-11-12 as "full
-                // refresh doesn't grab the latest messages, especially from another
-                // client". The label under the bar always said "Release to reload",
-                // so this is the action it promised. QUICK still runs on every open
-                // (and on a reconnect's resume); it needs no gesture of its own.
+                // History: the pull was the FULL reload from 2026-11-12, because QUICK
+                // could decide the cache was current and fetch nothing while another
+                // client had moved the chat on ("full refresh doesn't grab the latest
+                // messages"). The core now checks the server's message count before it
+                // suppresses a replay (`session::verified_ask`, both wires), so QUICK
+                // fetches those messages, and a whole-chat replay to pick up one message
+                // is the wrong default (2026-12-11).
                 val reloadHint = when (link) {
                     LinkState.Down -> "Offline — pull up to reload"
                     LinkState.Retrying -> "Reconnecting… pull up to reload"
@@ -544,12 +537,10 @@ internal fun ColumnScope.ChatTranscript(
                 }
                 ReloadHandle(
                     hint = reloadHint,
-                    onPullUp = {
-                        if (atBottom) cm.reloadCurrentFromStart()
-                        else { onFollowChange(true); scope.launch { listState.animateScrollToItem(0) } }
-                    },
+                    atBottom = atBottom,
+                    onChanges = { cm.refreshCurrent() },
+                    onFull = { cm.reloadCurrentFromStart() },
                     onTail = { onFollowChange(true); scope.launch { listState.animateScrollToItem(0) } },
-                    onReloadFromStart = { cm.reloadCurrentFromStart() },
                 )
 
     ChatDelegateStrip(cm, listState)

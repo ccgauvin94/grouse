@@ -990,24 +990,26 @@ private fun BoxScope.PinnedDock(
     }
 }
 
-/** Slim grabber between the transcript and the composer. Drag it UP to force a
- *  reload of the chat from the server (a dropped turn can leave the local view
- *  partial, and nothing else re-fetches it); a short drag or tap just tails to
- *  the newest message. A dedicated handle rather than a list-edge swipe: the
- *  transcript is reverseLayout, where an upward drag is ordinary scroll-back.
- *  Holding it replays the chat from the start (grouse#18's FULL reload). */
+/** Slim grabber between the transcript and the composer. Drag it UP to reload the chat:
+ *  past the first stop it fetches only what changed, past the second it replays the whole
+ *  chat from the server (see [reloadPullAction]); a hold is the full reload too, and a tap
+ *  or a short drag jumps to the newest message. A dedicated handle rather than a list-edge
+ *  swipe: the transcript is reverseLayout, where an upward drag is ordinary scroll-back. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ReloadHandle(
     hint: String?,
-    onPullUp: () -> Unit,
+    atBottom: Boolean,
+    onChanges: () -> Unit,
+    onFull: () -> Unit,
     onTail: () -> Unit,
-    onReloadFromStart: () -> Unit,
 ) {
     val density = LocalDensity.current
     val threshold = with(density) { 44.dp.toPx() }
     var drag by remember { mutableStateOf(0f) }
-    val armed = drag <= -threshold
+    // The latest values for the gesture's callbacks, which are installed once.
+    val bottom by rememberUpdatedState(atBottom)
+    val action = reloadPullAction(drag, threshold, atBottom)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1015,46 +1017,52 @@ internal fun ReloadHandle(
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
                     onDragEnd = {
-                        if (drag <= -threshold) onPullUp() else if (drag < -8f) onTail()
+                        when (reloadPullAction(drag, threshold, bottom)) {
+                            ReloadPull.FULL -> onFull()
+                            ReloadPull.CHANGES -> onChanges()
+                            ReloadPull.TAIL -> onTail()
+                            ReloadPull.NONE -> {}
+                        }
                         drag = 0f
                     },
                     onDragCancel = { drag = 0f },
                     onVerticalDrag = { change, amount ->
-                        drag = (drag + amount).coerceIn(-threshold * 1.3f, 0f)
+                        drag = (drag + amount).coerceIn(-threshold * (FULL_RELOAD_PULL_FACTOR + 0.4f), 0f)
                         change.consume()
                     },
                 )
             }
             .combinedClickable(
                 onClick = { onTail() },
-                // The heavier reload (grouse#18's FULL: replay from the first
-                // prompt) stays behind a deliberate hold so the everyday pull-up
-                // remains the quick one.
-                onLongClick = { onReloadFromStart() },
+                onLongClick = { onFull() },
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val color = when (action) {
+            ReloadPull.FULL -> MaterialTheme.colorScheme.tertiary
+            ReloadPull.CHANGES -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.outlineVariant
+        }
         Box(
             Modifier
                 .padding(vertical = 4.dp)
-                .width(if (armed) 56.dp else 34.dp)
+                .width(
+                    when (action) {
+                        ReloadPull.FULL -> 80.dp
+                        ReloadPull.CHANGES -> 56.dp
+                        else -> 34.dp
+                    }
+                )
                 .height(4.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(
-                    if (armed) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.outlineVariant
-                )
+                .background(color)
         )
-        val label = when {
-            armed -> "Release to reload"
-            drag < -8f -> "Pull up to reload"
-            else -> hint
-        }
+        val label = reloadPullLabel(drag, threshold, atBottom, hint)
         if (label != null) {
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (armed) MaterialTheme.colorScheme.primary
+                color = if (action == ReloadPull.FULL || action == ReloadPull.CHANGES) color
                         else MaterialTheme.colorScheme.outline,
                 modifier = Modifier.padding(bottom = 2.dp),
             )
