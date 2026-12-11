@@ -62,6 +62,9 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     @Published var prompting = false
     private var activeRuns: [String: String] = [:]
     @Published var replayProgress: (loaded: Int64, total: Int64, done: Bool) = (0, 0, false)
+    /// Raised by every "Clear Context…" (menu, donut, popover); ChatView owns the one
+    /// confirmation, so the question is asked the same way from everywhere.
+    @Published var confirmingClearContext = false
     @Published var contextUsed: Int64 = 0
     @Published var contextSize: Int64 = 0
 
@@ -327,6 +330,20 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         core?.cancel()
         prompting = false
     }
+
+    /// Reload the chat on screen. `full: false` lets the core decide by freshness — an
+    /// unchanged chat fetches nothing, a stale one merges what changed, a dropped turn
+    /// replays. `full: true` deletes the cache and replays the whole chat from the server.
+    /// The core routes a peer's chat to its peer (CONTRACT `refresh_session`).
+    func reloadChat(full: Bool) {
+        guard !currentSessionId.isEmpty, let core else { return }
+        NSLog("grouse.reload: %@ %@", full ? "full" : "changes", currentSessionId)
+        core.refreshSession(sessionId: currentSessionId, mode: full ? .full : .quick)
+    }
+
+    /// goose's own commands, sent as a prompt in the chat on screen (as the other clients do).
+    func compactContext() { send("/compact") }
+    func clearContext() { send("/clear") }
 
     // MARK: - Drafts (client-side only: one composer text per chat)
 

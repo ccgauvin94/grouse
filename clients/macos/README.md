@@ -104,6 +104,10 @@ that makes it pleasant:
   files on the box; uploaded through the core's `sendPromptWithPaths`), the model picker,
   the context ring, and one round button that is Send, or Stop while a reply runs and
   nothing is typed (⌘. also stops)
+- **context**: click the donut for the breakdown by category (expand one for its parts),
+  with Compact and Clear Context; right-click the donut for the same actions
+- **reload**: the toolbar's ↻ (or Chat ▸ Reload Chat, ⌘R) fetches only what changed;
+  its menu (or ⇧⌘R) replays the whole chat from the server
 - **chat text size**: View ▸ Bigger/Smaller/Actual Size (⌘= ⌘- ⌘0) or Settings ▸ Chat;
   scales messages, thinking, Markdown headings and code, not the chrome
 - **tool approval** driven by the server's own options (the four answers the KDE dialog

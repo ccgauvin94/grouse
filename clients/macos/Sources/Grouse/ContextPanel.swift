@@ -123,34 +123,52 @@ func formatTokens(_ n: Int64) -> String {
     return "\(n)"
 }
 
-/// The donut chip. Colours step at 60% and 90%; below 10% it shows one decimal.
+/// The donut chip: click for the breakdown, right-click for Compact / Clear.
+/// Colours step at 60% and 90%; below 10% it shows one decimal.
 struct ContextRing: View {
     @EnvironmentObject private var bridge: CoreBridge
     @ObservedObject var store: ContextStore
     @State private var showing = false
+    @State private var hovering = false
 
     var body: some View {
         Button {
             showing.toggle()
             if showing { bridge.requestContextReport() }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 ZStack {
-                    Circle().stroke(.quaternary, lineWidth: 3)
+                    Circle().stroke(.quaternary, lineWidth: 3.5)
                     Circle()
                         .trim(from: 0, to: store.fraction)
-                        .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .stroke(color, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                 }
-                .frame(width: 16, height: 16)
-                Text(percent).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(width: 18, height: 18)
+                Text(percent).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 7)
+            .frame(minHeight: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.primary.opacity(hovering || showing ? 0.08 : 0))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .disabled(store.size <= 0)
-        .help("\(store.used) / \(store.size) tokens")
+        .onHover { hovering = $0 }
+        .help("Context: \(formatTokens(store.used)) of \(formatTokens(store.size)) tokens — click for the breakdown")
+        .contextMenu {
+            Button("Show Breakdown") {
+                showing = true
+                bridge.requestContextReport()
+            }
+            Divider()
+            Button("Compact Context") { bridge.compactContext() }
+            Button("Clear Context…") { bridge.confirmingClearContext = true }
+        }
         .popover(isPresented: $showing, arrowEdge: .top) {
-            ContextBreakdownView(store: store)
+            ContextBreakdownView(store: store) { showing = false }
         }
     }
 
@@ -171,8 +189,15 @@ struct ContextRing: View {
 struct ContextBreakdownView: View {
     @EnvironmentObject private var bridge: CoreBridge
     @ObservedObject var store: ContextStore
+    let dismiss: () -> Void
     @State private var expanded: Set<String> = []
-    @State private var confirmClear = false
+
+    /// Row heights for the list's frame. A ScrollView in a popover has no height of its
+    /// own: given only a maximum it collapses to zero, which is how the breakdown came up
+    /// empty with 62 segments in the report. So the height is computed from the rows.
+    private static let groupRowHeight: CGFloat = 40
+    private static let segmentRowHeight: CGFloat = 19
+    private static let maxListHeight: CGFloat = 340
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -183,14 +208,28 @@ struct ContextBreakdownView: View {
                     .buttonStyle(.borderless)
                     .help("Refresh the breakdown")
             }
-            Text("\(formatTokens(store.used)) / \(formatTokens(store.size)) tokens · \(Int((store.fraction * 100).rounded()))%")
-                .font(.callout.monospacedDigit())
-            HStack {
-                Button("Compact") { bridge.send("/compact") }
-                    .help("Ask goose to summarise the conversation so far")
-                Button("Clear…") { confirmClear = true }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(formatTokens(store.used)) / \(formatTokens(store.size)) tokens · \(Int((store.fraction * 100).rounded()))%")
+                    .font(.callout.monospacedDigit())
+                ProgressView(value: store.fraction)
+                    .progressViewStyle(.linear)
             }
-            .controlSize(.small)
+            HStack {
+                Button {
+                    bridge.compactContext()
+                    dismiss()
+                } label: {
+                    Label("Compact", systemImage: "arrow.down.right.and.arrow.up.left")
+                }
+                .help("Ask goose to summarise the conversation so far")
+                Button(role: .destructive) {
+                    dismiss()
+                    bridge.confirmingClearContext = true
+                } label: {
+                    Label("Clear Context…", systemImage: "trash")
+                }
+                .help("goose forgets the conversation so far")
+            }
             Divider()
             if let report = store.report {
                 Text("Estimated for the next request: \(formatTokens(report.total))"
@@ -202,14 +241,21 @@ struct ContextBreakdownView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(report.groups) { group in
-                            groupRow(group, denominator: max(report.total, 1))
+                if report.groups.isEmpty {
+                    Text("The server sent no breakdown for this chat.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(report.groups) { group in
+                                groupRow(group, denominator: max(report.total, 1))
+                            }
                         }
+                        .padding(.trailing, 6)
                     }
+                    .frame(height: listHeight(report))
                 }
-                .frame(maxHeight: 320)
                 Text("An estimate from the server; it will not exactly match the ring.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -225,12 +271,16 @@ struct ContextBreakdownView: View {
             }
         }
         .padding(14)
-        .frame(width: 340)
-        .confirmationDialog("Clear this chat's context?", isPresented: $confirmClear) {
-            Button("Clear", role: .destructive) { bridge.send("/clear") }
-        } message: {
-            Text("goose forgets the conversation so far. The transcript stays on screen.")
-        }
+        .frame(width: 360)
+    }
+
+    private func listHeight(_ report: ContextStore.Report) -> CGFloat {
+        let segments = report.groups
+            .filter { expanded.contains($0.category) }
+            .reduce(0) { $0 + $1.segments.count }
+        let rows = CGFloat(report.groups.count) * Self.groupRowHeight
+            + CGFloat(segments) * Self.segmentRowHeight
+        return min(Self.maxListHeight, rows)
     }
 
     private func groupRow(_ group: ContextStore.Group, denominator: Int64) -> some View {
@@ -242,10 +292,19 @@ struct ContextBreakdownView: View {
                     expanded.insert(group.category)
                 }
             } label: {
-                HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded.contains(group.category) ? 90 : 0))
+                        .frame(width: 12)
                     Text(ContextStore.categoryLabel(group.category))
                     Spacer()
                     Text(formatTokens(group.tokens)).monospacedDigit().foregroundStyle(.secondary)
+                    Text("\(Int((Double(group.tokens) / Double(denominator) * 100).rounded()))%")
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 36, alignment: .trailing)
                 }
                 .contentShape(Rectangle())
             }
@@ -263,7 +322,7 @@ struct ContextBreakdownView: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(.leading, 12)
+                    .padding(.leading, 18)
                 }
             }
         }
