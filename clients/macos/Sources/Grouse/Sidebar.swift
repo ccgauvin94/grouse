@@ -565,6 +565,12 @@ struct SessionRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if bridge.runningElsewhere(session.id) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .help("Turn in progress")
+                    .accessibilityLabel("Turn in progress")
+            }
             if unread {
                 Circle().fill(Color.accentColor).frame(width: 7, height: 7).help("New activity")
             }

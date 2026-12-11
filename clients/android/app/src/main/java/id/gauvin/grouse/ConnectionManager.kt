@@ -333,7 +333,15 @@ class ConnectionManager private constructor(context: Context) {
     // roam peer and main can stream together), so a background chat's turn must
     // survive a switch and its completion must not clear the chat on screen.
     private val inFlight = mutableSetOf<String>()
-    private val activeRunIds = mutableMapOf<String, String>()
+    // Observable (a snapshot map) so the chat lists can mark every chat with a turn
+    // still running — see [runningElsewhere].
+    private val activeRunIds = mutableStateMapOf<String, String>()
+
+    /** True when [sessionId] has a turn running that is not the chat on screen: a turn
+     *  this device started and then left, or one it adopted from another device. Read in
+     *  composition, so a list row updates when the run starts or ends. */
+    fun runningElsewhere(sessionId: String): Boolean =
+        sessionId != currentSession.value && activeRunIds.containsKey(sessionId)
 
     /** When the core last SAID anything about a turn (run id, run end, any item).
      *  Backs the stuck-turn readout: a chat that has been "working" with nothing

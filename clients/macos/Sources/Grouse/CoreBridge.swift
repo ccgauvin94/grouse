@@ -60,7 +60,17 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
     // Turn state. `onActiveRun` is authoritative; `core.turnInFlight` is the repair
     // read when an event may have been lost on a reconnect. No timers infer this.
     @Published var prompting = false
-    private var activeRuns: [String: String] = [:]
+    // Published so the sidebar can mark every chat with a turn still running
+    // (see `runningElsewhere`).
+    @Published private(set) var activeRuns: [String: String] = [:]
+
+    /// True when `sessionId` has a turn running and is not the chat on screen: a turn this
+    /// Mac started and then left, or one it picked up from another device when the chat
+    /// was opened. `session/list` carries no run state (measured 2026-12-11), so a turn
+    /// another device started in a chat this Mac never opened is not known here.
+    func runningElsewhere(_ sessionId: String) -> Bool {
+        sessionId != currentSessionId && activeRuns[sessionId] != nil
+    }
     @Published var replayProgress: (loaded: Int64, total: Int64, done: Bool) = (0, 0, false)
     @Published var contextUsed: Int64 = 0
     @Published var contextSize: Int64 = 0
@@ -261,7 +271,8 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         chat.reset()
         currentSessionId = ""
         prompting = false
-        activeRuns.removeAll()
+        // Runs are per chat: other chats' turns keep running while a new one is drafted,
+        // and their sidebar rows keep their marks.
         advisorReport = nil
         if let peer, !peer.isEmpty {
             if let mode, !mode.isEmpty {
@@ -841,6 +852,9 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     func handleRunEnded(sessionId: String, stopReason: String) {
         guard sessionId == currentSessionId else {
+            // A background chat's turn is over: drop its sidebar mark even if the
+            // empty-run event was lost.
+            activeRuns.removeValue(forKey: sessionId)
             reconcileTurn()
             return
         }
