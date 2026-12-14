@@ -20,6 +20,15 @@ All notable changes to Grouse are recorded here. The format is based on
   uploaded and linked; ⌘V also attaches files copied in Finder.
 - `clients/macos/test.sh` runs the new Swift tests.
 
+### Fixed — the dev switch and the projects cache keep their promises
+
+- **Linux desktop:** flipping the New chat row to **Dev** and then doing anything else —
+  opening a chat, switching to the Roam tab — now flips it back. The sidebar is always
+  visible, so there is no drawer to reopen; leaving the pane is the reset. (gh#56)
+- **Android:** an empty projects reply no longer overwrites the saved project list. One
+  bad reply used to survive a restart and launch with an empty drawer; the cache now
+  keeps the last non-empty list while the live list still takes every reply. (gh#43)
+
 ### Changed — closing needs no typing
 
 - **Android and Linux desktop:** **Done** and **Not real** no longer ask for a typed line.

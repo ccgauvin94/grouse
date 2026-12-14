@@ -4922,8 +4922,11 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     private fun onUnstableProjects(json: String) {
-        store.projectsCache = json
-        projects.value = parseProjects(json)
+        val parsed = parseProjects(json)
+        if (shouldPersistProjectsCache(parsed, projects.value)) {
+            store.projectsCache = json
+        }
+        projects.value = parsed
     }
 
     private fun onSkills(json: String) {
@@ -5430,6 +5433,18 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
          *  is special, and it is identified by title. */
         fun sessionKind(s: SessionInfo): SessionKind =
             if (s.title == ASSISTANT_TITLE) SessionKind.ASSISTANT else SessionKind.CHAT
+
+        /** Whether a projects reply may become the persisted cache (grouse#43 cause 2).
+         *  The cache holds the last NON-EMPTY list: one bad/empty reply (or the core's
+         *  `Value::Null` → `"null"` shape, which parses empty) used to survive a restart
+         *  and seed an empty drawer at launch. The live list still takes every reply —
+         *  a Main-wire reply is authoritative, including a genuinely empty one — but an
+         *  empty reply never overwrites a non-empty cache while projects are on screen.
+         *  Trade-off: deleting the LAST project leaves its cache row behind, seeding a
+         *  ghost card at cold start until the first reply lands; a ghost for one launch
+         *  frame beats an empty drawer, and the live list corrects within seconds. */
+        fun shouldPersistProjectsCache(parsed: List<ProjectInfo>, shown: List<ProjectInfo>): Boolean =
+            parsed.isNotEmpty() || shown.isEmpty()
 
         /** The chats filed under a project — the ONE membership rule, shared by the drawer's
          *  project cards and the project details screen so the two cannot disagree. Active

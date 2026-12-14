@@ -58,9 +58,13 @@ Controls.ApplicationWindow {
 
     // Sidebar pane: "main" = the home server's sessions, "roam" = roam peers.
     property string sidebarTab: "main"
-    /// The next New chat is a dev chat (grouse#56). Cleared after creating one, so a
-    /// single dev chat does not silently make every later chat dev.
+    /// The next New chat is a dev chat (grouse#56). Cleared after creating one AND
+    /// whenever the Main sidebar pane is left (tab switch or a chat opens over it):
+    /// the desktop sidebar is always visible, so there is no drawer-reopen moment to
+    /// reset on — leaving the pane is the closest honest equivalent, and a dev
+    /// switch left on for hours must not make a later plain chat dev by accident.
     property bool newChatDevMode: false
+    onSidebarTabChanged: if (sidebarTab !== "main") newChatDevMode = false
 
     // True while startup is actively connecting / loading the session list;
     // drives the sidebar's "Loading sessions…" overlay.
@@ -1077,6 +1081,15 @@ Controls.ApplicationWindow {
             } else if (formDialog.opened) {
                 formDialog.close()
             }
+        }
+        // The dev switch belongs to the Main pane it sits in: opening any chat
+        // (row click, keyboard Enter, deep link) takes the reader away from that
+        // pane, so the next time they come back the row must read plain again —
+        // the reset-on-reopen #56 asked for, in the only form a permanently
+        // visible sidebar has. Creating via the row itself already clears it.
+        function onCurrentSessionIdChanged() {
+            if (Mgr.currentSessionId.length > 0)
+                root.newChatDevMode = false
         }
         // Roam is opt-in; if it is switched off while its pane is showing, fall
         // back to Main rather than leave an orphaned hidden tab selected.
