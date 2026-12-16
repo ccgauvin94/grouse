@@ -66,6 +66,8 @@ private slots:
     void cardPinStatusIsFormattedAndActionable();
     void activityLanesAreGroupedNewestFirst();
     void gooseConfigInvokablesMaskSecretsWithoutCore();
+    void supportedModelsStayScopedToCurrentProvider();
+    void providerInventoryEmptyClearsAndMalformedKeeps();
 };
 
 /**
@@ -379,6 +381,7 @@ void TstManager::invokableSurfaceRunsWithoutCrash()
         "refreshSessions", "refreshProjects", "refreshRecipes", "refreshSkills",
         "reloadSessionFromStart",
         "refreshToolGroups", "refreshGlobalExtensions",
+        "refreshModelCatalog",
     };
     for (const QByteArray &n : noArgs)
         QVERIFY2(QMetaObject::invokeMethod(&mgr, n, Qt::DirectConnection), n.constData());
@@ -1058,6 +1061,75 @@ void TstManager::gooseConfigInvokablesMaskSecretsWithoutCore()
     const QVariantList after = mgr.gooseConfigRows();
     QCOMPARE(after.size(), 1);
     QVERIFY(after.at(0).toMap().value(QStringLiteral("secret")).toBool());
+}
+
+/** A live-models reply only applies to the provider still on screen, and switching
+ *  providers clears the old provider's ids before the new request lands (grouse#93). */
+void TstManager::supportedModelsStayScopedToCurrentProvider()
+{
+    Manager mgr;
+    auto configFor = [](const QString &provider) {
+        return QStringLiteral(
+                   R"([{"id":"provider","name":"Provider","value":"%1","choices":[]},)"
+                   R"({"id":"model","name":"Model","value":"m","choices":[]}])")
+            .arg(provider);
+    };
+    mgr.coreOnConfig(configFor(QStringLiteral("openai")));
+    QCOMPARE(mgr.currentConfigValue(QStringLiteral("provider")), QStringLiteral("openai"));
+
+    mgr.coreOnSupportedModels(QStringLiteral("openai"),
+                              QStringLiteral(R"(["gpt-4o","gpt-4o-mini"])"));
+    QCOMPARE(mgr.supportedModels().toStringList(),
+             (QStringList{QStringLiteral("gpt-4o"), QStringLiteral("gpt-4o-mini")}));
+
+    // Switching provider clears the old list immediately.
+    mgr.coreOnConfig(configFor(QStringLiteral("anthropic")));
+    QVERIFY(mgr.supportedModels().toStringList().isEmpty());
+
+    mgr.coreOnSupportedModels(QStringLiteral("anthropic"), QStringLiteral(R"(["claude-a"])"));
+    QCOMPARE(mgr.supportedModels().toStringList(), QStringList{QStringLiteral("claude-a")});
+
+    // A late reply for the provider we left cannot repaint the current picker.
+    mgr.coreOnSupportedModels(QStringLiteral("openai"), QStringLiteral(R"(["stale"])"));
+    QCOMPARE(mgr.supportedModels().toStringList(), QStringList{QStringLiteral("claude-a")});
+
+    QVERIFY(QMetaObject::invokeMethod(&mgr, "refreshModelCatalog", Qt::DirectConnection));
+}
+
+/** `[]` is a genuine empty inventory and clears; a malformed/missing reply keeps the
+ *  previous list. Same rule for Main and one endpoint's inventory (grouse#93). */
+void TstManager::providerInventoryEmptyClearsAndMalformedKeeps()
+{
+    Manager mgr;
+    QSignalSpy spy(&mgr, &Manager::providersChanged);
+    mgr.coreOnProviders(QStringLiteral(
+        R"([{"providerId":"openai","providerName":"OpenAI","configured":true,)"
+        R"("hasCredentials":true,"models":[{"id":"gpt-4o","name":"GPT-4o"}]}])"));
+    QCOMPARE(mgr.providerInventory().size(), 1);
+    QCOMPARE(mgr.configuredProviders(), QStringList{QStringLiteral("openai")});
+    const int afterValid = spy.count();
+    QVERIFY(afterValid >= 1);
+
+    // Neither an older server's null nor garbage is an answer: keep both halves.
+    mgr.coreOnProviders(QStringLiteral("null"));
+    mgr.coreOnProviders(QStringLiteral("not json"));
+    QCOMPARE(mgr.providerInventory().size(), 1);
+    QCOMPARE(mgr.configuredProviders(), QStringList{QStringLiteral("openai")});
+    QCOMPARE(spy.count(), afterValid);
+
+    // A genuine empty array clears the inventory and emits.
+    mgr.coreOnProviders(QStringLiteral("[]"));
+    QVERIFY(mgr.providerInventory().isEmpty());
+    QVERIFY(mgr.configuredProviders().isEmpty());
+    QVERIFY(spy.count() > afterValid);
+
+    mgr.coreOnPeerProviders(QStringLiteral("desk"),
+        QStringLiteral(R"([{"providerId":"localai","providerName":"LocalAI","configured":true}])"));
+    QCOMPARE(mgr.peerProviderInventory(QStringLiteral("desk")).size(), 1);
+    mgr.coreOnPeerProviders(QStringLiteral("desk"), QStringLiteral("null"));
+    QCOMPARE(mgr.peerProviderInventory(QStringLiteral("desk")).size(), 1);
+    mgr.coreOnPeerProviders(QStringLiteral("desk"), QStringLiteral("[]"));
+    QVERIFY(mgr.peerProviderInventory(QStringLiteral("desk")).isEmpty());
 }
 
 QTEST_MAIN(TstManager)

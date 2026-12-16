@@ -339,6 +339,10 @@ pub(crate) fn rpc_timeout(method: &str) -> Option<Duration> {
         // has to do that on the other machine and send it back. The 30s default
         // cut it off exactly where it was most useful.
         "_goose/unstable/context/report" => Some(Duration::from_secs(120)),
+        // The inventory refresh waits for every configured provider to fetch its
+        // live model list (goose joins its spawn tasks before replying) — a slow
+        // provider is not a hung wire.
+        "_goose/unstable/providers/inventory/refresh" => Some(Duration::from_secs(120)),
         _ => Some(Duration::from_secs(30)),
     }
 }

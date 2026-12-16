@@ -18,7 +18,7 @@ while the official goose GDK absorbs each feature upstream. Retire each method
   to `uniffi.grouse_unstable` and break every Kotlin/Swift import. The trait is
   therefore materialized in `grouse-core` and re-exported here, so both paths
   name the same type.
-- **`UNSTABLE_INTENTS`** — the manifest of all 39 public `GrouseUnstable`
+- **`UNSTABLE_INTENTS`** — the manifest of all 45 public `GrouseUnstable`
   methods (the constructor is not an intent). The disconnected no-op contract
   test and the manifest are generated from one macro invocation, so adding an
   intent to the inventory automatically adds its test case. Five intents that

@@ -48,7 +48,7 @@ Grouped by what a client loses without them:
 | config | `config/{read,read-all,upsert,remove}`, `config/extensions/{list,add,set-enabled}` | the goose config editor (incl. secrets) and extension toggles |
 | sources | `sources/{list,create,update,delete}` | projects and skills |
 | recipes & schedules | `recipes/{list,save,delete,schedule}`, `schedules/{list,update,pause,unpause,run-now,delete}` | the recipe library and the scheduler UI |
-| providers | `providers/list`, `providers/config/read`, `providers/supported-models/list` | provider inventory and model pickers |
+| providers | `providers/list`, `providers/inventory/refresh`, `providers/config/read`, `providers/supported-models/list` | provider inventory and model pickers |
 | dictation | `dictation/{config,transcribe}` | server-side STT |
 | context | `context/report` | the context donut |
 

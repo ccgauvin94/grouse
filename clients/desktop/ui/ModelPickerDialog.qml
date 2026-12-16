@@ -31,6 +31,9 @@ Controls.Dialog {
     /// CURRENT provider, and extended-thinking effort (empty when unsupported).
     property var providerChoices: []
     property var modelChoices: []
+    /// Extra model ids the provider reports live beyond the config option's catalog
+    /// (Mgr.supportedModels, grouse#93). Empty on an older core.
+    property var liveModels: []
     property var effortChoices: []
     property string currentProvider: ""
     property string currentModel: ""
@@ -50,6 +53,9 @@ Controls.Dialog {
         dialog.customOpen = false;
         dialog.search.text = "";
         dialog.customField.text = dialog.currentModel;
+        // Refresh both halves of the catalog as the sheet opens: the provider
+        // inventory and the active provider's live models (grouse#93).
+        Mgr.refreshModelCatalog();
     }
 
     /// Which provider's models to draw: the tapped one, else the applied one if it
@@ -65,7 +71,44 @@ Controls.Dialog {
     /// The model list in `modelChoices` belongs to the APPLIED provider; while a
     /// tap is in flight for another one there is nothing honest to draw.
     readonly property bool modelsReady: dialog.selectedProvider === dialog.currentProvider
-                                        || dialog.modelChoices.length === 0
+                                        || dialog.providerChoices.length === 0
+    /// Config-option model choices unioned with the live-fetched ids the catalog
+    /// does not feature (same rule as Android's ModelSheet).
+    readonly property var modelRows: {
+        var out = [];
+        var seen = {};
+        var base = dialog.modelChoices || [];
+        for (var i = 0; i < base.length; i++) {
+            var b = base[i];
+            var bv = b && b.value !== undefined ? b.value : b;
+            if (bv === undefined || bv === null || String(bv).length === 0)
+                continue;
+            var key = String(bv);
+            if (seen[key]) continue;
+            seen[key] = true;
+            out.push({
+                value: key,
+                name: b && b.name !== undefined && String(b.name).length > 0
+                      ? String(b.name) : key
+            });
+        }
+        var live = dialog.liveModels || [];
+        for (var j = 0; j < live.length; j++) {
+            var raw = live[j];
+            var lv = raw && raw.value !== undefined ? raw.value : raw;
+            if (lv === undefined || lv === null || String(lv).length === 0)
+                continue;
+            var lkey = String(lv);
+            if (seen[lkey]) continue;
+            seen[lkey] = true;
+            out.push({
+                value: lkey,
+                name: raw && raw.name !== undefined && String(raw.name).length > 0
+                      ? String(raw.name) : lkey
+            });
+        }
+        return out;
+    }
 
     function providerName(value) {
         for (var i = 0; i < dialog.providerChoices.length; i++)
@@ -138,10 +181,10 @@ Controls.Dialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: Kirigami.Units.gridUnit * 14
-            visible: dialog.modelsReady && dialog.modelChoices.length > 0
+            visible: dialog.modelsReady && dialog.modelRows.length > 0
             clip: true
             Controls.ScrollBar.vertical: Controls.ScrollBar { policy: Controls.ScrollBar.AsNeeded }
-            model: dialog.modelChoices
+            model: dialog.modelRows
             // The model list is flat and short enough that a delegate per row is
             // cheaper than a second filtered model: the search hides rows instead.
             delegate: Controls.ItemDelegate {

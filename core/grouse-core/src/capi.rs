@@ -138,7 +138,13 @@ use crate::{
 ///
 /// 29: `grouse_prepared_send` — the Send tap on a drafted reply (assistant-state checks
 /// and answers with the one mail action; the core runs only that tool).
-pub const GROUSE_ABI_VERSION: u32 = 29;
+///
+/// 30: two new unstable provider-inventory refresh symbols —
+/// `grouse_unstable_providers_refresh` and `grouse_unstable_providers_refresh_for` —
+/// so opening a picker can ask goose to refresh the saved model inventory from the
+/// provider APIs before reading it (grouse#93). No listener slot changed; both
+/// clients declare them.
+pub const GROUSE_ABI_VERSION: u32 = 30;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -2078,6 +2084,21 @@ pub extern "C" fn grouse_unstable_supported_models(h: *mut c_void, provider_id: 
 #[no_mangle]
 pub extern "C" fn grouse_unstable_providers_list(h: *mut c_void) {
     catch_unwind(AssertUnwindSafe(|| handle(h).unstable.providers_list())).ok();
+}
+
+/// Ask goose to refresh the saved provider inventory from each provider's live APIs
+/// (`_goose/unstable/providers/inventory/refresh`), then read it onto `on_providers`.
+#[no_mangle]
+pub extern "C" fn grouse_unstable_providers_refresh(h: *mut c_void) {
+    catch_unwind(AssertUnwindSafe(|| handle(h).unstable.providers_refresh())).ok();
+}
+
+/// One endpoint's refreshed provider inventory (see `grouse_unstable_providers_list_for`);
+/// answers on `on_peer_providers`, never `on_providers`.
+#[no_mangle]
+pub extern "C" fn grouse_unstable_providers_refresh_for(h: *mut c_void, peer: *const c_char) {
+    let Some(peer) = (unsafe { c_param(peer) }).map(str::to_owned) else { return };
+    catch_unwind(AssertUnwindSafe(|| handle(h).unstable.providers_refresh_for(peer))).ok();
 }
 
 #[no_mangle]

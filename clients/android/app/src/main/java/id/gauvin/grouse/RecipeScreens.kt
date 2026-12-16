@@ -339,6 +339,7 @@ fun RecipeScreen(cm: ConnectionManager, nav: NavController, recipeId: String, on
                     placeholder = { Text(stringResource(R.string.blank_server_default)) },
                     modifier = Modifier.fillMaxWidth())
                 var open by remember { mutableStateOf(false) }
+                LaunchedEffect(open) { if (open) cm.refreshProviders() }
                 Box {
                     SettingsNavRow("Provider", provider.ifBlank { "(server default)" }) { open = true }
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

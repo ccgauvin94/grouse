@@ -564,17 +564,28 @@ impl GrouseUnstable {
     /// from goose. The app previously carried its own provider list and its own
     /// idea of which were set up; both are the server's to know, and both drifted.
     /// An empty `providerIds` asks for everything.
+    ///
+    /// This only READS goose's saved inventory. Use [`Self::providers_refresh`] when a
+    /// picker opens: goose normally refreshes the inventory on session init/config
+    /// changes, not when this call is made.
     pub fn providers_list(&self) {
         let Some(conn) = self.main_conn() else { return };
-        if let Some(result) = self.call(
-            &*conn,
-            "_goose/unstable/providers/list",
-            json!({ "providerIds": [] }),
-        ) {
-            let entries = result.get("entries").cloned().unwrap_or(Value::Null);
-            let entries = self.stamp_has_credentials(&*conn, entries);
-            self.listener.on_providers(entries.to_string());
-        }
+        self.read_providers(&*conn);
+    }
+
+    /// Ask goose to refresh every provider's saved model inventory from the provider
+    /// APIs (`_goose/unstable/providers/inventory/refresh`), then read the updated
+    /// inventory on `on_providers`. This is what makes a model added on a provider
+    /// visible without waiting for the next session/config-driven refresh.
+    ///
+    /// Best effort: a server that predates the refresh method answers an error, and
+    /// that error is ignored so the cached inventory still paints instead of the
+    /// pincher going blank. A transport failure surfaces on the list call that
+    /// follows.
+    pub fn providers_refresh(&self) {
+        let Some(conn) = self.main_conn() else { return };
+        self.refresh_providers(&*conn);
+        self.read_providers(&*conn);
     }
 
     /// ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
@@ -586,15 +597,15 @@ impl GrouseUnstable {
     /// else (see `conn_for`).
     pub fn providers_list_for(&self, peer: String) {
         let Some(conn) = self.conn_for(&peer) else { return };
-        if let Some(result) = self.call(
-            &*conn,
-            "_goose/unstable/providers/list",
-            json!({ "providerIds": [] }),
-        ) {
-            let entries = result.get("entries").cloned().unwrap_or(Value::Null);
-            let entries = self.stamp_has_credentials(&*conn, entries);
-            self.listener.on_peer_providers(peer.trim().to_string(), entries.to_string());
-        }
+        self.read_peer_providers(&peer, &*conn);
+    }
+
+    /// ONE endpoint's provider inventory, refreshed from the provider APIs first (see
+    /// [`Self::providers_refresh`]); answers on `on_peer_providers`, never `on_providers`.
+    pub fn providers_refresh_for(&self, peer: String) {
+        let Some(conn) = self.conn_for(&peer) else { return };
+        self.refresh_providers(&*conn);
+        self.read_peer_providers(&peer, &*conn);
     }
 
     // -----------------------------------------------------------------------
@@ -994,6 +1005,44 @@ impl GrouseUnstable {
                 self.listener.on_error(method.to_string(), format!("{e}"));
                 None
             }
+        }
+    }
+
+    /// Ask goose to refresh every provider's saved model inventory from the provider
+    /// APIs. Errors stay silent: a server that predates the method (or a refresh that
+    /// fails for one provider) must not empty a picker — the list call that follows
+    /// still paints whatever inventory goose already has.
+    fn refresh_providers(&self, conn: &dyn RpcConn) {
+        let _ = conn.rpc(
+            "_goose/unstable/providers/inventory/refresh",
+            json!({ "providerIds": [] }),
+        );
+    }
+
+    /// Read the main provider inventory, stamp credentials and emit `on_providers`.
+    fn read_providers(&self, conn: &dyn RpcConn) {
+        if let Some(result) = self.call(
+            conn,
+            "_goose/unstable/providers/list",
+            json!({ "providerIds": [] }),
+        ) {
+            let entries = result.get("entries").cloned().unwrap_or(Value::Null);
+            let entries = self.stamp_has_credentials(conn, entries);
+            self.listener.on_providers(entries.to_string());
+        }
+    }
+
+    /// Read ONE endpoint's provider inventory and emit `on_peer_providers`.
+    fn read_peer_providers(&self, peer: &str, conn: &dyn RpcConn) {
+        if let Some(result) = self.call(
+            conn,
+            "_goose/unstable/providers/list",
+            json!({ "providerIds": [] }),
+        ) {
+            let entries = result.get("entries").cloned().unwrap_or(Value::Null);
+            let entries = self.stamp_has_credentials(conn, entries);
+            self.listener
+                .on_peer_providers(peer.trim().to_string(), entries.to_string());
         }
     }
 
@@ -1608,6 +1657,97 @@ mod tests {
             }
             other => panic!("expected one on_providers, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn providers_refresh_refreshes_from_the_provider_apis_before_listing() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![
+            Ok(json!({"refreshed": ["openai"], "skipped": []})),
+            Ok(json!({"entries": [{
+                "providerId": "openai", "configured": false,
+                "models": [{"id": "new-model", "name": "New Model"}]
+            }]})),
+        ]);
+        let (g, rec) = harness(stub.clone());
+
+        g.providers_refresh();
+
+        match rec.events().as_slice() {
+            [Ev::Providers(payload)] => {
+                assert!(payload.contains("new-model"), "the refreshed inventory is read: {payload}");
+            }
+            other => panic!("expected one on_providers, got {other:?}"),
+        }
+        assert_calls(
+            &stub,
+            &[
+                ("_goose/unstable/providers/inventory/refresh", json!({"providerIds": []})),
+                ("_goose/unstable/providers/list", json!({"providerIds": []})),
+            ],
+        );
+    }
+
+    #[test]
+    fn providers_refresh_still_lists_when_refresh_is_unavailable() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![
+            Err(err()), // a server without providers/inventory/refresh
+            Ok(json!({"entries": [{"providerId": "openai", "configured": false}]})),
+        ]);
+        let (g, rec) = harness(stub.clone());
+
+        g.providers_refresh();
+
+        match rec.events().as_slice() {
+            [Ev::Providers(payload)] => {
+                assert!(payload.contains("openai"), "the cached inventory still paints: {payload}");
+            }
+            other => panic!("expected only the list event, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn providers_refresh_for_refreshes_the_peer_and_answers_on_its_own_event() {
+        let _guard = TEST_LOCK.lock();
+        let main = StubConn::new();
+        let peer = StubConn::new();
+        peer.script(vec![
+            Ok(json!({"refreshed": ["localai"], "skipped": []})),
+            Ok(json!({"entries": [{
+                "providerId": "localai", "configured": false,
+                "models": [{"id": "peer-model", "name": "Peer Model"}]
+            }]})),
+        ]);
+        let peer_conn: Arc<dyn RpcConn> = peer.clone();
+        spine::register_peer_label_resolver(Arc::new(move |label: &str| {
+            (label == "desk").then(|| peer_conn.clone())
+        }));
+        let (g, rec) = harness(main.clone());
+
+        g.providers_refresh_for("desk".to_string());
+
+        match rec.events().as_slice() {
+            [Ev::PeerProviders(label, payload)] => {
+                assert_eq!(label, "desk");
+                assert!(payload.contains("peer-model"), "the refreshed peer inventory travels: {payload}");
+            }
+            other => panic!("expected one on_peer_providers, got {other:?}"),
+        }
+        assert_calls(
+            &peer,
+            &[
+                ("_goose/unstable/providers/inventory/refresh", json!({"providerIds": []})),
+                ("_goose/unstable/providers/list", json!({"providerIds": []})),
+            ],
+        );
+        assert!(main.calls().is_empty(), "Main's inventory must not be touched: {:?}", main.calls());
+
+        spine::register_peer_label_resolver(
+            Arc::new(|_: &str| -> Option<Arc<dyn RpcConn>> { None }),
+        );
     }
 
     #[test]

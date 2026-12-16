@@ -292,6 +292,9 @@ public:
     QVariant schedules() const { return m_schedules; }
     QObject* sessionsModel() const;
     QVariant config() const { return m_config; }
+    /** The current value of one config option in the displayed session's options ("" if
+     *  absent). Shared by the supported-models reply filter and the model catalog refresh. */
+    QString currentConfigValue(const QString &id) const;
     QVariant tools() const { return m_tools; }
     /** Grouped per-session tool view for the tools panel: ext -> [{name,on}] with enable state. */
     QVariant toolGroups() const;
@@ -432,6 +435,9 @@ public:
     Q_INVOKABLE void refreshProjects();
     /** Ask the server for its provider inventory (which are configured, and their models). */
     Q_INVOKABLE void refreshProviders();
+    /** Opening a model picker: refresh the provider inventory AND the displayed
+     *  provider's live model list (grouse#93). */
+    Q_INVOKABLE void refreshModelCatalog();
     /** Filter a provider-choice list down to goose's configured inventory (`providers/list`
      *  `configured` flag), keeping `current` and falling back to the full list when the
      *  inventory is unknown — a combo must never drop its own value or go blank. Shared by

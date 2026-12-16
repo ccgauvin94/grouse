@@ -2,9 +2,14 @@
 
 package id.gauvin.grouse
 
+import id.gauvin.grouse.ConnectionManager.Companion.nextKnownModels
+import id.gauvin.grouse.ConnectionManager.Companion.nextProviders
 import id.gauvin.grouse.ConnectionManager.Companion.parseProviders
+import id.gauvin.grouse.ConnectionManager.Companion.parseProviderInventory
+import id.gauvin.grouse.ConnectionManager.Companion.shouldFetchModels
 import id.gauvin.grouse.ConnectionManager.Companion.providerChoices
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -150,5 +155,61 @@ class ProviderChoicesTest {
     fun `a plain string model list is tolerated`() {
         val got = parseProviders("""[{"providerId":"o","models":["a","b"]}]""")
         assertEquals(listOf("a", "b"), got[0].models)
+    }
+
+    // -- refresh semantics (grouse#93) ------------------------------------------------
+
+    @Test
+    fun `a valid empty inventory clears the shown list, a malformed reply keeps it`() {
+        val shown = parseProviders(wire)
+        assertEquals(2, shown.size)
+
+        // `[]` is goose saying there are no providers now — it must clear, not be
+        // mistaken for an error and leave the old catalog standing.
+        assertEquals(emptyList<ProviderInfo>(), nextProviders(shown, "[]"))
+        // A missing/non-array payload (an older server / `Value::Null`) is not an
+        // answer: the previous list survives.
+        assertEquals(shown, nextProviders(shown, "null"))
+        assertEquals(shown, nextProviders(shown, "{}"))
+        assertEquals(shown, nextProviders(shown, "not json"))
+        // A new inventory replaces it.
+        val fresh = nextProviders(shown, """[{"providerId":"fresh","configured":true}]""")
+        assertEquals(listOf("fresh"), fresh.map { it.id })
+    }
+
+    @Test
+    fun `parseProviderInventory distinguishes empty from malformed`() {
+        assertEquals(emptyList<ProviderInfo>(), parseProviderInventory("[]"))
+        assertEquals(null, parseProviderInventory("not json"))
+        assertEquals(null, parseProviderInventory("{}"))
+        assertEquals(null, parseProviderInventory("null"))
+        assertEquals(1, parseProviderInventory("""[{"providerId":"openai"}]""")?.size)
+    }
+
+    @Test
+    fun `a late models reply for the old provider is ignored`() {
+        val shown = setOf("gpt-4o")
+        // Reply for a provider we have left must not repopulate its ids under the new one.
+        assertEquals(
+            shown,
+            nextKnownModels("anthropic", "openai", """["gpt-4o-mini"]""", shown),
+        )
+        // Reply for the current provider replaces the list (even with an empty one).
+        assertEquals(
+            setOf("claude-a", "claude-b"),
+            nextKnownModels("anthropic", "anthropic", """["claude-a","claude-b"]""", shown),
+        )
+        assertEquals(
+            emptySet<String>(),
+            nextKnownModels("anthropic", "anthropic", "[]", shown),
+        )
+    }
+
+    @Test
+    fun `the live-models guard retries after a cleared failure and on a provider change`() {
+        assertTrue("first Config or retry after a failed fetch", shouldFetchModels("openai", null))
+        assertFalse("already fetched this provider", shouldFetchModels("openai", "openai"))
+        assertTrue("provider changed", shouldFetchModels("anthropic", "openai"))
+        assertFalse("no provider to ask about", shouldFetchModels("", null))
     }
 }

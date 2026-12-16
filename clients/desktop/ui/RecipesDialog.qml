@@ -74,6 +74,7 @@ Controls.Dialog {
     onOpened: {
         dialog.discardRequested = false
         Mgr.refreshRecipes()
+        Mgr.refreshProviders()
     }
     onClosed: {
         if (dialog.dirty && !dialog.discardRequested)

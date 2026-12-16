@@ -158,6 +158,8 @@ public:
     QString lastCall() const { return m_lastCall; }
 
     Q_INVOKABLE void refreshRecipes() { ++m_refreshCount; emit refreshCountChanged(); }
+    Q_INVOKABLE void refreshProviders() {}
+    Q_INVOKABLE void refreshModelCatalog() {}
 
     // ---- My Day surface the page calls ------------------------------------
     Q_INVOKABLE void refreshTasks() { record(QStringLiteral("refreshTasks")); }

@@ -201,6 +201,8 @@ bool CoreBridge::resolve()
     RESOLVE(grouse_unstable_config_remove_for);
     RESOLVE(grouse_unstable_supported_models);
     RESOLVE(grouse_unstable_providers_list);
+    RESOLVE(grouse_unstable_providers_refresh);
+    RESOLVE(grouse_unstable_providers_refresh_for);
     RESOLVE(grouse_unstable_recipes_list);
     RESOLVE(grouse_unstable_recipes_schedule);
     RESOLVE(grouse_unstable_recipes_save);
@@ -235,7 +237,8 @@ bool CoreBridge::resolve()
     // a secret flag); the on_config_value listener slot is unchanged.
     // ABI 28 adds grouse_open_issue and grouse_new_issue (issue chats, the + box).
     // ABI 29 adds grouse_prepared_send (one-tap send of a drafted reply).
-    static constexpr unsigned kExpectedAbiVersion = 29;
+    // ABI 30 adds grouse_unstable_providers_refresh{, _for} (grouse#93).
+    static constexpr unsigned kExpectedAbiVersion = 30;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -249,7 +252,7 @@ bool CoreBridge::resolve()
     // left an otherwise accepted .so one NULL call away from a crash (the first
     // user of an unchecked Q_INVOKABLE). The size assertion makes a future
     // member without a REQUIRE line a build error instead of a runtime gap.
-    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 125,
+    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 127,
                   "AimsApi gained a symbol: add it to the resolve + REQUIRE lists");
     QStringList missing;
 #define REQUIRE(name) do { if (!a.name) missing << QStringLiteral(#name); } while (0)
@@ -284,6 +287,7 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_unstable_config_read_for); REQUIRE(grouse_unstable_config_upsert_for);
     REQUIRE(grouse_unstable_config_remove_for);
     REQUIRE(grouse_unstable_supported_models); REQUIRE(grouse_unstable_providers_list); REQUIRE(grouse_unstable_recipes_list);
+    REQUIRE(grouse_unstable_providers_refresh); REQUIRE(grouse_unstable_providers_refresh_for);
     REQUIRE(grouse_unstable_recipes_schedule); REQUIRE(grouse_unstable_recipes_save); REQUIRE(grouse_unstable_recipes_delete); REQUIRE(grouse_unstable_schedules_list);
     REQUIRE(grouse_unstable_schedules_pause); REQUIRE(grouse_unstable_schedules_unpause); REQUIRE(grouse_unstable_schedules_run_now); REQUIRE(grouse_unstable_schedules_delete);
     REQUIRE(grouse_unstable_schedules_update); REQUIRE(grouse_unstable_working_dir_update); REQUIRE(grouse_unstable_tools_call); REQUIRE(grouse_unstable_tools_call_named);

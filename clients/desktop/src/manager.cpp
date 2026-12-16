@@ -2631,8 +2631,15 @@ void Manager::coreOnConfigValue(const QString &key, const QString &value)
 void Manager::coreOnSupportedModels(const QString &provider, const QString &json)
 {
     QStringList models;
-    for (const auto &el : parseArr(json))
-        models << (el.isObject() ? el.toObject().value("name").toString() : el.toString());
+    for (const auto &el : parseArr(json)) {
+        if (el.isObject()) {
+            const QJsonObject o = el.toObject();
+            const QString id = o.value(QStringLiteral("id")).toString();
+            models << (id.isEmpty() ? o.value(QStringLiteral("name")).toString() : id);
+        } else {
+            models << el.toString();
+        }
+    }
     onSupportedModels(provider, models);
 }
 
@@ -2642,15 +2649,15 @@ QStringList Manager::configuredProvidersFromJson(const QString &json)
 }
 void Manager::coreOnProviders(const QString &json)
 {
-    // The catalog first: it owns the configured-ids list the pickers filter on, so a
-    // `providersChanged` emitted before it would let a binding read the NEW inventory
-    // against the OLD list for one evaluation.
+    // A valid inventory array is authoritative, including an empty one (grouse#93);
+    // a malformed/missing reply keeps the previous inventory instead of wiping it.
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    if (!doc.isArray())
+        return;
+    // The inventory rows are written BEFORE the signal: the catalog owns the
+    // configured-id list and emits providersChanged once both halves are current.
+    m_providerInventory = providerInventoryFromJson(json);
     m_catalog.onProviders(json);
-    const QVariantList rows = providerInventoryFromJson(json);
-    if (!rows.isEmpty() || m_providerInventory.isEmpty()) {
-        m_providerInventory = rows;
-        emit providersChanged();
-    }
 }
 
 QVariantList Manager::providerInventoryFromJson(const QString &json)
@@ -2692,6 +2699,10 @@ void Manager::coreOnPeerProviders(const QString &peer, const QString &json)
 {
     if (peer.trimmed().isEmpty())
         return;
+    // Same valid-array rule as Main: `[]` clears this peer's list, malformed keeps it.
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    if (!doc.isArray())
+        return;
     m_peerProviders[peer.trimmed()] = providerInventoryFromJson(json);
     emit peerProvidersChanged();
 }
@@ -2704,13 +2715,13 @@ QVariantList Manager::peerProviderInventory(const QString &peer) const
 void Manager::refreshPeerProviders(const QString &peer)
 {
     if (peer.trimmed().isEmpty() || !m_bridge || !m_bridge->isAvailable()
-        || !m_bridge->api().grouse_unstable_providers_list_for)
+        || !m_bridge->api().grouse_unstable_providers_refresh_for)
         return;
     const QByteArray label = peer.trimmed().toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     runOnCore([api, h, label] {
-        api.grouse_unstable_providers_list_for(h, label.constData());
+        api.grouse_unstable_providers_refresh_for(h, label.constData());
     });
 }
 
@@ -2779,6 +2790,13 @@ void Manager::noteUserRowLanded(const QString &text)
 void Manager::refreshProviders()
 {
     m_catalog.refreshProviders();
+}
+void Manager::refreshModelCatalog()
+{
+    refreshProviders();
+    const QString provider = currentConfigValue(QStringLiteral("provider"));
+    if (!provider.isEmpty())
+        refreshSupportedModels(provider);
 }
 QVariantList Manager::filterProviders(const QVariantList &choices, const QStringList &configured,
                                       bool configuredOnly, const QString &current)
@@ -3203,8 +3221,28 @@ void Manager::onSchedules(const QVariantList &schedules)
 }
 void Manager::onConfig(const QVariantList &config)
 {
+    const QString previousProvider = currentConfigValue(QStringLiteral("provider"));
     m_config = config;
+    const QString provider = currentConfigValue(QStringLiteral("provider"));
+    if (provider != previousProvider) {
+        // The live model list belonged to the old provider; clear it before the
+        // pickers rebuild, then ask for the new provider's models (grouse#93).
+        m_supportedModels.clear();
+        emit supportedModelsChanged();
+    }
     emit configChanged();
+    if (provider != previousProvider && !provider.isEmpty())
+        refreshSupportedModels(provider);
+}
+
+QString Manager::currentConfigValue(const QString &id) const
+{
+    for (const QVariant &v : m_config) {
+        const QVariantMap row = v.toMap();
+        if (row.value(QStringLiteral("id")).toString() == id)
+            return row.value(QStringLiteral("currentValue")).toString();
+    }
+    return QString();
 }
 
 void Manager::onTools(const QVariantList &tools)

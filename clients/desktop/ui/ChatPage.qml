@@ -346,6 +346,7 @@ Kirigami.Page {
         heading: qsTr("Model for this chat")
         providerChoices: page.providerChoices
         modelChoices: page.modelChoices
+        liveModels: Mgr.supportedModels
         effortChoices: page.effortChoices
         currentProvider: { const o = page.findOption("provider"); return o ? o.currentValue : "" }
         currentModel: { const o = page.findOption("model"); return o ? o.currentValue : "" }

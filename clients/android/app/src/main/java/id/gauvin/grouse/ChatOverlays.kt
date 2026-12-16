@@ -212,7 +212,7 @@ internal fun ChatOverlays(
             else cm.knownModels.value,
             cm::setOption,
             onDismiss = onDismissModelSheet,
-            onRefresh = cm::refreshProviders,
+            onRefresh = cm::refreshModelSheet,
         )
     }
 

@@ -1247,6 +1247,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_providers_list_for(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_providers_refresh(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_providers_refresh_for(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_recipes_delete(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_recipes_list(
@@ -1645,6 +1649,10 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_refresh(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_refresh_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_delete(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -2137,10 +2145,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_list_tools() and 0xFFFF) != 33901) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_list() and 0xFFFF) != 51277) {
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_list() and 0xFFFF) != 26785) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_list_for() and 0xFFFF) != 11328) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_refresh() and 0xFFFF) != 37712) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_refresh_for() and 0xFFFF) != 36747) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_recipes_delete() and 0xFFFF) != 16293) {
@@ -5953,6 +5967,10 @@ public interface GrouseUnstableInterface {
      * from goose. The app previously carried its own provider list and its own
      * idea of which were set up; both are the server's to know, and both drifted.
      * An empty `providerIds` asks for everything.
+     *
+     * This only READS goose's saved inventory. Use [`Self::providers_refresh`] when a
+     * picker opens: goose normally refreshes the inventory on session init/config
+     * changes, not when this call is made.
      */
     fun `providersList`()
     
@@ -5966,6 +5984,25 @@ public interface GrouseUnstableInterface {
      * else (see `conn_for`).
      */
     fun `providersListFor`(`peer`: kotlin.String)
+    
+    /**
+     * Ask goose to refresh every provider's saved model inventory from the provider
+     * APIs (`_goose/unstable/providers/inventory/refresh`), then read the updated
+     * inventory on `on_providers`. This is what makes a model added on a provider
+     * visible without waiting for the next session/config-driven refresh.
+     *
+     * Best effort: a server that predates the refresh method answers an error, and
+     * that error is ignored so the cached inventory still paints instead of the
+     * pincher going blank. A transport failure surfaces on the list call that
+     * follows.
+     */
+    fun `providersRefresh`()
+    
+    /**
+     * ONE endpoint's provider inventory, refreshed from the provider APIs first (see
+     * [`Self::providers_refresh`]); answers on `on_peer_providers`, never `on_providers`.
+     */
+    fun `providersRefreshFor`(`peer`: kotlin.String)
     
     /**
      * Delete a recipe; re-lists.
@@ -6587,6 +6624,10 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * from goose. The app previously carried its own provider list and its own
      * idea of which were set up; both are the server's to know, and both drifted.
      * An empty `providerIds` asks for everything.
+     *
+     * This only READS goose's saved inventory. Use [`Self::providers_refresh`] when a
+     * picker opens: goose normally refreshes the inventory on session init/config
+     * changes, not when this call is made.
      */override fun `providersList`()
         = 
     callWithHandle {
@@ -6613,6 +6654,46 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(
+        it,
+        
+        FfiConverterString.lower(`peer`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Ask goose to refresh every provider's saved model inventory from the provider
+     * APIs (`_goose/unstable/providers/inventory/refresh`), then read the updated
+     * inventory on `on_providers`. This is what makes a model added on a provider
+     * visible without waiting for the next session/config-driven refresh.
+     *
+     * Best effort: a server that predates the refresh method answers an error, and
+     * that error is ignored so the cached inventory still paints instead of the
+     * pincher going blank. A transport failure surfaces on the list call that
+     * follows.
+     */override fun `providersRefresh`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_refresh(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * ONE endpoint's provider inventory, refreshed from the provider APIs first (see
+     * [`Self::providers_refresh`]); answers on `on_peer_providers`, never `on_providers`.
+     */override fun `providersRefreshFor`(`peer`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_refresh_for(
         it,
         
         FfiConverterString.lower(`peer`),_status)

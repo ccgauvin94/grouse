@@ -6,6 +6,22 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — provider and model catalogs refresh reliably
+
+- **Android and Linux desktop:** opening a provider/model picker now asks goose to refresh
+  the saved provider inventory from the providers' live APIs
+  (`_goose/unstable/providers/inventory/refresh`) before reading it, and the model picker
+  also re-asks for the active provider's live model list. Previously `providers/list` was
+  only read: a model or provider added on the server stayed invisible until a session or
+  config change triggered goose's own refresh, and the desktop picker never even asked for
+  live models. (gh#93)
+- A valid **empty** inventory now clears the list while a malformed/missing reply keeps the
+  previous one; a late models reply for a provider the user already left (or a failed
+  fetch) no longer pins or repaints the current provider's list. Android and desktop both
+  merge the live model ids the catalog does not feature.
+- **C ABI 30:** adds `grouse_unstable_providers_refresh` and
+  `grouse_unstable_providers_refresh_for`; the Android/AAR core library is rebuilt.
+
 ### Added — macOS: the Assistant, and images in chat
 
 - **Assistant:** the sidebar has **Assistant** (its chat) and **My Day** (with how many

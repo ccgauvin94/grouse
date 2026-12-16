@@ -168,6 +168,8 @@ unstable_intents! {
     ("config_remove", |g: &grouse_core::GrouseUnstable| g.config_remove("token".into(), true)),
     ("supported_models", |g: &grouse_core::GrouseUnstable| g.supported_models("openai".into())),
     ("providers_list", |g: &grouse_core::GrouseUnstable| g.providers_list()),
+    ("providers_refresh", |g: &grouse_core::GrouseUnstable| g.providers_refresh()),
+    ("providers_refresh_for", |g: &grouse_core::GrouseUnstable| g.providers_refresh_for("".into())),
     // MCP-App resources.
     ("resources_read", |g: &grouse_core::GrouseUnstable| g.resources_read("s1".into(), "charts/x".into(), "ext".into())),
     // Recipes.
@@ -343,7 +345,7 @@ mod tests {
     fn manifest_covers_every_public_intent() {
         assert_eq!(
             UNSTABLE_INTENTS.len(),
-            43,
+            45,
             "grouse-core gained or lost an unstable intent; update the inventory macro"
         );
     }

@@ -1444,14 +1444,30 @@ class ConnectionManager private constructor(context: Context) {
     fun modelsFor(provider: String): List<String> =
         providers.value.firstOrNull { it.id == provider }?.models.orEmpty()
 
-    /** Re-ask the server for its provider inventory. */
-    fun refreshProviders() { io { unstable.providersList() } }
+    /** Re-ask the server for its provider inventory, asking goose to refresh each
+     *  provider's saved model list from its live API first (grouse#93). */
+    fun refreshProviders() { io { unstable.providersRefresh() } }
+
+    /** Re-ask for the active provider's live model list without blanking what is on
+     *  screen (the reply replaces it in `onSupportedModels`). A peer-owned chat's
+     *  options come from the peer, and the live call is Main-scoped, so skip it. */
+    fun refreshModels() {
+        val provider = config.value.firstOrNull { it.id == "provider" }?.currentValue.orEmpty()
+        if (provider.isBlank() || peerOf(currentSession.value) != null) return
+        liveModelsFetchedFor = provider
+        io { unstable.supportedModels(provider) }
+    }
+
+    /** Opening the model sheet: refresh this provider's live models AND the provider
+     *  inventory (the sheet used to ask only for the first). Live models first so they
+     *  land before a slow all-provider inventory refresh. */
+    fun refreshModelSheet() {
+        refreshModels()
+        refreshProviders()
+    }
 
     private fun onProviders(json: String) {
-        val parsed = parseProviders(json)
-        // An empty/failed parse must not wipe a good list: an older server that does not
-        // implement providers/list answers with an error, not an empty inventory.
-        if (parsed.isNotEmpty()) providers.value = parsed
+        providers.value = nextProviders(providers.value, json)
     }
 
     fun setDynamicColor(v: Boolean) { store.dynamicColor = v; dynamicColor.value = v }
@@ -2818,12 +2834,12 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  the config reads, the reply cannot be mistaken for Main's. */
     fun loadAdvisorProvidersFor(peer: String) {
         if (peer.isBlank()) return
-        io { unstable.providersListFor(peer) }
+        io { unstable.providersRefreshFor(peer) }
     }
 
     private fun onPeerProviders(peer: String, json: String) {
         if (peer.isBlank()) return
-        peerProviders[peer] = parseProviders(json)
+        peerProviders[peer] = nextProviders(peerProviders[peer].orEmpty(), json)
     }
 
     /** Read one endpoint's advisor pin into [peerConfig]. The marker is armed BEFORE the
@@ -3182,9 +3198,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             // thawed. Foreground return is the one moment that can always act,
             // so it re-arms the app's own schedule: main socket and roam peers.
             if (live) {
-                config.value.firstOrNull { it.id == "provider" }?.currentValue
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { model -> io { unstable.supportedModels(model) } }
+                refreshModels()
             }
             endRetry(MAIN_RETRY_KEY)   // waking up is a fresh chance, not the tail of the last one
             linkFailed.value = false   // ... including out of a red dot
@@ -4658,12 +4672,14 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // Models come from the SERVER, live, and are never persisted. Ask the server,
         // show the answer, keep nothing.
         val provider = config.value.firstOrNull { it.id == "provider" }?.currentValue ?: ""
-        if (provider != liveModelsFetchedFor) {
-            // Provider changed (or first Config): drop the previous provider's list
-            // immediately so its slugs cannot be shown under the new one, even briefly.
+        val needFetch = shouldFetchModels(provider, liveModelsFetchedFor)
+        if (provider != liveModelsFetchedFor || needFetch) {
+            // Provider changed (or first Config / retry after a failure): drop the previous
+            // provider's list immediately so its slugs cannot be shown under the new one,
+            // even briefly.
             knownModels.value = emptySet()
             liveModelsFetchedFor = provider
-            if (provider.isNotBlank()) io { unstable.supportedModels(provider) }
+            if (needFetch) io { unstable.supportedModels(provider) }
         }
     }
 
@@ -4887,6 +4903,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // A failed config RPC leaves the screen spinner spinning forever — including the
         // confirm/read after a write — even though the failure is already reported below.
         if (method.startsWith("_goose/unstable/config")) configBusy.value = false
+        // A failed model fetch must not pin the once-per-provider guard: a retry on the
+        // next Config event / sheet open is how a transient provider error recovers.
+        if (method.startsWith("_goose/unstable/providers/supported-models/list"))
+            liveModelsFetchedFor = null
         // A peer-addressed config call that failed never replies with a value, so the
         // pending-peer marker would stay armed and file the NEXT read under that endpoint.
         // Abandon the whole batch rather than leave it armed: the realistic failure is both
@@ -5051,8 +5071,9 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     private fun onSupportedModels(provider: String, modelsJson: String) {
         // Straight replace, in memory only. Ignore a reply for a provider we have since
         // switched away from, so a slow response can't repopulate the wrong list.
-        val currentProvider = config.value.firstOrNull { it.id == "provider" }?.currentValue
-        if (provider == currentProvider) knownModels.value = parseModelNames(modelsJson)
+        val currentProvider = config.value.firstOrNull { it.id == "provider" }?.currentValue.orEmpty()
+        knownModels.value = nextKnownModels(currentProvider, provider, modelsJson, knownModels.value)
+        if (provider == currentProvider && provider.isNotBlank()) liveModelsFetchedFor = provider
     }
 
     private fun onCompactionStatus(message: String) {
@@ -5411,11 +5432,6 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         return arr.mapNotNull { (it as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull }
     }
 
-    private fun parseModelNames(json: String): Set<String> {
-        val arr = try { Json.parseToJsonElement(json) as? JsonArray } catch (e: Exception) { null } ?: return emptySet()
-        return arr.mapNotNull { it.jsonPrimitive.contentOrNull }.toSet()
-    }
-
     companion object {
         /** Retries for a refused foreground-service start, and the gap between them. */
         private const val SERVICE_START_RETRIES = 2
@@ -5628,10 +5644,16 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
         /** Parse `_goose/unstable/providers/list` entries. Unknown fields are ignored and a
          *  malformed payload yields an empty list rather than throwing into the UI. */
-        fun parseProviders(json: String): List<ProviderInfo> {
+        fun parseProviders(json: String): List<ProviderInfo> =
+            parseProviderInventory(json) ?: emptyList()
+
+        /** Like [parseProviders], but distinguishes a VALID empty inventory (`[]`) from a
+         *  malformed/missing payload (`null`): the caller keeps its last good list on the
+         *  latter and clears it on the former. */
+        fun parseProviderInventory(json: String): List<ProviderInfo>? {
             val arr = try {
                 Json.parseToJsonElement(json) as? JsonArray
-            } catch (e: Exception) { null } ?: return emptyList()
+            } catch (e: Exception) { null } ?: return null
             return arr.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val id = o["providerId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -5655,6 +5677,41 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 )
             }
         }
+
+        /** What an inventory reply does to the shown list: a valid reply (including an
+         *  empty `[]`, which clears) replaces it; malformed/missing keeps the old list. */
+        fun nextProviders(shown: List<ProviderInfo>, json: String): List<ProviderInfo> =
+            parseProviderInventory(json) ?: shown
+
+        /** Parse a `supported-models/list` models array. */
+        fun parseModelNames(json: String): Set<String> {
+            val arr = try {
+                Json.parseToJsonElement(json) as? JsonArray
+            } catch (e: Exception) { null } ?: return emptySet()
+            return arr.mapNotNull { el ->
+                when (el) {
+                    is JsonPrimitive -> el.contentOrNull
+                    is JsonObject -> el["id"]?.jsonPrimitive?.contentOrNull
+                        ?: el["name"]?.jsonPrimitive?.contentOrNull
+                    else -> null
+                }
+            }.toSet()
+        }
+
+        /** Whether the Config event should ask for live models: provider changed, or the
+         *  previous fetch failed and the guard was cleared (grouse#93). */
+        fun shouldFetchModels(provider: String, fetchedFor: String?): Boolean =
+            provider.isNotBlank() && provider != fetchedFor
+
+        /** What a live-models reply does to the shown set: only a reply for the provider
+         *  still on screen replaces it; a late reply for a provider we left is ignored. */
+        fun nextKnownModels(
+            currentProvider: String,
+            replyProvider: String,
+            modelsJson: String,
+            shown: Set<String>,
+        ): Set<String> =
+            if (replyProvider == currentProvider) parseModelNames(modelsJson) else shown
 
         @Volatile private var instance: ConnectionManager? = null
         fun get(context: Context): ConnectionManager =

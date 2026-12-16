@@ -147,19 +147,32 @@ QStringList CatalogController::configuredProvidersFromJson(const QString &json)
 
 void CatalogController::onProviders(const QString &json)
 {
-    const QStringList configured = configuredProvidersFromJson(json);
-    // An empty parse must not empty the pickers: a server that doesn't answer this
-    // leaves the previous list (and configured-providers-only degrades to "show all").
-    if (configured.isEmpty() && !m_configuredProviders.isEmpty())
+    // A valid inventory array is authoritative — including an empty one, which now
+    // clears the configured list (grouse#93). A malformed/missing reply (an older
+    // server's `Value::Null`) is not an answer and keeps the previous state.
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    if (!doc.isArray())
         return;
-    m_configuredProviders = configured;
+    m_configuredProviders = configuredProvidersFromJson(json);
     emit m_manager.providersChanged();
 }
 
 void CatalogController::refreshProviders()
 {
-    if (m_bridge && m_bridge->isAvailable())
-        m_bridge->api().grouse_unstable_providers_list(m_bridge->handle());
+    if (!m_bridge || !m_bridge->isAvailable())
+        return;
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    // ASK goose to refresh each provider's saved model inventory from its live API
+    // before reading the list. `providers/list` alone only reads the saved snapshot,
+    // which goose updates on session init / config changes, not when a picker opens.
+    const bool hasRefresh = api.grouse_unstable_providers_refresh != nullptr;
+    m_manager.runOnCore([api, h, hasRefresh] {
+        if (hasRefresh)
+            api.grouse_unstable_providers_refresh(h);
+        else if (api.grouse_unstable_providers_list)
+            api.grouse_unstable_providers_list(h);
+    });
 }
 
 QVariantList CatalogController::filterConfiguredProviders(const QVariantList &choices, const QString &current) const
@@ -345,10 +358,15 @@ void CatalogController::removeGooseConfig(const QString &key, bool isSecret)
 
 void CatalogController::refreshSupportedModels(const QString &providerId)
 {
-    if (m_bridge && m_bridge->isAvailable() && !providerId.isEmpty()) {
-        const QByteArray p = providerId.toUtf8();
-        m_bridge->api().grouse_unstable_supported_models(m_bridge->handle(), p.constData());
-    }
+    if (!m_bridge || !m_bridge->isAvailable() || providerId.isEmpty()
+        || !m_bridge->api().grouse_unstable_supported_models)
+        return;
+    const QByteArray p = providerId.toUtf8();
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    m_manager.runOnCore([api, h, p] {
+        api.grouse_unstable_supported_models(h, p.constData());
+    });
 }
 
 // ---- per-session tool management ------------------------------------------
@@ -1029,7 +1047,11 @@ void CatalogController::onServerConfigValue(const QString &key, const QString &v
 
 void CatalogController::onSupportedModels(const QString &providerId, const QStringList &models)
 {
-    Q_UNUSED(providerId);
+    // Only a reply for the provider still on screen may replace the list: a slow
+    // reply for the provider the user just switched away from used to repaint the
+    // new provider's picker with the old one's models (grouse#93).
+    if (providerId != m_manager.currentConfigValue(QStringLiteral("provider")))
+        return;
     m_supportedModels.clear();
     for (const auto &m : models)
         m_supportedModels << m;

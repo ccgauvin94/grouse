@@ -232,6 +232,11 @@ public:
                                                   int is_secret);
         void (*grouse_unstable_supported_models)(void *h, const char *provider_id);
         void (*grouse_unstable_providers_list)(void *h);
+        // Ask goose to refresh the saved provider inventory from each provider's live API,
+        // then read it back (grouse#93). `_for` addresses one roam endpoint and answers on
+        // its own peer callback. ABI 30.
+        void (*grouse_unstable_providers_refresh)(void *h);
+        void (*grouse_unstable_providers_refresh_for)(void *h, const char *peer);
         void (*grouse_unstable_recipes_list)(void *h);
         void (*grouse_unstable_recipes_schedule)(void *h, const char *id, const char *cron_schedule);
         void (*grouse_unstable_recipes_save)(void *h, const char *id, const char *recipe);
