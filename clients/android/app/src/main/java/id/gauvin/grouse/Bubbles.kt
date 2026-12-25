@@ -86,6 +86,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -751,9 +754,11 @@ private fun ThoughtBubble(text: String, live: Boolean = false) {
             // The step in flight is the model THINKING, so that is where the pulse
             // belongs once a chip is no longer running: a chip only exists after
             // its call lands, and a fast tool finishes before a pulse would show.
-            Text(stringResource(R.string.thinking) + liveDots(live),
+            val thinking = stringResource(R.string.thinking)
+            Text(labelled(thinking, liveDots(live)),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.outline)
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         AnimatedVisibility(expanded) {
             Text(text, style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
@@ -801,9 +806,21 @@ internal fun groupChatItems(messages: List<ChatMessage>): List<ChatItem> {
  *  live: a replayed row whose completion the server never re-sent keeps
  *  `in_progress` forever, and a chip pulsing in a finished chat would claim work
  *  that is not happening. */
+internal fun dotsText(shown: Int): AnnotatedString = buildAnnotatedString {
+    repeat(3) { i ->
+        if (i < shown) append('.')
+        else withStyle(SpanStyle(color = Color.Transparent)) { append('.') }
+    }
+}
+
+/** The animated ellipsis as an AnnotatedString of FIXED width: always three dot cells,
+ *  `shown` of them painted and the rest transparent. The width matters — appending
+ *  "." / ".." / "..." inside the label made a chip label near the wrap boundary flip
+ *  between one and two lines every 900 ms tick and bounce the whole chip (gh#144).
+ *  Empty (and no animation) when [live] is false. */
 @Composable
-private fun liveDots(live: Boolean): String {
-    if (!live) return ""
+private fun liveDots(live: Boolean): AnnotatedString {
+    if (!live) return AnnotatedString("")
     val pulse = rememberInfiniteTransition(label = "step-pulse")
     // A float ramp wrapped to 1..3 dots: the typed Int overload is not available
     // on this Compose version's InfiniteTransition.
@@ -812,8 +829,13 @@ private fun liveDots(live: Boolean): String {
         animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = LinearEasing)),
         label = "step-dots",
     )
-    return ".".repeat(1 + (ramp.toInt() % 3))
+    val shown = 1 + (ramp.toInt() % 3)
+    return remember(shown) { dotsText(shown) }
 }
+
+/** `text` followed by the fixed-width live dots, as one styled string. */
+private fun labelled(text: String, dots: AnnotatedString): AnnotatedString =
+    buildAnnotatedString { append(text); append(dots) }
 
 /** ACP tool titles look like "shell · ls -laR /some/long/path". Split into a short badge label
  *  and the (often long) detail, so a collapsed group header can show just the label. */
@@ -864,8 +886,9 @@ internal fun ToolChipGroup(items: List<ChatMessage>, live: Boolean = false, acti
                         tint = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(label.replace('_', ' ') + liveDots(running),
-                    style = MaterialTheme.typography.labelLarge)
+                Text(labelled(label.replace('_', ' '), liveDots(running)),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         AnimatedVisibility(expanded) {
@@ -917,8 +940,9 @@ private fun ToolChip(m: ChatMessage, showThought: Boolean = true, live: Boolean 
                         modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(label + liveDots(live && m.status == "in_progress"),
-                    style = MaterialTheme.typography.labelLarge)
+                Text(labelled(label, liveDots(live && m.status == "in_progress")),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (inlineDetail.isNotBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Text(inlineDetail, style = MaterialTheme.typography.labelMedium,
@@ -1011,7 +1035,9 @@ internal fun TypingIndicator(diag: String = "") {
     // Shown only until the newest tool chip has a label — from then on the chip's
     // own pulse is the progress indicator (see ChatTranscript's liveSummary).
     // `diag` is the stuck-turn readout: empty while the turn is ticking along.
-    Text(stringResource(R.string.grouse_is_working) + liveDots(true) + diag,
+    val working = stringResource(R.string.grouse_is_working)
+    val dots = liveDots(true)
+    Text(buildAnnotatedString { append(working); append(dots); append(diag) },
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.outline,
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))

@@ -6,6 +6,17 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [0.4] - 2026-12-24
 
+### Fixed — live tool chips no longer bounce while their ellipsis animates (gh#144)
+
+- **Android:** the running-step ellipsis (`liveDots`) appended 1–3 `.` characters to the
+  chip label text, so a label near the wrap boundary flipped between one and two lines on
+  every 900 ms tick and the chip (and every row below it) bounced up and down. The dots are
+  now an `AnnotatedString` of fixed width — always three dot cells, the trailing ones
+  transparent until the ramp reaches them — and tool-chip labels are single-line
+  (`maxLines = 1`, ellipsis) so a long label truncates instead of wrapping. Same treatment
+  for the `Thinking` line and the "Grouse is working…" readout (the dots occupy constant
+  width there too, so a wrapped readout no longer reflows each tick).
+
 ### Fixed — roam chats order by their last message again (gh#145)
 
 - **Core (both clients):** two things kept a peer's chat list out of last-message order.
