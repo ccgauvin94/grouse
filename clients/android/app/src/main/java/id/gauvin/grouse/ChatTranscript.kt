@@ -245,6 +245,13 @@ internal fun ColumnScope.ChatTranscript(
     // fired just as hard for a reader who was only watching the reply arrive, and the rest of
     // it then looked missing until a scroll. Reading from the top is the drag hold's job (it
     // stays exactly where it was taken); following means following.
+    // The effect is keyed on `listState` alone, so a plain read of `follow` inside it
+    // captured the value the session opened with (usually true): the drag collector below
+    // flips the screen's `follow` state, but this coroutine never saw it — and the stale
+    // true snapped the reader to the bottom the next time an EndFrame emitted (the live
+    // row scrolling back into view changes its size -1 → N and does exactly that; gh#149).
+    // Read it through `rememberUpdatedState` so the collector sees the live value.
+    val following by rememberUpdatedState(follow)
     LaunchedEffect(listState) {
         snapshotFlow {
             val info = listState.layoutInfo
@@ -255,7 +262,7 @@ internal fun ColumnScope.ChatTranscript(
             // is the reason this flow emits again for every token.
             EndFrame(info.totalItemsCount, info.viewportSize.height, id, row?.size ?: -1)
         }.collect {
-            if (follow && !listState.isScrollInProgress) listState.scrollToItem(0)
+            if (following && !listState.isScrollInProgress) listState.scrollToItem(0)
         }
     }
     // What decisions follow is the SETTLE of a finger's scroll, not the start: at the newest

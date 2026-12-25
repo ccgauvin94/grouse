@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [0.4] - 2026-12-24
 
+### Fixed — Android no longer snaps to the bottom while scrolling down (gh#149)
+
+- **Android:** the transcript's follower (`LaunchedEffect(listState)` in `ChatTranscript.kt`) read
+  `follow` directly, capturing the value from when the session opened (usually `true`). The
+  drag-start collector updated the screen's `follow` state, but the long-lived effect never saw
+  it — so after a reader scrolled up, the next `EndFrame` emission (the live row scrolling back
+  into view changes its measured size from `-1` to its height) triggered `scrollToItem(0)` and
+  snapped them to the bottom. The follower now reads the live value via `rememberUpdatedState`.
+
 ### Fixed — live tool chips no longer bounce while their ellipsis animates (gh#144)
 
 - **Android:** the running-step ellipsis (`liveDots`) appended 1–3 `.` characters to the
