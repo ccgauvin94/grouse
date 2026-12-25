@@ -73,13 +73,25 @@ impl RoamPeer {
         let _ = self.cmd_tx.send(PeerCommand::NewSession { cwd, mode });
     }
 
-    /// Disconnect the peer: FIN + cancel the stream (unblocks the reader),
-    /// Re-fetch this peer's session list (after a session mutation such as
-    /// rename/archive/delete). The remote goose does not reliably notify us of
-    /// our own mutation, so the peer re-lists explicitly to keep its drawer
-    /// accurate. Fire-and-forget into the command loop.
+    /// Re-fetch this peer's session list (a client sidebar refresh, a session
+    /// mutation such as rename/archive/delete, a resync). The remote goose does
+    /// not reliably notify us of our own mutation, so the peer re-lists
+    /// explicitly to keep its drawer accurate. Fire-and-forget into the command
+    /// loop.
+    ///
+    /// Gated like `open_session`: a command is queued for a link that is up or
+    /// coming up (the queue rides a reconnect), never for a peer that is closed
+    /// or gave up — an unbounded queue would hold every later refresh for a
+    /// peer that will never read it.
     pub fn relist(&self) {
-        let _ = self.cmd_tx.send(PeerCommand::Relist);
+        match self.status() {
+            ConnectionStatus::Ready
+            | ConnectionStatus::Connecting
+            | ConnectionStatus::Syncing => {
+                let _ = self.cmd_tx.send(PeerCommand::Relist);
+            }
+            _ => {}
+        }
     }
 
     /// Disconnect the peer: FIN + cancel the stream (unblocks the reader),
