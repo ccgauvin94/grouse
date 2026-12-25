@@ -246,7 +246,13 @@ Controls.ApplicationWindow {
                         Layout.fillWidth: true
                         font.weight: Font.DemiBold
                         font.pixelSize: root.sidebarTextSize
-                        onClicked: root.sidebarTab = "roam"
+                        onClicked: {
+                            root.sidebarTab = "roam"
+                            // Re-read every peer's session list when the tab opens:
+                            // the sidebar refresh re-lists peers too, which keeps the
+                            // roam cards in last-message order (gh#145).
+                            Mgr.refreshSessions()
+                        }
                     }
                 }
 

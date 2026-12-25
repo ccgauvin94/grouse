@@ -164,22 +164,21 @@ impl RoamPeer {
                 .value()
                 .map(|t| t.to_string())
                 .unwrap_or_default();
-            let updated_at = info
-                .updated_at
-                .value()
-                .map(|t| t.to_string())
-                .unwrap_or_default();
             let mut inner = self.inner.lock();
-            if !title.is_empty() || !updated_at.is_empty() {
+            if !title.is_empty() {
                 if let Some(session) = inner.sessions.iter_mut().find(|s| s.id == key) {
-                    if !title.is_empty() {
-                        session.title = title;
-                    }
-                    if !updated_at.is_empty() {
-                        session.updated_at = updated_at;
-                    }
+                    session.title = title;
                 }
             }
+            // The notification's `updatedAt` is the server's `updatedAt` — bumped by
+            // a rename, a name generation and every `session/load`, NOT by message
+            // activity — while a row's `updated_at` is the LAST-MESSAGE time the
+            // clients order by (`_meta.lastMessageAt`, `session/translate.rs`).
+            // Copying it here spent the rename/name update as an ordering key and
+            // moved old chats to the top (gh#145). Leave the ordering key alone;
+            // the touch's own `host.touched` below sends the main wire to re-list
+            // and the peer to re-list or resync, which brings the factual
+            // `lastMessageAt` back with the title.
             if let Some(goose) = info.meta.as_ref().and_then(|m| m.get("goose")) {
                 inner.active_run = goose
                     .get("activeRunId")

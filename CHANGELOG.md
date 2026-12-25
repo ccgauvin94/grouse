@@ -6,6 +6,25 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [0.4] - 2026-12-24
 
+### Fixed — roam chats order by their last message again (gh#145)
+
+- **Core (both clients):** two things kept a peer's chat list out of last-message order.
+  (1) `Core::list_sessions` — the sidebar refresh both clients call on drawer open / reconnect —
+  only refreshed the main wire, so a peer's list stayed in the order of its last handshake
+  and a roam chat you had just talked in never moved up. It now re-lists every peer too (before
+  the main-connection guard, so a roam-only client refreshes its peers), honoured only for a
+  live/connecting peer via `RoamPeer::relist`'s status gate.
+  (2) A `session_info_update` from a peer overwrote the stored row's `updated_at` with the
+  notification's `updatedAt` — the server's `updated_at`, which goose bumps on renames, name
+  generation and every `session/load`, not on message activity — so a renamed or merely
+  opened old chat jumped to the top over chats with newer messages. The row's ordering key is
+  now left as the last-message time (`_meta.lastMessageAt`); the touch's own `host.touched`
+  path re-lists the peer and brings the factual timestamp back with the title.
+- **Desktop:** clicking the Roam sidebar tab triggers the same refresh, so the roam cards are
+  re-read when the tab opens.
+- **Android:** the drawer-open `refreshSidebar` already calls `listSessions`, so it picks the
+  peer re-list up with no client change.
+
 ### Fixed — a roam peer reconnect no longer steals the display from the chat on screen (gh#138)
 
 - **Core (both clients):** a roam peer's supervised reconnect resumes the session that was

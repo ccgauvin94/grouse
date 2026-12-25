@@ -2345,6 +2345,17 @@ impl Core {
     /// shows Games", 2026-11-08). goose has always answered with `nextCursor`; nothing was
     /// following it.
     pub fn list_sessions(&self) {
+        // Every peer re-lists too: this is the clients' sidebar refresh (drawer open,
+        // reconnect, after a mutation), and a peer's list used to be fetched only at
+        // its handshake or its own mutations — so a roam chat you had just talked in
+        // never moved up and the list showed the order from the last handshake
+        // (gh#145). A peer's re-list lands as `on_roam_sessions`, the same event its
+        // handshake emits. Runs before the main-conn guard: a roam-only client (no
+        // main wire) still refreshes its peers.
+        let peers = self.inner.peers.lock().clone();
+        for peer in peers {
+            peer.relist();
+        }
         let Some(conn) = self.inner.conn.lock().clone() else {
             return;
         };
@@ -7033,6 +7044,29 @@ mod tests {
         );
         // A connected peer would append `roam:<label>:<id>` rows here; its
         // registry is exercised in roam.rs, where peers can be constructed.
+    }
+
+    /// `list_sessions` is the clients' sidebar refresh; it must refresh every peer
+    /// too, or a peer's list keeps the order of its last handshake and a roam chat
+    /// you just talked in never moves up (gh#145). Runs before the main-wire guard:
+    /// a roam-only client has no main connection to ask.
+    #[test]
+    fn list_sessions_re_lists_every_peer() {
+        let (core, _) = core();
+        let listener = crate::roam::tests::test_listener();
+        let (peer, mut cmd_rx) = crate::roam::tests::offline_peer(
+            "laptop",
+            listener,
+            std::sync::Arc::new(|| true),
+        );
+        core.inner.peers.lock().push(peer);
+
+        core.list_sessions();
+
+        match cmd_rx.try_recv() {
+            Ok(crate::roam::PeerCommand::Relist) => {}
+            other => panic!("list_sessions must re-list the peer's sessions, got {other:?}"),
+        }
     }
 
     #[test]
