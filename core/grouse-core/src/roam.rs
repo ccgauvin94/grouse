@@ -109,7 +109,7 @@ pub(crate) fn runtime() -> &'static Runtime {
 // ---------------------------------------------------------------------------
 /// Commands the spine's intents enqueue for the peer's connection task.
 #[derive(Debug)]
-enum PeerCommand {
+pub(crate) enum PeerCommand {
     OpenSession {
         session_id: String,
         cwd: String,
@@ -388,7 +388,7 @@ impl crate::session::ChatEndpoint for RoamPeer {
 
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{ConfigOption, ItemKind};
     use agent_client_protocol::schema::v1::{
@@ -401,7 +401,7 @@ mod tests {
     /// Records every CoreListener call as a line, for asserting dispatch.
     /// The uniffi records/enums are not Debug yet, so events stringify via
     /// explicit matches.
-    struct RecordingListener {
+    pub(crate) struct RecordingListener {
         events: Mutex<Vec<String>>,
     }
 
@@ -511,7 +511,7 @@ mod tests {
         fn on_tasks(&self, _: String) {}
     }
 
-    fn test_listener() -> Arc<RecordingListener> {
+    pub(crate) fn test_listener() -> Arc<RecordingListener> {
         Arc::new(RecordingListener {
             events: Mutex::new(Vec::new()),
         })
@@ -662,7 +662,7 @@ mod tests {
         }
     }
 
-    fn offline_peer(
+    pub(crate) fn offline_peer(
         label: &str,
         listener: Arc<RecordingListener>,
         is_active: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -1494,6 +1494,22 @@ mod tests {
     }
 
     #[test]
+    fn relist_is_ignored_for_a_dead_peer() {
+        // The sidebar refresh re-lists every peer; a peer that is closed or gave
+        // up must not accumulate Relist commands nobody will ever read (the
+        // channel is unbounded and rides reconnects).
+        let listener = test_listener();
+        let (peer, mut cmd_rx) =
+            offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+        peer.inner.lock().status = ConnectionStatus::Disconnected;
+        peer.relist();
+        assert!(cmd_rx.try_recv().is_err(), "a disconnected peer must not queue a re-list");
+        peer.inner.lock().status = ConnectionStatus::Error { message: "gone".into() };
+        peer.relist();
+        assert!(cmd_rx.try_recv().is_err(), "a failed peer must not queue a re-list");
+    }
+
+    #[test]
     fn new_session_queues_while_connecting_rejects_dead() {
         let listener = test_listener();
         let (peer, mut cmd_rx) =
@@ -2021,11 +2037,18 @@ mod tests {
             ),
         ));
 
-        // The stored summary tracks the live update even while the session is
-        // not active — save_open_transcript stamps the cache from here.
+        // The stored summary tracks the live title update even while the session is
+        // not active — but the notification's `updatedAt` is the SERVER's updated_at
+        // (bumped by renames, name generation and every load), not a last-message
+        // time: it must not replace the ordering key the clients sort by (gh#145).
+        // The touch's host path re-lists the peer, which brings the factual
+        // `lastMessageAt` back with the title.
         let inner = peer.inner.lock();
         assert_eq!(inner.sessions[0].title, "new title");
-        assert_eq!(inner.sessions[0].updated_at, "2026-08-23T11:00:00Z");
+        assert_eq!(
+            inner.sessions[0].updated_at, "2026-08-23T10:00:00Z",
+            "a session_info_update's updatedAt must not clobber the last-message time"
+        );
     }
 
     #[test]
