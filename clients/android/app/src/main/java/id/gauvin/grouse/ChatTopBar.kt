@@ -432,6 +432,7 @@ internal fun ChatTopBar(
                                     ContextBreakdown(
                                         it,
                                         loading = cm.contextReportLoading.value,
+                                        billed = u?.used,
                                         onRefresh = { cm.requestContextReport(force = true) },
                                     )
                                 }

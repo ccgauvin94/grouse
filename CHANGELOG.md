@@ -6,6 +6,21 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [0.4] - 2026-12-24
 
+### Fixed — the context breakdown reconciles with the donut (gh#143)
+
+- **Finding (measured, no server change):** the two numbers measure different things by
+  design, but the gap was ~10× what the feature assumed (286k billed vs 212k estimated on a
+  1M window). goose's `context/report` estimate counts visible text, tool requests and tool
+  results with its own tokenizer and ignores the assistant's **thinking** blocks — while a
+  `preserves_thinking` provider (our `opencode_go` models) replays that thinking text with
+  every request, and the provider's count includes it. Across five long chats the gap
+  (provider input − estimate) tracked the replayed thinking text's size almost exactly
+  (~3.3 chars/token; ~200k of a 613k request on a 24k-message chat).
+- **Android & desktop:** the breakdown now shows that gap as its own row ("Replayed reasoning
+  & tokenizer", `+74k`) and a reconciled provider total ("Provider-billed last request —
+  286k / 1.0M"), so the itemized rows add up to the donut's number instead of contradicting
+  it. The estimate header stays as before; no numbers change, the missing ones are named.
+
 ### Fixed — live tool chips no longer bounce while their ellipsis animates (gh#144)
 
 - **Android:** the running-step ellipsis (`liveDots`) appended 1–3 `.` characters to the
