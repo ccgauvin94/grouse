@@ -37,8 +37,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -98,6 +98,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1335,13 +1336,30 @@ fun ElicitationSheet(
                     f.options.isNotEmpty() -> Column {
                         Text(f.title + if (f.required) " *" else "",
                             style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.height(6.dp))
-                        Row(Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Spacer(Modifier.height(4.dp))
+                        // One choice PER LINE, full width, label wrapping: the chips used to
+                        // sit in a horizontal scroller, so long option labels (ask_user folds
+                        // each option's description into its title) pushed the later choices
+                        // off-screen behind a sideways swipe inside a vertically scrolling
+                        // sheet (gh#137). A radio row is also the honest control for a
+                        // one-of-N field.
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             f.options.forEach { c ->
-                                FilterChip(selected = text[f.name] == c.value,
-                                    onClick = { text[f.name] = c.value },
-                                    label = { Text(c.label) })
+                                val selected = text[f.name] == c.value
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .selectable(
+                                            selected = selected,
+                                            onClick = { text[f.name] = c.value },
+                                            role = Role.RadioButton,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(selected = selected, onClick = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(c.label, style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                         val optionDescription = f.options
