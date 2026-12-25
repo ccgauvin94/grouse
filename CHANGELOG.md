@@ -21,6 +21,24 @@ All notable changes to Grouse are recorded here. The format is based on
   286k / 1.0M"), so the itemized rows add up to the donut's number instead of contradicting
   it. The estimate header stays as before; no numbers change, the missing ones are named.
 
+### Fixed — Android elicitation choices stack vertically (gh#137)
+
+- **Android:** `ElicitationSheet` drew a field's `options` as `FilterChip`s in a horizontal
+  scroller, so long labels (the `ask_user` tool folds each option's description into its
+  title) pushed the later choices off-screen behind a sideways swipe inside a vertically
+  scrolling sheet. Each option is now a full-width radio row on its own line with a wrapping
+  label, so the sheet has one scroll axis and every choice is visible in order. The selected
+  option's description still shows under the list.
+
+### Fixed — Android no longer snaps to the bottom while scrolling down (gh#149)
+
+- **Android:** the transcript's follower (`LaunchedEffect(listState)` in `ChatTranscript.kt`) read
+  `follow` directly, capturing the value from when the session opened (usually `true`). The
+  drag-start collector updated the screen's `follow` state, but the long-lived effect never saw
+  it — so after a reader scrolled up, the next `EndFrame` emission (the live row scrolling back
+  into view changes its measured size from `-1` to its height) triggered `scrollToItem(0)` and
+  snapped them to the bottom. The follower now reads the live value via `rememberUpdatedState`.
+
 ### Fixed — live tool chips no longer bounce while their ellipsis animates (gh#144)
 
 - **Android:** the running-step ellipsis (`liveDots`) appended 1–3 `.` characters to the
