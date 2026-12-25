@@ -158,6 +158,9 @@ fun ContextBreakdown(
     report: ContextReport,
     modifier: Modifier = Modifier,
     loading: Boolean = false,
+    /** The provider-billed token count (the donut's `used`) for this chat, when known —
+     *  used to reconcile goose's estimate with what the provider actually counts (gh#143). */
+    billed: Int? = null,
     onRefresh: (() -> Unit)? = null,
 ) {
     val total = report.total.coerceAtLeast(1)
@@ -226,6 +229,36 @@ fun ContextBreakdown(
                         }
                     }
                 }
+            }
+        }
+        // Reconcile with the provider-billed number the donut shows. goose's estimate counts
+        // visible text, tool requests and tool results with its own tokenizer; a provider
+        // that replays the assistant's thinking with every request (`preserves_thinking` —
+        // our opencode-go models) reports far more. Measured: the gap on five long chats
+        // tracked the replayed thinking text's size (~3.3 chars/token) almost exactly —
+        // ~200k on a 24k-message chat (gh#143). Show the gap and the provider total so the
+        // rows add up to the donut instead of contradicting it.
+        val billedUsed = billed ?: 0
+        val gap = contextBilledGap(billed, report.total)
+        if (gap > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                Text(stringResource(R.string.context_unestimated),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                Text("+" + fmtTokens(gap),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                Text(stringResource(R.string.context_provider_billed),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f))
+                Text(fmtTokens(billedUsed) + (if (report.limit > 0) " / ${fmtTokens(report.limit.toInt())}" else ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline)
             }
         }
         Text(stringResource(R.string.context_estimate_note),

@@ -73,6 +73,20 @@ ColumnLayout {
         }
     }
 
+    // The provider-billed token count (the donut's `used`) can be far above goose's
+    // estimate: a provider that replays the assistant's thinking with every request
+    // (`preserves_thinking`) counts that text too, and goose's local count covers only
+    // visible text, tool calls and tool results — measured across five long chats, the
+    // gap tracked the replayed thinking's size almost exactly (gh#143). Show the gap and
+    // the provider total so the rows add up to the donut instead of contradicting it.
+    readonly property int billed: Mgr.contextUsed
+    readonly property int gap: {
+        if (billed <= 0 || Mgr.contextReport.length === 0)
+            return 0
+        const t = Mgr.contextReportTotal || {}
+        return billed - (t.total || 0)
+    }
+
     // The bar widths share one denominator, so rows stay comparable with each other.
     readonly property real total: {
         const t = Mgr.contextReportTotal || {}
@@ -193,12 +207,49 @@ ColumnLayout {
         }
     }
 
+    RowLayout {
+        Layout.fillWidth: true
+        visible: breakdown.gap > 0
+        spacing: Kirigami.Units.smallSpacing
+        Controls.Label {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+            opacity: 0.7
+            text: qsTr("Replayed reasoning & tokenizer")
+        }
+        Controls.Label {
+            opacity: 0.7
+            text: "+" + breakdown.fmtK(breakdown.gap)
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: breakdown.gap > 0
+        spacing: Kirigami.Units.smallSpacing
+        Controls.Label {
+            Layout.fillWidth: true
+            font.bold: true
+            elide: Text.ElideRight
+            text: qsTr("Provider-billed last request")
+        }
+        Controls.Label {
+            opacity: 0.7
+            text: {
+                const t = Mgr.contextReportTotal || {}
+                const limit = t.limit ? breakdown.fmtK(t.limit) : ""
+                return limit.length > 0 ? breakdown.fmtK(breakdown.billed) + " / " + limit
+                                        : breakdown.fmtK(breakdown.billed)
+            }
+        }
+    }
+
     Controls.Label {
         Layout.fillWidth: true
         visible: Mgr.contextReport.length > 0
         wrapMode: Text.WordWrap
         opacity: 0.6
         font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.8
-        text: qsTr("Counted with goose's local tokenizer, so it will not match the donut's billed total.")
+        text: qsTr("Counted with goose's local tokenizer — the donut shows the provider-billed total.")
     }
 }

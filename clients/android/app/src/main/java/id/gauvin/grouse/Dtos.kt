@@ -558,6 +558,22 @@ fun ContextReport.groups(): List<ContextGroup> {
     }
 }
 
+/** How many tokens the provider billed that goose's estimate does not count: the donut's
+ *  `used` (the provider's last request) minus the estimate for the next one, when the
+ *  provider billed more — `0` when there is no reading or the estimate is the larger one.
+ *
+ *  goose's estimate counts visible text, tool requests and tool results with its own
+ *  tokenizer; a provider that replays the assistant's thinking with every request
+ *  (`preserves_thinking`, our opencode-go models) counts that text too. Measured across
+ *  five long chats the gap tracked the replayed thinking's size (~3.3 chars/token) almost
+ *  exactly — ~200k of a 613k request on a 24k-message chat (gh#143). */
+internal fun contextBilledGap(billedUsed: Int?, reportTotal: Long): Int {
+    val billed = billedUsed ?: return 0
+    if (billed <= 0) return 0
+    val gap = billed - reportTotal
+    return if (gap > 0) gap.toInt() else 0
+}
+
 
 /** The label prefix of an ISSUE chat in the thread map (core `tasks::issue_label`). */
 internal const val ISSUE_LABEL_PREFIX = "issue-"
