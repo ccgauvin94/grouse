@@ -256,7 +256,7 @@ bool CoreBridge::resolve()
     // left an otherwise accepted .so one NULL call away from a crash (the first
     // user of an unchecked Q_INVOKABLE). The size assertion makes a future
     // member without a REQUIRE line a build error instead of a runtime gap.
-    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 128,
+    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 129,
                   "AimsApi gained a symbol: add it to the resolve + REQUIRE lists");
     QStringList missing;
 #define REQUIRE(name) do { if (!a.name) missing << QStringLiteral(#name); } while (0)
@@ -297,6 +297,7 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_unstable_schedules_update); REQUIRE(grouse_unstable_working_dir_update); REQUIRE(grouse_unstable_tools_call); REQUIRE(grouse_unstable_tools_call_named);
     REQUIRE(grouse_unstable_resources_read); REQUIRE(grouse_unstable_respond_recipe_params); REQUIRE(grouse_unstable_respond_elicitation); REQUIRE(grouse_unstable_context_report);
     REQUIRE(grouse_set_advisor); REQUIRE(grouse_advisor);
+    REQUIRE(grouse_probe_active_runs);
 #undef REQUIRE
     if (!missing.isEmpty()) {
         qWarning() << "CoreBridge: core library is missing required grouse_* symbols:"
