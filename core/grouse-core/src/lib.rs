@@ -1379,6 +1379,14 @@ struct CoreState {
     /// server holds the model on the session, so a cached one kept the old model
     /// forever and the new setting appeared never to take effect.
     summarizer_pins: HashMap<String, (Option<String>, Option<String>)>,
+    /// When each chat's presence badge was last asked about (`probe_active_runs`,
+    /// grouse#62). Bounds the drawer probe: one round trip per chat per
+    /// `PRESENCE_PROBE_EVERY`, so reopening the drawer is cheap.
+    presence_probed_at: HashMap<String, std::time::Instant>,
+    /// When a presence BATCH was last taken (`probe_active_runs`, grouse#62): a
+    /// drawer open, a list refresh and a foreground return arriving together must
+    /// not walk the list in successive slices. One batch per `PRESENCE_PROBE_EVERY`.
+    presence_probe_at: Option<std::time::Instant>,
     /// The ask each chat's current turn is answering, captured when the prompt was sent: a
     /// user message typed MID-turn must not become the "request" the review measures against.
     turn_ask: HashMap<String, String>,
@@ -3602,6 +3610,15 @@ impl Core {
 
     /// The artifacts shelf for a session: files and images in its transcript,
     /// in transcript order (gh#123). Pure view over the store — no extra state.
+    /// Ask whether any of `session_ids` has a run in flight right now (grouse#62,
+    /// tier 2): the client's drawer/sidebar sends what it is showing and the core
+    /// caps, throttles and routes the probes. A run found is adopted through the
+    /// same `session/info` path an open uses and announced on `on_active_run`; a
+    /// probe never ends a run, and an unprobed chat is never shown as idle.
+    pub fn probe_active_runs(&self, session_ids: Vec<String>) {
+        self.probe_active_runs_impl(session_ids);
+    }
+
     pub fn artifacts(&self, session_id: String) -> Vec<Artifact> {
         artifacts_from_items(&self.store_for(&session_id).rich_transcript())
     }
@@ -6731,6 +6748,35 @@ mod tests {
     /// the server rejects with "session already has active run". The second half is the
     /// safety: a probe reply is a snapshot, so a null in it can predate the notification
     /// that reported the run we hold.
+    /// gh#62 tier 2: the drawer probe caps its batch and throttles each chat, so a
+    /// list refresh on a 400-chat drawer is a handful of round trips, not 400 — and
+    /// a chat asked seconds ago is not asked again. A probe never settles a turn.
+    #[test]
+    fn the_presence_probe_caps_and_throttles_its_batch() {
+        let (core, events) = core();
+        let ids: Vec<String> = (0..12).map(|i| format!("s{i}")).collect();
+        core.probe_active_runs(ids.clone());
+        {
+            let state = core.inner.state.lock();
+            let stamped = state.presence_probed_at.len();
+            assert!(stamped <= 5, "the batch is capped at 5, got {stamped}");
+            assert!(stamped > 0, "the first ask did take a batch");
+        }
+        // A second ask seconds later is a no-op: every chat in the first batch is
+        // still inside the throttle window.
+        let before = core.inner.state.lock().presence_probed_at.len();
+        core.probe_active_runs(ids);
+        assert_eq!(
+            core.inner.state.lock().presence_probed_at.len(),
+            before,
+            "a throttled chat is not asked again"
+        );
+        // With no wire (`owner_for` is None) nothing is announced and nothing is
+        // adopted — a probe must never invent a run.
+        assert!(events.lines().iter().all(|line| !line.starts_with("active_run")));
+        assert!(core.inner.state.lock().active_runs.is_empty());
+    }
+
     #[test]
     fn a_probe_adopts_a_run_it_finds_and_never_settles_one() {
         let (core, events) = core();

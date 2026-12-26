@@ -152,6 +152,7 @@ bool CoreBridge::resolve()
     RESOLVE(grouse_session_owner);
     RESOLVE(grouse_all_sessions);
     RESOLVE(grouse_artifacts);
+    RESOLVE(grouse_probe_active_runs);
     RESOLVE(grouse_transcript);
     RESOLVE(grouse_transcript_rich);
     RESOLVE(grouse_item);
@@ -241,7 +242,7 @@ bool CoreBridge::resolve()
     // ABI 30 adds grouse_unstable_providers_refresh{, _for} (grouse#93).
     // ABI 31 adds slash_command records; ABI 32 adds grouse_artifacts (the
     // artifacts shelf, grouse#123).
-    static constexpr unsigned kExpectedAbiVersion = 33;
+    static constexpr unsigned kExpectedAbiVersion = 34;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;

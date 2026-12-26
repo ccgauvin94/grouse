@@ -224,3 +224,102 @@ impl Core {
         }
     }
 }
+
+/// How many chats one presence probe may ask about (grouse#62, tier 2). The client
+/// sends what its list shows; the core bounds the work so a drawer with 400 chats
+/// cannot turn an open into 400 round trips.
+const PRESENCE_PROBE_MAX: usize = 5;
+
+/// Minimum gap between two probes of the SAME chat. A session list refresh, a
+/// drawer reopen and a foreground return all ask at once; the answer for a chat
+/// asked seconds ago is not worth another round trip.
+const PRESENCE_PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl Core {
+    /// Ask the server whether any of `session_ids` has a run in flight, and let the
+    /// existing adoption path mark it (grouse#62, tier 2).
+    ///
+    /// The client only says which chats are on screen (drawer open, sidebar visible);
+    /// the core owns the cap, the per-chat interval and the routing, so presence works
+    /// the same for the main wire and every roam peer with no client wire logic. A run
+    /// found here goes through `adopt_probed_run` — the SAME path the open/resync probe
+    /// uses: start-only (a probe never settles a live turn), the 3 s follower, and
+    /// `on_active_run`, which is what the clients' list markers already listen to. A
+    /// chat the probe says nothing about is left alone; presence only ever ADDS a
+    /// marker, so an unprobed chat is never shown as idle by mistake.
+    pub(crate) fn probe_active_runs_impl(&self, session_ids: Vec<String>) {
+        // A WHOLE-CALL throttle first: a drawer open, a list refresh and a foreground
+        // return can arrive within a second of each other, and probing a fresh slice of
+        // the list each time would walk the whole drawer. One batch per window.
+        {
+            let mut state = self.inner.state.lock();
+            if state
+                .presence_probe_at
+                .is_some_and(|at| at.elapsed() < PRESENCE_PROBE_EVERY)
+            {
+                return;
+            }
+            state.presence_probe_at = Some(std::time::Instant::now());
+        }
+        let mut seen = Vec::new();
+        let mut batch = Vec::new();
+        for id in session_ids {
+            if id.is_empty() || batch.len() >= PRESENCE_PROBE_MAX {
+                continue;
+            }
+            // One id per chat: a list can repeat a row across project sections.
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id.clone());
+            let recently = {
+                let state = self.inner.state.lock();
+                state
+                    .presence_probed_at
+                    .get(&id)
+                    .is_some_and(|at| at.elapsed() < PRESENCE_PROBE_EVERY)
+            };
+            if !recently {
+                batch.push(id);
+            }
+        }
+        if batch.is_empty() {
+            return;
+        }
+        {
+            let mut state = self.inner.state.lock();
+            let now = std::time::Instant::now();
+            for id in &batch {
+                state.presence_probed_at.insert(id.clone(), now);
+            }
+        }
+        for id in batch {
+            let Some(owner) = self.owner_for(&id) else {
+                continue;
+            };
+            let params = json!({ "sessionId": owner.wire_id(&id) });
+            let core = self.clone();
+            crate::roam::runtime().spawn(async move {
+                let reply = crate::session::request(
+                    owner.as_ref(),
+                    "_goose/unstable/session/info",
+                    params,
+                )
+                .await
+                .ok();
+                let declared = reply
+                    .as_ref()
+                    .and_then(|reply| reply.get("session"))
+                    .and_then(crate::session::dispatch::declared_run_in_info);
+                if declared.as_deref().is_some_and(|run| !run.is_empty()) {
+                    core.note(format!(
+                        "presence {id}: run {} found by the drawer probe",
+                        declared.as_deref().unwrap_or("")
+                    ));
+                    // Same rule as every other probe: starts a run, never ends one.
+                    core.adopt_probed_run(&id, declared);
+                }
+            });
+        }
+    }
+}

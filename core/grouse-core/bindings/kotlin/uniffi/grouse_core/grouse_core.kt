@@ -1129,6 +1129,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_prepared_send(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_probe_active_runs(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_ready(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_refresh_session(
@@ -1526,6 +1528,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_prepared_send(`ptr`: Long,`id`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`cc`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_probe_active_runs(`ptr`: Long,`sessionIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_ready(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_grouse_core_fn_method_core_refresh_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1879,7 +1883,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_archive_session() and 0xFFFF) != 46828) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_artifacts() and 0xFFFF) != 35913) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_artifacts() and 0xFFFF) != 49841) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_assistant_project() and 0xFFFF) != 34818) {
@@ -1979,6 +1983,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_prepared_send() and 0xFFFF) != 55489) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_probe_active_runs() and 0xFFFF) != 49172) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_ready() and 0xFFFF) != 64347) {
@@ -2985,10 +2992,6 @@ public interface CoreInterface {
      */
     fun `archiveSession`(`sessionId`: kotlin.String)
     
-    /**
-     * The artifacts shelf for a session: files and images in its transcript,
-     * in transcript order (gh#123). Pure view over the store — no extra state.
-     */
     fun `artifacts`(`sessionId`: kotlin.String): List<Artifact>
     
     /**
@@ -3297,6 +3300,17 @@ public interface CoreInterface {
      * `to` and `cc` are the recipients the confirmation showed; the action must match.
      */
     fun `preparedSend`(`id`: kotlin.String, `content`: kotlin.String, `to`: kotlin.String, `cc`: kotlin.String)
+    
+    /**
+     * The artifacts shelf for a session: files and images in its transcript,
+     * in transcript order (gh#123). Pure view over the store — no extra state.
+     * Ask whether any of `session_ids` has a run in flight right now (grouse#62,
+     * tier 2): the client's drawer/sidebar sends what it is showing and the core
+     * caps, throttles and routes the probes. A run found is adopted through the
+     * same `session/info` path an open uses and announced on `on_active_run`; a
+     * probe never ends a run, and an unprobed chat is never shown as idle.
+     */
+    fun `probeActiveRuns`(`sessionIds`: List<kotlin.String>)
     
     /**
      * `ready` ⇔ an open session id exists (CONTRACT §4).
@@ -3845,11 +3859,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     
     
 
-    
-    /**
-     * The artifacts shelf for a session: files and images in its transcript,
-     * in transcript order (gh#123). Pure view over the store — no extra state.
-     */override fun `artifacts`(`sessionId`: kotlin.String): List<Artifact> {
+    override fun `artifacts`(`sessionId`: kotlin.String): List<Artifact> {
             return FfiConverterSequenceTypeArtifact.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -4541,6 +4551,28 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         FfiConverterString.lower(`content`),
         FfiConverterString.lower(`to`),
         FfiConverterString.lower(`cc`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The artifacts shelf for a session: files and images in its transcript,
+     * in transcript order (gh#123). Pure view over the store — no extra state.
+     * Ask whether any of `session_ids` has a run in flight right now (grouse#62,
+     * tier 2): the client's drawer/sidebar sends what it is showing and the core
+     * caps, throttles and routes the probes. A run found is adopted through the
+     * same `session/info` path an open uses and announced on `on_active_run`; a
+     * probe never ends a run, and an unprobed chat is never shown as idle.
+     */override fun `probeActiveRuns`(`sessionIds`: List<kotlin.String>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_probe_active_runs(
+        it,
+        
+        FfiConverterSequenceString.lower(`sessionIds`),_status)
 }
     }
     

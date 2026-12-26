@@ -1077,6 +1077,27 @@ void Manager::refreshSessions()
         if (!all.isEmpty() && all != QLatin1String("[]"))
             applySessionsJson(all);
     }
+    // Presence for chats that are not on screen (grouse#62, tier 2): ask the core
+    // whether the sidebar's chats have a run in flight elsewhere. The core caps the
+    // batch and throttles per chat; a run found arrives on `on_active_run`, which the
+    // sidebar dot already listens to.
+    if (api.grouse_probe_active_runs) {
+        QJsonArray ids;
+        for (const QVariant &value : m_sessions) {
+            const QString id = value.toMap().value("sessionId").toString();
+            if (!id.isEmpty())
+                ids.append(id);
+            if (ids.size() >= 12)
+                break;
+        }
+        if (!ids.isEmpty()) {
+            const QByteArray payload = QJsonDocument(ids).toJson(QJsonDocument::Compact);
+            void *h = m_bridge->handle();
+            runOnCore([api, h, payload] {
+                api.grouse_probe_active_runs(h, payload.constData());
+            });
+        }
+    }
 }
 
 void Manager::refreshProjects()
