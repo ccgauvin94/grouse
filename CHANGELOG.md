@@ -6,6 +6,20 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [0.4] - 2026-12-24
 
+### Fixed — a new desktop chat no longer stays on Stop after its first turn (gh#165)
+
+- **Desktop:** a new chat has no session id until the core's `session/new` reply arrives
+  (`newChatInMode` clears `m_currentSessionId`). `onSessionOpened` ignored that reply because
+  the ids did not match, so the desktop stayed on `""`: the first send armed `m_prompting`
+  with `m_promptingSessionId = ""`, and when the turn ended `onRunEnded(<real id>)` returned
+  at its id check without clearing `m_prompting`. The composer then stayed on Stop /
+  "Queue a message…" and every later send was parked in the queue and never sent. A new chat
+  now adopts the id the core assigned (only while it has no id, is not on the landing page and
+  is not a peer chat), re-points a latch armed on `""` at that id, and `onRunEnded` clears the
+  latch when the ending session is the chat on screen or the owner the latch was armed with —
+  a background chat's turn end still leaves this composer alone. Two `tst_manager` cases cover
+  the adoption and the latch release (43/43 in the desktop suite).
+
 ### Fixed — the context breakdown reconciles with the donut (gh#143)
 
 - **Finding (measured, no server change):** the two numbers measure different things by

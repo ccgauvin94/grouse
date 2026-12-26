@@ -1529,8 +1529,31 @@ QString projectKey(const QString &raw)
 
 void ChatController::onSessionOpened(const QString &sessionId)
 {
-    if (sessionId.isEmpty() || sessionId != m_currentSessionId)
-        return;   // a background bind or another peer's open is not THIS chat's answer
+    if (sessionId.isEmpty())
+        return;
+    if (sessionId != m_currentSessionId) {
+        // A NEW chat has no id yet (`newChatInMode` clears it) and the core assigns
+        // one in its `session/new` reply — adopt it here. Ignoring it left the
+        // desktop on "" for the whole life of the chat: the first send set
+        // `m_promptingSessionId = ""`, and `onRunEnded(<new id>)` returned at the
+        // id check below without clearing `m_prompting`, so the composer stayed on
+        // Stop / "Queue a message…" and every later send was queued and never sent
+        // (gh#165). A background bind, a landing-page start or another peer's open
+        // must still not be adopted as this chat's id.
+        if (!m_currentSessionId.isEmpty() || m_landing || !m_activePeerLabel.isEmpty()
+            || !sessionPeerLabel(sessionId).isEmpty())
+            return;
+        m_currentSessionId = sessionId;
+        // A send that went out while the id was still unknown armed the latch on
+        // ""; re-point it at the chat that actually owns the turn, so every later
+        // comparison (sameChatBusy, flushQueue) matches again.
+        if (m_prompting && m_promptingSessionId.isEmpty())
+            m_promptingSessionId = sessionId;
+        m_inFlight.remove(QString());
+        if (m_prompting)
+            m_inFlight.insert(sessionId);
+        emit m_manager.currentSessionChanged();
+    }
     // The core emits this only after the store is painted and the session is bound
     // (a rejected load and a bind-only load stay silent). It is the one honest end
     // of the "loading…" line we set locally on open — Ready and Window are not.
@@ -1579,7 +1602,14 @@ void ChatController::onRunEnded(const QString &sessionId, const QString &stopRea
     // the server ended the turn without echoing its text, so it was not applied. It
     // must not sit on a spinner for a turn that is over (grouse#54).
     revertSteers(sessionId);
-    if (!sessionId.isEmpty() && sessionId != m_currentSessionId)
+    // The chat ON SCREEN owns the UI state. Its identity may be either the id the
+    // core reported ending (an opened chat) or the prompting owner the latch was
+    // armed with — a new chat's first send could be recorded before the core
+    // assigned its id (gh#165). A background chat's turn end must still leave
+    // this chat's composer alone.
+    const bool mine = sessionId.isEmpty() || sessionId == m_currentSessionId
+        || (m_prompting && m_promptingSessionId == sessionId);
+    if (!mine)
         return;
     m_prompting = false;
     m_promptingSessionId.clear();
