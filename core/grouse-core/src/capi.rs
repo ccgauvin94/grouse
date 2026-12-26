@@ -163,9 +163,14 @@ use crate::{
 /// process for in-flight turns alone released it mid-review. Plus the getter
 /// `grouse_hidden_work`. The table is 52 entries; a desktop built for 32 would
 /// be called with an argument past its struct, hence the bump.
+/// 34: `grouse_probe_active_runs` — the bounded presence probe (grouse#62, tier
+/// 2): a JSON array of display session ids the client's list is showing. No
+/// listener slot changed; a desktop built for 34 calls the symbol, so an older
+/// `.so` must be refused at load.
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
-/// to 33 and add the trailing `on_hidden_work` field to `GrouseCoreListener`.
-pub const GROUSE_ABI_VERSION: u32 = 33;
+/// to 34, add the trailing `on_hidden_work` field to `GrouseCoreListener`, and
+/// declare `grouse_probe_active_runs`.
+pub const GROUSE_ABI_VERSION: u32 = 34;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -1656,6 +1661,19 @@ pub extern "C" fn grouse_artifacts(h: *mut c_void, session_id: *const c_char) ->
 pub extern "C" fn grouse_hidden_work(h: *mut c_void) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| c_json(&handle(h).core.hidden_work())))
         .unwrap_or(std::ptr::null_mut())
+}
+
+/// Ask whether any of a JSON array of display session ids has a run in flight
+/// (grouse#62, tier 2): the client's drawer/sidebar sends what it is showing and
+/// the core caps, throttles and routes the probes. A run found is adopted through
+/// the same path as `session/info` on open and announced on `on_active_run`; a
+/// probe never ends a run. Idle chats are simply left alone.
+#[no_mangle]
+pub extern "C" fn grouse_probe_active_runs(h: *mut c_void, ids_json: *const c_char) {
+    let Some(ids) = c_json_in::<Vec<String>>(ids_json) else {
+        return;
+    };
+    catch_unwind(AssertUnwindSafe(|| handle(h).core.probe_active_runs(ids))).ok();
 }
 
 /// One item by id, as a JSON `Item`; NULL when the id is not held.

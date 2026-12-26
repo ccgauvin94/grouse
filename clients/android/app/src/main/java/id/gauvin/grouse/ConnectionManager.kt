@@ -2027,6 +2027,17 @@ class ConnectionManager private constructor(context: Context) {
         core.listSessions()
         coreAllSessions()?.let(::publishSessions)
         io { unstable.sourcesList("project") }
+        // Presence for chats that are not on screen (grouse#62, tier 2): a chat running
+        // on another device gets its marker from `on_active_run`, which the lists already
+        // draw — the core caps the batch, throttles per chat and routes per peer.
+        probeActiveRuns(sessions.value.map { it.sessionId })
+    }
+
+    /** Ask the core whether the chats the drawer shows have a run in flight elsewhere
+     *  (grouse#62). Only ADDS markers; a chat not probed is never shown as idle. */
+    private fun probeActiveRuns(ids: List<String>) {
+        if (ids.isEmpty()) return
+        runCatching { core.probeActiveRuns(ids.take(12)) }
     }
 
     /** Archive a session: history stays on disk, it just leaves the list. The soft option --

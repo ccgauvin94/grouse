@@ -6,6 +6,21 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [0.4] - 2026-12-24
 
+### Added — a chat running on another device shows as running in the lists (gh#62)
+
+- **Core + both clients:** the drawer / sidebar now asks the core about the chats it is
+  showing (`Core::probe_active_runs(ids)`, C ABI `grouse_probe_active_runs`) and the core
+  bounds the work — at most 5 chats per ask, one batch per 10 s, one probe per chat per
+  10 s — and routes each id to its own wire (main or a roam peer). A run found goes through
+  the same `session/info` → `adopt_probed_run` path an open already uses: it seeds turn
+  state (Stop / Steer), starts the existing 3 s follower, and announces `on_active_run`,
+  so the Android list marker and the desktop sidebar dot light up with no new client
+  logic. A probe only ever ADDS a marker — a probe never settles a live turn, and an
+  unprobed chat is never shown as idle.
+- **Not in this change:** live mid-stream re-attach to a run another connection is
+  streaming (needs server changes — upstream, gh#1) and attribution ("running on your
+  desktop") — the protocol carries no device identity, so the copy stays "running".
+
 ### Fixed — Android holds its connection through a whole turn, not only after it stops being visible (gh#121)
 
 - **Android:** the foreground service and wake lock were armed only once the app left the
