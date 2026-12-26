@@ -349,6 +349,7 @@ pub static LISTENER_EVENTS: &[&str] = &[
     "listener.on_sensitivity",
     "listener.on_advisor_report",
     "listener.on_session_opened",
+    "listener.on_hidden_work",
 ];
 
 // One advisor note as both clients render it: severity decides the badge, text is the line.
@@ -403,6 +404,7 @@ pub static LISTENER_SIGNATURES: &[&str] = &[
     "on_file(event: crate::attachments::FileEvent)",
     "on_advisor_report(session_id: String, notes: Vec<AdvisorNote>)",
     "on_session_opened(session_id: String)",
+    "on_hidden_work(kind: String, count: i32)",
 ];
 
 /// The unstable callbacks' parameter types (the same normalization as above).
@@ -512,8 +514,8 @@ mod tests {
             (FILE_EVENT_FIELDS, 2),
             (TRANSCRIPT_OPS, 6),
             (ITEM_KINDS, 10),
-            (LISTENER_EVENTS, 24),
-            (LISTENER_SIGNATURES, 24),
+            (LISTENER_EVENTS, 25),
+            (LISTENER_SIGNATURES, 25),
             (UNSTABLE_LISTENER_SIGNATURES, 25),
         ] {
             assert_eq!(group.len(), n, "{} changed size: {:?}", group.len(), group);

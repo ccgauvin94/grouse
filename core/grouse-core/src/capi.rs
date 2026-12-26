@@ -157,7 +157,15 @@ use crate::{
 /// its transcript) as a JSON array of `Artifact` objects (gh#123). No listener
 /// slot changed; a desktop built for 32 calls the symbol unconditionally, so
 /// an older `.so` must be refused at load.
-pub const GROUSE_ABI_VERSION: u32 = 32;
+/// 33: `on_hidden_work(kind, count)` APPENDED at the end of the listener table
+/// (gh#121) — side-channel work (the advisor review, a label pass) that runs on
+/// a hidden session after the visible turn ends, so a client holding a phone's
+/// process for in-flight turns alone released it mid-review. Plus the getter
+/// `grouse_hidden_work`. The table is 52 entries; a desktop built for 32 would
+/// be called with an argument past its struct, hence the bump.
+/// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
+/// to 33 and add the trailing `on_hidden_work` field to `GrouseCoreListener`.
+pub const GROUSE_ABI_VERSION: u32 = 33;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -433,6 +441,10 @@ pub struct GrouseCoreListener {
     /// Appended at the END; ABI 26.
     pub on_peer_providers:
         Option<extern "C" fn(*mut c_void, *const c_char, *const c_char)>,
+    /// Side-channel work in flight: `(kind, count)` (gh#121). `kind` is
+    /// `"advisor"` or `"labels"`; `count` is how many passes of that kind run
+    /// now (0 = none). Appended at the END; ABI 33.
+    pub on_hidden_work: Option<extern "C" fn(*mut c_void, *const c_char, i32)>,
 }
 
 /// Bridges the core's typed listener traits to the installed C table. The raw
@@ -779,6 +791,9 @@ impl CoreListener for CoreCallbackForwarder {
         // client reading the old shape.
         let json = serde_json::to_string(&notes).unwrap_or_else(|_| "[]".to_string());
         unsafe { cb_str2(table_fn!(self, on_advisor_report), self.user_data, &session_id, &json) };
+    }
+    fn on_hidden_work(&self, kind: String, count: i32) {
+        unsafe { cb_str_i32(table_fn!(self, on_hidden_work), self.user_data, &kind, count) };
     }
     fn on_session_opened(&self, session_id: String) {
         unsafe { cb_str1(table_fn!(self, on_session_opened), self.user_data, &session_id) };
@@ -1635,6 +1650,14 @@ pub extern "C" fn grouse_artifacts(h: *mut c_void, session_id: *const c_char) ->
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// Side-channel work in flight right now as a JSON object `{kind: count}`
+/// (`{}` when idle) — the value last announced on `on_hidden_work` (gh#121).
+#[no_mangle]
+pub extern "C" fn grouse_hidden_work(h: *mut c_void) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| c_json(&handle(h).core.hidden_work())))
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// One item by id, as a JSON `Item`; NULL when the id is not held.
 #[no_mangle]
 pub extern "C" fn grouse_item(h: *mut c_void, id: *const c_char) -> *mut c_char {
@@ -2451,7 +2474,7 @@ mod capi_tests {
         /// The literal below is exhaustive, so adding a slot breaks this test at
         /// compile time; this catches the other direction (a case that never got
         /// written).
-        const SLOT_COUNT: usize = 51;
+        const SLOT_COUNT: usize = 52;
 
         #[derive(Clone, Copy)]
         enum Payload {
@@ -2819,6 +2842,10 @@ mod capi_tests {
                     r#"{"marker":"slot_on_peer_providers"}"#.into()),
                 check: |e, n| expect(e, n, &[Payload::Text("peer"),
                     Payload::Json("slot_on_peer_providers")]) },
+            SlotCase { name: "on_hidden_work", fire: |l, _, _|
+                CoreListener::on_hidden_work(l, "advisor".into(), 1),
+                check: |e, n| expect(e, n, &[Payload::Numeric,
+                    Payload::Text("advisor")]) },
         ];
 
         #[test]
@@ -2880,6 +2907,7 @@ mod capi_tests {
                 on_recipe_params_request: Some(rec_3),
                 on_elicitation_request: Some(rec_4),
                 on_peer_providers: Some(rec_2),
+                on_hidden_work: Some(rec_str_i32),
             };
             assert_eq!(CASES.len(), SLOT_COUNT, "every ABI slot needs a case");
             let forwarder = CoreCallbackForwarder { table: &table, user_data };

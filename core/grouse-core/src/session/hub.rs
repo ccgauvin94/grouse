@@ -207,6 +207,7 @@ impl crate::CoreListener for NullListener {
     fn on_session_opened(&self, _: String) {}
     fn on_file(&self, _: crate::attachments::FileEvent) {}
     fn on_advisor_report(&self, _session_id: String, _notes: Vec<crate::AdvisorNote>) {}
+    fn on_hidden_work(&self, _kind: String, _count: i32) {}
 
     fn on_sensitivity(&self, _: String) {}
     fn on_status(&self, _: crate::ConnectionStatus) {}
@@ -325,6 +326,12 @@ impl crate::CoreListener for SessionGate {
         if self.shown() {
             self.inner.on_advisor_report(session_id, notes);
         }
+    }
+    fn on_hidden_work(&self, kind: String, count: i32) {
+        // NOT chat-scoped: the whole point is that the work outlives the chat on
+        // screen (and the visible turn), so a device holding the process needs it
+        // whichever chat is open (gh#121).
+        self.inner.on_hidden_work(kind, count);
     }
     fn on_config(&self, options: Vec<crate::ConfigOption>) {
         self.inner.on_config(options);

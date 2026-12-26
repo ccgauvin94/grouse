@@ -6,6 +6,25 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [0.4] - 2026-12-24
 
+### Fixed — Android holds its connection through a whole turn, not only after it stops being visible (gh#121)
+
+- **Android:** the foreground service and wake lock were armed only once the app left the
+  foreground (`syncService()` gated on `!appForeground`), so while a chat was *on screen*
+  there was no foreground service — and swiping the app from Recents (or the OS reclaiming a
+  hidden task) killed the process mid-turn, closed the ACP socket, and made goose cancel the
+  run. The hold is now armed for the WHOLE duration of a turn (and for any queued prompt) and
+  released at the moment the work stops, exactly as before — still no idle hold and no
+  permanent notification.
+- **Core + Android:** the dev-chat advisor's review (and a tool-run label pass) runs on a
+  hidden session AFTER the visible turn ends, so the phone released its hold at `run_ended`
+  while the review was still spending tokens on the wire — one of the ways a long/multi-step
+  turn dropped when the phone slept. The core now announces hidden side-channel work as a
+  per-kind count on `on_hidden_work(kind, count)` (`advisor`, `labels`; 0 when the last pass
+  ends) plus a `Core::hidden_work()` getter (C ABI 33 adds the listener slot and
+  `grouse_hidden_work`), and Android folds `count > 0` into `hasWorkToProtect()` with its own
+  wake-lock owner; a foreground return re-asks the core so an edge missed while frozen is not
+  missed forever.
+
 ### Fixed — a new desktop chat no longer stays on Stop after its first turn (gh#165)
 
 - **Desktop:** a new chat has no session id until the core's `session/new` reply arrives

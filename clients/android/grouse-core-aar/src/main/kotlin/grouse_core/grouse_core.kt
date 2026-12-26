@@ -722,6 +722,9 @@ internal interface UniffiCallbackInterfaceCoreListenerMethod22 : com.sun.jna.Cal
 internal interface UniffiCallbackInterfaceCoreListenerMethod23 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceCoreListenerMethod24 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`count`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`data`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -809,7 +812,7 @@ internal interface UniffiCallbackInterfaceFileSourceMethod2 : com.sun.jna.Callba
 internal interface UniffiCallbackInterfaceFileSourceMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`offset`: Long,`len`: Int,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onStatus", "onSessions", "onItem", "onUsage", "onRunEnded", "onThreadTimeline", "onSensitivity", "onSpeak", "onConfig", "onPermissionRequest", "onSessionTouched", "onProjects", "onRoamPeerStatus", "onRoamSessions", "onPeerNewSession", "onActiveRun", "onCommands", "onSessionOpenFailed", "onSessionOpened", "onTasks", "onThreadReady", "onReplayProgress", "onFile", "onAdvisorReport")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onStatus", "onSessions", "onItem", "onUsage", "onRunEnded", "onThreadTimeline", "onSensitivity", "onSpeak", "onConfig", "onPermissionRequest", "onSessionTouched", "onProjects", "onRoamPeerStatus", "onRoamSessions", "onPeerNewSession", "onActiveRun", "onCommands", "onSessionOpenFailed", "onSessionOpened", "onTasks", "onThreadReady", "onReplayProgress", "onFile", "onAdvisorReport", "onHiddenWork")
 internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -837,6 +840,7 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod21? = null,
     @JvmField internal var `onFile`: UniffiCallbackInterfaceCoreListenerMethod22? = null,
     @JvmField internal var `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod23? = null,
+    @JvmField internal var `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod24? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -865,7 +869,8 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod21? = null,
         `onFile`: UniffiCallbackInterfaceCoreListenerMethod22? = null,
         `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod23? = null,
-    ): UniffiVTableCallbackInterfaceCoreListener(`uniffiFree`,`uniffiClone`,`onStatus`,`onSessions`,`onItem`,`onUsage`,`onRunEnded`,`onThreadTimeline`,`onSensitivity`,`onSpeak`,`onConfig`,`onPermissionRequest`,`onSessionTouched`,`onProjects`,`onRoamPeerStatus`,`onRoamSessions`,`onPeerNewSession`,`onActiveRun`,`onCommands`,`onSessionOpenFailed`,`onSessionOpened`,`onTasks`,`onThreadReady`,`onReplayProgress`,`onFile`,`onAdvisorReport`,), Structure.ByValue
+        `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod24? = null,
+    ): UniffiVTableCallbackInterfaceCoreListener(`uniffiFree`,`uniffiClone`,`onStatus`,`onSessions`,`onItem`,`onUsage`,`onRunEnded`,`onThreadTimeline`,`onSensitivity`,`onSpeak`,`onConfig`,`onPermissionRequest`,`onSessionTouched`,`onProjects`,`onRoamPeerStatus`,`onRoamSessions`,`onPeerNewSession`,`onActiveRun`,`onCommands`,`onSessionOpenFailed`,`onSessionOpened`,`onTasks`,`onThreadReady`,`onReplayProgress`,`onFile`,`onAdvisorReport`,`onHiddenWork`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCoreListener) {
         `uniffiFree` = other.`uniffiFree`
@@ -894,6 +899,7 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onReplayProgress` = other.`onReplayProgress`
         `onFile` = other.`onFile`
         `onAdvisorReport` = other.`onAdvisorReport`
+        `onHiddenWork` = other.`onHiddenWork`
     }
 
 }
@@ -1090,6 +1096,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_core_fetch_file(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_flush_caches(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_hidden_work(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_image_rescale(
     ): Int
@@ -1361,6 +1369,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_corelistener_on_advisor_report(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_corelistener_on_hidden_work(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstablelistener_on_export(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstablelistener_on_recipe_params(
@@ -1484,6 +1494,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_flush_caches(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_hidden_work(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_grouse_core_fn_method_core_image_rescale(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_grouse_core_fn_method_core_item(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1921,6 +1933,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_flush_caches() and 0xFFFF) != 885) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_core_hidden_work() and 0xFFFF) != 14444) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_core_image_rescale() and 0xFFFF) != 4048) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2326,6 +2341,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_advisor_report() and 0xFFFF) != 27852) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_hidden_work() and 0xFFFF) != 17254) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_export() and 0xFFFF) != 3482) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2636,6 +2654,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -3103,6 +3144,14 @@ public interface CoreInterface {
      * Android reclaimed the process was never written.
      */
     fun `flushCaches`()
+    
+    /**
+     * Side-channel work in flight right now, keyed by kind ("advisor", "labels")
+     * with the number of passes running — the value last announced on
+     * `on_hidden_work` (gh#121). A client that resumed after a background freeze
+     * may have missed the edge, so it asks instead of assuming idle.
+     */
+    fun `hiddenWork`(): Map<kotlin.String, kotlin.Int>
     
     fun `imageRescale`(): kotlin.Boolean
     
@@ -4156,6 +4205,25 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 }
     }
     
+    
+
+    
+    /**
+     * Side-channel work in flight right now, keyed by kind ("advisor", "labels")
+     * with the number of passes running — the value last announced on
+     * `on_hidden_work` (gh#121). A client that resumed after a background freeze
+     * may have missed the edge, so it asks instead of assuming idle.
+     */override fun `hiddenWork`(): Map<kotlin.String, kotlin.Int> {
+            return FfiConverterMapStringInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_hidden_work(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     override fun `imageRescale`(): kotlin.Boolean {
@@ -10576,6 +10644,20 @@ public interface CoreListener {
      */
     fun `onAdvisorReport`(`sessionId`: kotlin.String, `notes`: List<AdvisorNote>)
     
+    /**
+     * Side-channel work this client is holding on to but cannot see (gh#121).
+     *
+     * `kind` is the work's label (`"advisor"` for a dev-chat review, `"labels"`
+     * for a tool-run label pass) and `count` how many passes of that kind are
+     * running now — 0 when the last one ended. The advisor's review runs on a
+     * hidden session AFTER the visible turn's `on_run_ended`, so a client that
+     * holds the process only for in-flight turns released its foreground
+     * service and wake lock while the review was still spending tokens on the
+     * wire; a phone going to sleep then cancelled it. Clients add `count > 0`
+     * kinds to whatever they hold, and release when every count is 0 again.
+     */
+    fun `onHiddenWork`(`kind`: kotlin.String, `count`: kotlin.Int)
+    
     companion object
 }
 
@@ -10888,6 +10970,19 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod24 {
+        override fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`count`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onHiddenWork`(
+                    FfiConverterString.lift(`kind`),
+                    FfiConverterInt.lift(`count`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -10928,6 +11023,7 @@ internal object uniffiCallbackInterfaceCoreListener {
         `onReplayProgress`,
         `onFile`,
         `onAdvisorReport`,
+        `onHiddenWork`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -12074,6 +12170,45 @@ public object FfiConverterSequenceTypePromptBlock: FfiConverterRustBuffer<List<P
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePromptBlock.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String, kotlin.Int>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.Int> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, kotlin.Int>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterInt.read(buf)
+                this[k] = v
+            }
+        }
+    }
+
+    override fun allocationSize(value: Map<kotlin.String, kotlin.Int>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren = value.map { (k, v) ->
+            FfiConverterString.allocationSize(k) +
+            FfiConverterInt.allocationSize(v)
+        }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
+
+    override fun write(value: Map<kotlin.String, kotlin.Int>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterInt.write(v, buf)
         }
     }
 }

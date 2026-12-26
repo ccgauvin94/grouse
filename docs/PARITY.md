@@ -85,7 +85,7 @@ the notification records and the roam card-pin getters are not macro-enumerated
 fields. It is still user-visible, so it is ratcheted here as free-form `ui.*` rows
 with the same evidence and exclusion rules as any other row.
 
-excluded = 35
+excluded = 36
 
 | surface | android | desktop |
 |---|---|---|
@@ -210,6 +210,7 @@ excluded = 35
 | `listener.on_thread_timeline` | yes: ConnectionManager.kt#override fun onThreadTimeline | excluded: no desktop timeline surface yet — the C ABI slot and trampoline are in, the corebridge wiring is not |
 | `listener.on_sensitivity` | yes: ConnectionManager.kt#override fun onSensitivity | excluded: no desktop sensitivity surface yet — the knob is per-board and the desktop has no My Day strip to put it on |
 | `listener.on_advisor_report` | yes: ConnectionManager.kt#override fun onAdvisorReport | yes: src/corebridge.cpp#cb_on_advisor_report |
+| `listener.on_hidden_work` | yes: ConnectionManager.kt#override fun onHiddenWork | excluded: the desktop never holds a process for a review, so the callback is a no-op there; the slot is carried null (`cb_on_peer_providers` is the last wired one) |
 | `note.severity` | yes: ConnectionManager.kt#data class AdvisorNote | yes: src/manager.cpp#coreOnAdvisorReport |
 | `note.text` | yes: ConnectionManager.kt#data class AdvisorNote | yes: src/manager.cpp#coreOnAdvisorReport |
 | `slash_command.name` | yes: ChatComposer.kt#cmd.name | yes: ui/ChatPage.qml#modelData.name |

@@ -184,6 +184,31 @@ impl Core {
         Ok(wire)
     }
 
+    /// One `on_hidden_work` announcement (gh#121): the count of `kind`'s busy slots
+    /// after a change, DERIVED from `summarizer_busy` rather than kept as a separate
+    /// counter — the busy set is the same thing that serialises the passes, so the
+    /// count cannot drift from it (a dropped release could otherwise leave a phone
+    /// holding a wake lock for the life of the process). An entry is dropped at 0,
+    /// so `Core::hidden_work()` is `{}` exactly when nothing is running.
+    pub(crate) fn announce_hidden_work(&self, kind: &str) {
+        let prefix = format!("{kind}:");
+        let count = {
+            let mut state = self.inner.state.lock();
+            let count = state
+                .summarizer_busy
+                .iter()
+                .filter(|slot| slot.starts_with(&prefix))
+                .count() as i32;
+            if count > 0 {
+                state.hidden_work.insert(kind.to_string(), count);
+            } else {
+                state.hidden_work.remove(kind);
+            }
+            count
+        };
+        self.inner.listener.on_hidden_work(kind.to_string(), count);
+    }
+
     /// May a hidden session be created for `purpose` right now? See
     /// `CoreState::hidden_backoff`: after a failure, wait before minting another
     /// agent, and say so in the turn log so a burst is visible rather than
@@ -664,6 +689,12 @@ impl Core {
                 return;
             }
         }
+        // gh#121: announce the hidden work. The review runs AFTER the visible turn
+        // ended, so a client that holds the phone only for in-flight turns has already
+        // released its foreground service and wake lock by now — and a sleeping phone
+        // cancels the review on the wire. The count is per KIND so a second review
+        // stacked on the same endpoint is not double-released.
+        self.announce_hidden_work("advisor");
         // Release on EVERY exit, including an unwind. This used to be a plain
         // `remove` after the await, so one panic here left the slot held for the life
         // of the process: every later review on that endpoint returned at this `if`
@@ -673,6 +704,7 @@ impl Core {
         impl Drop for ReleaseSlot {
             fn drop(&mut self) {
                 self.0.inner.state.lock().summarizer_busy.remove(&self.1);
+                self.0.announce_hidden_work("advisor");
             }
         }
         let _release = ReleaseSlot(self.clone(), slot.clone());
@@ -1763,6 +1795,9 @@ rules, cwd={cwd}",
                     }
                 }
             }
+            // gh#121: a label pass is hidden work too — announced on the busy edge so the
+            // phone holds the process while the label call is on the wire.
+            self.announce_hidden_work("labels");
             self.rewrite_run_labels_serial(
                 owner.clone(),
                 key.clone(),
@@ -1772,6 +1807,7 @@ rules, cwd={cwd}",
             )
             .await;
             self.inner.state.lock().summarizer_busy.remove(&slot);
+            self.announce_hidden_work("labels");
             // A step that closed while this pass ran was queued: label it now
             // rather than waiting for the next turn.
             let next = self
