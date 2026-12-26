@@ -20,6 +20,24 @@ All notable changes to Grouse are recorded here. The format is based on
   a background chat's turn end still leaves this composer alone. Two `tst_manager` cases cover
   the adoption and the latch release (43/43 in the desktop suite).
 
+### Fixed — Android can create Roam chats again (gh#164)
+
+- **Android:** `newRoamSession` / `newRoamSessionIn` only fired the core's `roamNewSession*`
+  and left the screen on the previous chat — with *its* `busy`/`turnInFlight` state — until
+  the peer's `session/new` answer arrived, so tapping New chat on a chat with a live turn
+  read as "a turn is in progress": the composer stayed on "Queue a message…"/Stop and the
+  new chat was never entered. The roam path now resets the screen and turn routing
+  synchronously (the same shape `newSession()` uses for the main wire: no current session,
+  empty composer, `resetTurnRouting(null)`) before the core call; the assigned id arrives via
+  `on_peer_new_session` → `openSession("roam:<label>:<id>")`.
+- **Android:** a peer's `alert: <why>` status (`command_failed` on a healthy link, e.g. a
+  failed `session/new`) no longer overwrites the peer's `ready` lifecycle state — every
+  `roamStatus == "ready"` gate would flip false. It is surfaced as a notice, and a failed
+  new-chat puts the screen back with the message instead of leaving the old chat.
+- **Android:** a prompt typed while the new chat was being created (session id `null`) is
+  re-keyed onto the new session in `on_peer_new_session` and sent, instead of parking in the
+  queue under a key nothing ever drains.
+
 ### Fixed — the context breakdown reconciles with the donut (gh#143)
 
 - **Finding (measured, no server change):** the two numbers measure different things by
