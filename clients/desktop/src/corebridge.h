@@ -423,5 +423,9 @@ struct GrouseCoreListener {
     // grouse_unstable_providers_list_for. Its own slot, never on_providers, so a
     // peer's answer cannot repaint the shared pickers. Appended at the END; ABI 26.
     void (*on_peer_providers)(void *, const char *, const char *);
+    // Side-channel work in flight: (kind, count) (gh#121). Carried null on the
+    // desktop — only Android holds a process for a review, so the slot exists
+    // to keep the table's LAYOUT ABI-locked. Appended at the END; ABI 33.
+    void (*on_hidden_work)(void *, const char *, int);
 };
 }

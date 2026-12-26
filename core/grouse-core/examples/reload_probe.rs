@@ -22,6 +22,7 @@ struct L;
 impl CoreListener for L {
     fn on_session_opened(&self, _session_id: String) {}
     fn on_advisor_report(&self, _: String, _: Vec<grouse_core::AdvisorNote>) {}
+    fn on_hidden_work(&self, _kind: String, _count: i32) {}
 
     fn on_sensitivity(&self, _data: String) {}
     fn on_thread_timeline(&self, _label: String, _rows: Vec<grouse_core::TimelineRow>) {}

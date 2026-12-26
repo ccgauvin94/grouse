@@ -241,7 +241,7 @@ bool CoreBridge::resolve()
     // ABI 30 adds grouse_unstable_providers_refresh{, _for} (grouse#93).
     // ABI 31 adds slash_command records; ABI 32 adds grouse_artifacts (the
     // artifacts shelf, grouse#123).
-    static constexpr unsigned kExpectedAbiVersion = 32;
+    static constexpr unsigned kExpectedAbiVersion = 33;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -582,6 +582,7 @@ void CoreBridge::installListener()
         cb_on_recipe_params_request,   // ABI 20
         cb_on_elicitation_request,     // ABI 20
         cb_on_peer_providers,          // ABI 26
+        nullptr,   // on_hidden_work (ABI 33) — Android-only process hold
     };
     m_listener = &table;
 

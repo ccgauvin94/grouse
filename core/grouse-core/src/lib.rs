@@ -987,6 +987,18 @@ pub trait CoreListener: Send + Sync {
     /// history. Clients show them beside the turn; the list is never empty (a review with
     /// nothing to say is not emitted at all) and each note carries its own severity.
     fn on_advisor_report(&self, session_id: String, notes: Vec<AdvisorNote>);
+
+    /// Side-channel work this client is holding on to but cannot see (gh#121).
+    ///
+    /// `kind` is the work's label (`"advisor"` for a dev-chat review, `"labels"`
+    /// for a tool-run label pass) and `count` how many passes of that kind are
+    /// running now — 0 when the last one ended. The advisor's review runs on a
+    /// hidden session AFTER the visible turn's `on_run_ended`, so a client that
+    /// holds the process only for in-flight turns released its foreground
+    /// service and wake lock while the review was still spending tokens on the
+    /// wire; a phone going to sleep then cancelled it. Clients add `count > 0`
+    /// kinds to whatever they hold, and release when every count is 0 again.
+    fn on_hidden_work(&self, kind: String, count: i32);
 }
 
 // Unstable events (CONTRACT §5). The declaration's source of truth lives in
@@ -1349,6 +1361,10 @@ struct CoreState {
     /// asking at once would interleave their prompts on ONE hidden session and
     /// apply each other's labels.
     summarizer_busy: HashSet<String>,
+    /// Side-channel work in flight by kind ("advisor" / "labels"): the count after
+    /// the last `on_hidden_work` announcement (gh#121). Kept so a client can ask
+    /// `Core::hidden_work()` on resume instead of having missed an edge.
+    hidden_work: HashMap<String, i32>,
     /// Hidden run-label summarizer sessions currently in flight (display ids).
     summarizer_ids: HashSet<String>,
     /// Text streamed by those summarizer sessions.
@@ -3702,6 +3718,14 @@ impl Core {
 
     pub fn advisor(&self) -> bool {
         self.inner.state.lock().advisor
+    }
+
+    /// Side-channel work in flight right now, keyed by kind ("advisor", "labels")
+    /// with the number of passes running — the value last announced on
+    /// `on_hidden_work` (gh#121). A client that resumed after a background freeze
+    /// may have missed the edge, so it asks instead of assuming idle.
+    pub fn hidden_work(&self) -> HashMap<String, i32> {
+        self.inner.state.lock().hidden_work.clone()
     }
 }
 
@@ -6147,6 +6171,12 @@ mod tests {
                 .filter_map(|line| line.strip_prefix("alert ").map(str::to_string))
                 .collect()
         }
+        fn hidden_work(&self) -> Vec<String> {
+            self.lines()
+                .into_iter()
+                .filter_map(|line| line.strip_prefix("hidden_work ").map(str::to_string))
+                .collect()
+        }
         fn permissions(&self) -> Vec<String> {
             self.lines()
                 .into_iter()
@@ -6169,6 +6199,9 @@ mod tests {
             for note in notes {
                 self.push(format!("advisor {session_id} {} {}", note.severity, note.text));
             }
+        }
+        fn on_hidden_work(&self, kind: String, count: i32) {
+            self.push(format!("hidden_work {kind} {count}"));
         }
 
     fn on_sensitivity(&self, _data: String) {}
@@ -6242,6 +6275,9 @@ mod tests {
     impl CoreListener for ArcListener {
         fn on_advisor_report(&self, session_id: String, notes: Vec<AdvisorNote>) {
             self.0.on_advisor_report(session_id, notes);
+        }
+        fn on_hidden_work(&self, kind: String, count: i32) {
+            self.0.on_hidden_work(kind, count);
         }
 
     fn on_sensitivity(&self, _data: String) {}
@@ -6377,6 +6413,60 @@ mod tests {
             "a review that started before this send may not deliver"
         );
         assert!(core.advisor_epoch_current(key, 1));
+    }
+
+    /// gh#121: hidden side-channel work is announced on the listener as it starts and
+    /// ends, so a phone can keep its process hold past `run_ended` (the advisor's review
+    /// runs AFTER the visible turn). `Core::hidden_work()` agrees with the last edge.
+    #[test]
+    fn hidden_work_is_announced_as_a_count_per_kind() {
+        let (core, events) = core();
+        assert!(core.hidden_work().is_empty());
+
+        // A busy slot is what makes a pass "in flight"; announce derives the count.
+        core.inner
+            .state
+            .lock()
+            .summarizer_busy
+            .insert("advisor:".to_string());
+        core.announce_hidden_work("advisor");
+        assert_eq!(
+            core.hidden_work().get("advisor").copied(),
+            Some(1),
+            "one review is running"
+        );
+        assert_eq!(events.hidden_work(), vec!["advisor 1"], "the edge is announced");
+
+        // A second pass of the SAME kind stacks the count (a peer's review).
+        core.inner
+            .state
+            .lock()
+            .summarizer_busy
+            .insert("advisor:Phaethon".to_string());
+        core.announce_hidden_work("advisor");
+        assert_eq!(core.hidden_work().get("advisor").copied(), Some(2));
+
+        // Dropping one slot announces 1, not 0 — the phone must keep holding.
+        core.inner
+            .state
+            .lock()
+            .summarizer_busy
+            .remove("advisor:");
+        core.announce_hidden_work("advisor");
+        assert_eq!(core.hidden_work().get("advisor").copied(), Some(1));
+
+        // The last one gone drops the entry and announces 0.
+        core.inner
+            .state
+            .lock()
+            .summarizer_busy
+            .remove("advisor:Phaethon");
+        core.announce_hidden_work("advisor");
+        assert!(core.hidden_work().is_empty(), "idle answers an empty map");
+        assert_eq!(
+            events.hidden_work(),
+            vec!["advisor 1", "advisor 2", "advisor 1", "advisor 0"]
+        );
     }
 
     #[test]

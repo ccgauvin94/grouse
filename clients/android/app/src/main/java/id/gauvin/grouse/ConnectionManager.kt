@@ -261,7 +261,7 @@ class ConnectionManager private constructor(context: Context) {
     /** Bounded re-arms for a foreground-service start the OS refused (see [startService]). */
     private var serviceStartAttempts = 0
     private val serviceRetry = Runnable {
-        if (!appForeground && hasWorkToProtect()) startService()
+        if (hasWorkToProtect()) startService()
     }
     // Sends that must wait for (re)connect or for the running turn to end — a queue, not one
     // slot, so a second reply while still connecting can't clobber the first. The user bubble is
@@ -361,6 +361,13 @@ class ConnectionManager private constructor(context: Context) {
     // Observable (a snapshot map) so the chat lists can mark every chat with a turn
     // still running — see [runningElsewhere].
     private val activeRunIds = mutableStateMapOf<String, String>()
+
+    // Side-channel work the core reported running on a hidden session (the dev
+    // advisor's review of the turn that just ended, a tool-run label pass). Not a
+    // turn: no RunEnded ever fires for it, so it is the ONE thing `inFlight` cannot
+    // see — and a phone that released its hold at `onRunEnded` let the review be
+    // cancelled by a sleeping socket (gh#121). Map of kind -> count.
+    private val hiddenWork = mutableStateMapOf<String, Int>()
 
     /** True when [sessionId] has a turn running that is not the chat on screen: a turn
      *  this device started and then left, or one it adopted from another device. Read in
@@ -706,6 +713,12 @@ class ConnectionManager private constructor(context: Context) {
             if (notes.isEmpty()) return
             val marks = notes.joinToString(",") { it.severity }
             noteApp("app: advisor ${notes.size} notes [$marks] for $sessionId")
+        }
+        // Side-channel work that outlives the visible turn (the dev advisor's review):
+        // the core announces it so the process hold and wake lock stay held past
+        // `onRunEnded` (gh#121). Runs on main like every other state change.
+        override fun onHiddenWork(kind: String, count: Int) {
+            main.post { onCoreHiddenWork(kind, count) }
         }
         override fun onFile(event: uniffi.grouse_core.FileEvent) {
             // The core now stamps every file event with the requesting session, so
@@ -3039,8 +3052,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         lastMessageUsage.value = null   // stale stats from the previous turn shouldn't linger
         dispatch(text, images, files)
         // AFTER dispatch: that is what puts the turn in `inFlight` (or the prompt in the
-        // queue), which is the predicate. A visible process cannot be frozen, so no
-        // service is needed until the app is backgrounded (setForeground(false)).
+        // queue), which is the predicate. Armed now rather than at the background edge so
+        // a Recents swipe mid-turn cannot take an unprotected process (gh#121).
         syncService()
     }
 
@@ -3286,7 +3299,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             // otherwise wait out the rest of that sleep (see nudgeRoam).
             nudgeRoam("foreground")
             redialFallenRoamPeers()
-            syncService()   // visible: the process is foreground-priority, so no FGS
+            reconcileHiddenWork()   // a frozen process may have missed a hidden-work edge
+            syncService()   // a turn in flight keeps the hold even while visible (gh#121)
         } else {
             // The microphone and spoken replies must never outlive the visible app.
             main.post { if (voiceState.value != VoiceState.IDLE) stopVoice("background") }
@@ -3479,14 +3493,23 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      * service; an idle connection is not one (docs/NOTIFICATIONS.md).
      */
     private fun hasWorkToProtect(): Boolean =
-        inFlight.isNotEmpty() || pendingSends.any { it.sessionId != null }
+        inFlight.isNotEmpty() || pendingSends.any { it.sessionId != null } ||
+            hiddenWork.isNotEmpty()
 
     /**
      * The ONE rule for the foreground service, so no call site can leave it (and its
      * notification) up for a reason another site would disagree with.
+     *
+     * The hold is armed for the WHOLE duration of a turn, not only once the app goes to
+     * the background (gh#121): a swipe from Recents while the chat is on screen removes
+     * the task, and a process that had no foreground service is simply killed — the
+     * socket closes and goose cancels the turn. Starting it at send (or at a live-run
+     * adoption) means a Recents swipe finds a foreground service already protecting the
+     * process. It is still released the moment the work stops (turn end, queue drain,
+     * Stop): no idle hold, no permanent notification.
      */
     private fun syncService() {
-        if (!appForeground && hasWorkToProtect()) {
+        if (hasWorkToProtect()) {
             startService()
             return
         }
@@ -4619,6 +4642,35 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
 
+
+    /** The core's side-channel work count changed: hold (or release) the process for
+     *  it. It is NOT a turn — no RunEnded will come — so it holds its own wake-lock
+     *  owner and re-syncs the foreground service. */
+    private fun onCoreHiddenWork(kind: String, count: Int) {
+        noteApp("app: hiddenWork $kind=$count")
+        applyHiddenWork(kind, count)
+        syncService()
+    }
+
+    private fun applyHiddenWork(kind: String, count: Int) {
+        if (count > 0) {
+            hiddenWork[kind] = count
+            wake.acquire("<hidden>", "hidden", kind)
+        } else {
+            hiddenWork.remove(kind)
+            wake.release(wakeOwnerKey("hidden", "<hidden>", kind), "hidden-done", immediate = true)
+        }
+    }
+
+    /** A backgrounded phone may have missed a `on_hidden_work` edge (the process was
+     *  frozen while the review started or ended), so a foreground return asks the core
+     *  for the authoritative counts instead of trusting the last callback (gh#121). */
+    private fun reconcileHiddenWork() {
+        val current = runCatching { core.hiddenWork() }.getOrNull() ?: return
+        for (kind in hiddenWork.keys - current.keys) applyHiddenWork(kind, 0)
+        for ((kind, count) in current) if (count > 0) applyHiddenWork(kind, count)
+        syncService()
+    }
 
     private fun onCoreRunEnded(sessionId: String, stopReason: String) {
         noteCoreEvent()
