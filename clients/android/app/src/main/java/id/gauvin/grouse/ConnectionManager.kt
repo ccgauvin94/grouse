@@ -1821,6 +1821,7 @@ class ConnectionManager private constructor(context: Context) {
      *  THAT peer's goose and cannot be changed afterwards, so it is chosen here. */
     fun newRoamSession(name: String, mode: String? = null) {
         if (!permitted(AgentIntent.ROAM_SESSION)) return
+        beginNewRoamChat(name)
         if (mode == null || mode.isBlank()) {
             core.roamNewSession(name)
         } else {
@@ -1834,7 +1835,47 @@ class ConnectionManager private constructor(context: Context) {
      *  to $HOME otherwise); blank falls back to the config cwd. */
     fun newRoamSessionIn(name: String, cwd: String) {
         if (!permitted(AgentIntent.ROAM_SESSION)) return
+        beginNewRoamChat(name)
         core.roamNewSessionIn(name, cwd)
+    }
+
+    /** Leave the chat currently on screen BEFORE the peer answers `session/new`.
+     *
+     *  The main-wire `newSession()` does this synchronously (`open(resume = null)`), so a
+     *  new chat never inherits the old one's turn state. The roam path used to only fire
+     *  `roamNewSession*` and wait for `on_peer_new_session`: until the peer's round trip
+     *  landed, the previous chat stayed on screen with ITS `busy`/turn state — a busy chat
+     *  read "Queue message…" with a Stop button, and a send parked behind a turn that the
+     *  old chat no longer owned (gh#164). Reset the screen and turn routing here so the
+     *  composer starts idle on a blank chat; the new session id arrives via
+     *  `on_peer_new_session` → `openSession("roam:<label>:<id>")`.
+     *
+     *  `currentSession` goes null while waiting (a new chat has no id yet) — the same shape
+     *  `newSession()` uses for the main wire. */
+    /** The peer whose `session/new` is in flight for a new roam chat, or null. Set by
+     *  [beginNewRoamChat]; cleared by its answer (`on_peer_new_session`) or by the
+     *  peer's `alert:` on a failed create (gh#164). */
+    @Volatile private var newChatPendingPeer: String? = null
+
+    private fun beginNewRoamChat(peer: String) {
+        noteApp("app: newRoamSession $peer (was ${currentSession.value})")
+        newChatPendingPeer = peer
+        pendingOpenAssistant = false
+        pendingAssistantRename = false
+        launchQuiet = false
+        freshChatSeq.value += 1
+        shelveShownChat(null)
+        discardRepaint(); endOpenWait()
+        messages.clear(); lastSessionId = null; currentSession.value = null; config.value = emptyList()
+        voiceChatChanged()
+        resetContextUsage()
+        currentRoamPeer = peer
+        openFailed.value = null
+        // Empty composer AND the turn routing for "no session on screen": no stale
+        // busy/activeRunId from the chat we just left.
+        resetTurnRouting(null)
+        config.value = emptyList()
+        publishQueue(null)
     }
 
     /** The configured global working dir (prefills a roam cwd prompt). */
@@ -4758,6 +4799,22 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     private fun onRoamPeerStatus(label: String, st: String) {
         noteApp("app: roam $label status=$st")
         mirrorCoreLog()
+        if (st.startsWith("alert:")) {
+            // An advisory on a link that is still up — `command_failed` emits `ready`
+            // then `alert: <why>` when a `session/new` or `session/open` failed on a
+            // healthy peer (gh#164: a failed new-chat used to leave the old busy screen
+            // with no explanation). Do NOT overwrite the peer's `ready` with an alert
+            // text: it is not a lifecycle state and every `roamStatus == "ready"` gate
+            // would flip false. Show it once, keep the peer ready, and — if a new chat
+            // was in flight — put the screen back on a usable state.
+            backgroundNotice.value = st.removePrefix("alert:").trim()
+            if (newChatPendingPeer == label) {
+                newChatPendingPeer = null
+                openFailed.value = st.removePrefix("alert:").trim()
+                    .ifBlank { "Couldn't start a new chat on $label." }
+            }
+            return
+        }
         roamStatus[label] = st
         // A terminal event means the dial/pair settled; the timeout watchdog (if armed) is moot.
         // So is the core's supervised reconnect — the supervisor owns that retry window.
@@ -4858,7 +4915,27 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** A fresh chat was created on the peer (session/new reply). Open it,
      *  like tapping it in the drawer: the core has already routed to it. */
     private fun onPeerNewSession(label: String, sessionId: String) {
+        if (newChatPendingPeer == label) newChatPendingPeer = null
         openSession("roam:$label:$sessionId")
+        // A prompt typed while the peer was creating the chat carries sessionId == null
+        // (the screen had no id yet — `beginNewRoamChat` cleared it). Re-key it onto the
+        // new session and, when its wire can take it, send ONE (RunEnded drains the
+        // rest). Without this the bubble parks in the queue forever: the null key matches
+        // no `dequeueFor(sid)`.
+        val sid = currentSession.value
+        if (sid == "roam:$label:$sessionId" && pendingSends.any { it.sessionId == null }) {
+            bindOrphanSends(sid)
+            if (roamStatus[label] == "ready" && core.activeSessionId() == sid && !turnInFlight) {
+                dequeueFor(sid)?.let { p ->
+                    store.pendingPushSessionId = sid
+                    turnInFlight = true
+                    turnInFlightSession = sid
+                    inFlight.add(sid)
+                    busy.value = true
+                    sendPromptBlocks(p.text, p.images, p.files, expect = sid)
+                }
+            }
+        }
     }
 
     /** The running turn's run id (steer key), or null when no turn is live. */
