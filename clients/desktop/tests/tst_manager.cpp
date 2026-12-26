@@ -73,6 +73,8 @@ private slots:
     void gooseConfigInvokablesMaskSecretsWithoutCore();
     void supportedModelsStayScopedToCurrentProvider();
     void providerInventoryEmptyClearsAndMalformedKeeps();
+    void aNewChatAdoptsTheIdTheCoreAssigned();
+    void aTurnEndClearsTheLatchItWasArmedWith();
 };
 
 /**
@@ -1263,6 +1265,67 @@ void TstManager::providerInventoryEmptyClearsAndMalformedKeeps()
     QCOMPARE(mgr.peerProviderInventory(QStringLiteral("desk")).size(), 1);
     mgr.coreOnPeerProviders(QStringLiteral("desk"), QStringLiteral("[]"));
     QVERIFY(mgr.peerProviderInventory(QStringLiteral("desk")).isEmpty());
+}
+
+/** A new chat is created with an EMPTY current id (`newChatInMode` clears it), and
+ *  the core assigns the id in its `session/new` reply — delivered as
+ *  `on_session_opened`. Ignoring it because the ids did not match left the desktop
+ *  on "" for the life of the chat; a send then armed the turn latch with an empty
+ *  id, and the end of the turn (a real id) was dropped by the id check, so the
+ *  composer stayed on Stop / "Queue a message…" and every later send was queued
+ *  and never sent (gh#165). */
+void TstManager::aNewChatAdoptsTheIdTheCoreAssigned()
+{
+    Manager mgr;
+    mgr.newChat();
+    QCOMPARE(mgr.currentSessionId(), QString());
+    QCOMPARE(mgr.currentSessionTitle(), QStringLiteral("New Chat"));
+
+    QSignalSpy opened(&mgr, &Manager::currentSessionChanged);
+    mgr.coreOnSessionOpened(QStringLiteral("sess-new-1"));
+    QCOMPARE(mgr.currentSessionId(), QStringLiteral("sess-new-1"));
+    QVERIFY(opened.count() >= 1);
+
+    // An id that disagrees with the open chat is still another chat's open (a
+    // background bind, or a stale load), never this chat's answer.
+    mgr.coreOnSessionOpened(QStringLiteral("sess-other"));
+    QCOMPARE(mgr.currentSessionId(), QStringLiteral("sess-new-1"));
+
+    // A peer chat is opened by its full `roam:` id; a main-wire open cannot
+    // take it over.
+    mgr.openRoamSession(QStringLiteral("Phaethon"),
+                        QStringLiteral("roam:Phaethon:20260101_1"), QString());
+    mgr.coreOnSessionOpened(QStringLiteral("sess-main-should-not-win"));
+    QCOMPARE(mgr.currentSessionId(), QStringLiteral("roam:Phaethon:20260101_1"));
+}
+
+/** The turn latch must store the id the chat ends up with: a chat that was still
+ *  on "" when its first send armed the latch must still be released by the run end
+ *  for the id the core assigned meanwhile (gh#165). */
+void TstManager::aTurnEndClearsTheLatchItWasArmedWith()
+{
+    Manager mgr;
+    mgr.newChat();
+    QCOMPARE(mgr.currentSessionId(), QString());
+    // The send happened before the id arrived (the old desktop path): armed on "".
+    mgr.m_prompting = true;
+    mgr.m_promptingSessionId = QString();
+    // The core assigns the id; the chat adopts it.
+    mgr.coreOnSessionOpened(QStringLiteral("sess-new-2"));
+    QCOMPARE(mgr.currentSessionId(), QStringLiteral("sess-new-2"));
+
+    QSignalSpy prompting(&mgr, &Manager::promptingChanged);
+    mgr.coreOnRunEnded(QStringLiteral("sess-new-2"), QStringLiteral("end_turn"));
+    QCOMPARE(mgr.prompting(), false);
+    QVERIFY(prompting.count() >= 1);
+
+    // A background chat's end still leaves this chat's latch alone.
+    mgr.m_prompting = true;
+    mgr.m_promptingSessionId = QStringLiteral("sess-new-2");
+    mgr.coreOnRunEnded(QStringLiteral("sess-elsewhere"), QStringLiteral("end_turn"));
+    QCOMPARE(mgr.prompting(), true);
+    mgr.coreOnRunEnded(QStringLiteral("sess-new-2"), QStringLiteral("end_turn"));
+    QCOMPARE(mgr.prompting(), false);
 }
 
 QTEST_MAIN(TstManager)
