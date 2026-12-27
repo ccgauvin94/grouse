@@ -4,6 +4,17 @@ All notable changes to Grouse are recorded here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed — advisor notes no longer end mid-sentence
+
+- **Core:** the advisor prompt asked for up to six bullets with no length or completeness limit,
+  so a provider output cap sometimes cut the last bullet off mid-sentence, and `advisor::notes`
+  published the fragment verbatim ("`#121` is the only bug-labelled issue besides #58 that isn't
+  already fix..."). The prompt now asks for at most four short bullets (under 200 chars each),
+  each a complete sentence with terminal punctuation, and `advisor::notes` drops a trailing
+  truncated clause (while keeping earlier complete bullets and short terse notes).
+
 ## [0.4] - 2026-12-24
 
 ### Added — a chat running on another device shows as running in the lists (gh#62)

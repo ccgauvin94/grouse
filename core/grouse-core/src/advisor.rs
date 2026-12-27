@@ -109,9 +109,10 @@ You see exactly ONE turn: what the user asked, the tools the agent ran and what 
 returned, and what the agent told the user. You do not see the rest of the conversation, \
 and you must not assume anything from beyond it.
 
-Say what the turn got wrong or left undone, in at most six short bullets, most important \
-first. Tag EVERY bullet with its severity — `[blocker]`, `[concern]` or `[nit]` — and order \
-them by it:
+Say what the turn got wrong or left undone, in at most four short bullets (under 200 \
+characters each), most important first. Finish EVERY bullet as a complete sentence with \
+terminal punctuation — a cut-off sentence is not a note. Tag EVERY bullet with its severity \
+— `[blocker]`, `[concern]` or `[nit]` — and order them by it:
 - a defect: a logic error, a wrong condition, an off-by-one, an unhandled failure, a broken edit
 - a missed case: an input, state or platform the change does not handle; a caller left behind
 - a risk: a destructive or irreversible action, a secret, a path that should not be there
@@ -279,7 +280,8 @@ pub(crate) fn notes(reply: &str) -> Vec<Note> {
     // are dropped. A reply that used the shape and said nothing ("- Nothing to add") must stay
     // silent; the prose fallback below is for a reply that never used it.
     let mut saw_marker = false;
-    for raw in reply.lines() {
+    let lines: Vec<&str> = reply.lines().collect();
+    for (i, raw) in lines.iter().enumerate() {
         let line = raw.trim();
         // Bullets arrive as "- x", "* x", "1. x" or plain lines; the marker carries no
         // meaning once the review is prose, so strip it.
@@ -294,6 +296,13 @@ pub(crate) fn notes(reply: &str) -> Vec<Note> {
         if text.is_empty() || content_free(&text) {
             continue;
         }
+        // A provider output cap can cut the model off mid-bullet, leaving a fragment that
+        // ends mid-sentence. Do not publish that last line; earlier complete bullets are kept.
+        // Only drop it when it looks like a truncation (no terminal punctuation AND ends in
+        // the middle of a clause), so a deliberate unpunctuated bullet still survives.
+        if i + 1 == lines.len() && looks_truncated(&text) {
+            continue;
+        }
         let key = fingerprint(&text);
         if seen.contains(&key) {
             continue;
@@ -305,16 +314,38 @@ pub(crate) fn notes(reply: &str) -> Vec<Note> {
         }
     }
     // A model that answered in one paragraph and used no markers still reviewed the turn;
-    // drop it only if it is an acknowledgement. Silence is the model's call, not the
-    // formatter's.
+    // drop it only if it is an acknowledgement or an incomplete sentence.
     if out.is_empty() && !saw_marker {
         let whole = reply.trim();
         let (severity, text) = split_severity(whole);
-        if !text.is_empty() && !content_free(&text) {
+        if !text.is_empty() && !content_free(&text) && !looks_truncated(&text) {
             out.push(Note { severity, text });
         }
     }
     out
+}
+
+/// Whether a note looks like a provider-cut fragment rather than an intentional terse
+/// bullet. Terminal punctuation, a closing code fence, or an ellipsis means the model
+/// finished; otherwise a trailing clause that ends in a mid-word or mid-clause cut
+/// (no punctuation, no closing quote/fence, not short) is a truncation.
+fn looks_truncated(text: &str) -> bool {
+    let trimmed = text.trim_end();
+    if trimmed.is_empty()
+        || trimmed.ends_with(['.', '!', '?', ')', ']', ':', '`', '"', '\''])
+        || trimmed.ends_with("...")
+        || trimmed.ends_with('…')
+    {
+        return false;
+    }
+    // A short unpunctuated fragment ("rename `x`") is normal terse advice; a longer
+    // clause with no ending is what a hard output cap leaves behind.
+    trimmed.chars().count() > 60
+        || (trimmed.chars().count() > 30
+            && trimmed
+                .split_whitespace()
+                .last()
+                .is_some_and(|w| !w.ends_with(['`', '"', '\'', ')', ']'])))
 }
 
 /// A leading `[concern]` / `concern:` / `[P1]`-free tag and the rest of the line.
@@ -599,6 +630,7 @@ mod tests {
         );
         assert!(p.contains("exactly ONE turn"));
         assert!(p.contains("nothing material"));
+        assert!(p.contains("complete sentence"), "a cut-off note must not be published");
     }
 
     #[test]
@@ -630,6 +662,18 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_off_bullet_is_dropped_while_complete_ones_are_kept() {
+        let reply = "- [concern] `#121` is the only bug-labelled issue besides #58 that isn't already fix";
+        assert!(notes(reply).is_empty(), "do not publish a half-sentence");
+        let reply = "- [concern] the retry is capped at five attempts.\n- [nit] the guard is gone and the latch is never cleared";
+        assert_eq!(notes(reply).len(), 1, "the cut-off last bullet is dropped");
+        let reply = "- [concern] the retry is capped at five attempts.\n- [nit] rename `x`.";
+        let got = notes(reply);
+        assert_eq!(got.len(), 2, "complete bullets survive");
+        assert_eq!(got[0].text, "the retry is capped at five attempts.");
+    }
+
+    #[test]
     fn a_prose_answer_is_kept_rather_than_discarded_for_its_shape() {
         // The prompt asks for bullets; a model that ignored that and wrote a sentence still
         // reviewed the turn, and dropping it would read as "nothing material".
@@ -646,9 +690,9 @@ mod tests {
         assert!(notes("  No issues found.  ").is_empty());
         assert!(notes("- Nothing to add\n* Looks good to me.").is_empty());
         // A real note beside a padded one keeps only the real one.
-        let kept = notes("LGTM\n- `a.rs`: the retry loop cannot terminate on 5xx\n");
+        let kept = notes("LGTM\n- `a.rs`: the retry loop cannot terminate on 5xx.\n");
         assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].text, "`a.rs`: the retry loop cannot terminate on 5xx");
+        assert_eq!(kept[0].text, "`a.rs`: the retry loop cannot terminate on 5xx.");
         assert_eq!(kept[0].severity, Severity::Concern);
     }
 
