@@ -32,11 +32,10 @@ const ARGS_CHARS: usize = 700;
 /// lines, so it is capped rather than trusted.
 const OUTPUT_CHARS: usize = 500;
 
-/// How much of the agent's own reply to show. A reply longer than this gets clipped with a
-/// marker, and the reviewer is told it can read the full message from the working directory
-/// if the cut hides the point — so a long answer never produces a note about a sentence the
-/// advisor never saw.
-const REPLY_CHARS: usize = 4_000;
+/// How much of a mid-turn user steer to show. Steers are short by nature; the cap is only
+/// insurance against a pasted log. The user's original ask and the agent's reply are NEVER
+/// clipped — the advisor's entire job is to see the whole message (gh#? "ends mid-sentence").
+const STEER_CHARS: usize = 8_000;
 
 /// How much of a project/operator review-priorities document to carry. Enough for a page of
 /// rules; past that the request is mostly policy and the turn stops being the subject.
@@ -108,10 +107,10 @@ you have no authority: the agent cannot see this, nothing you write is executed,
 user reads it as a second opinion on the turn that just ended.
 
 You see exactly ONE turn: what the user asked, the tools the agent ran and what they \
-returned, and what the agent told the user. You do not see the rest of the conversation, \
-and you must not assume anything from beyond it. Long asks, arguments, results and replies \
-are clipped with `…`; where a cut hides the point, read the file or command named in the turn \
-before writing a note, rather than guessing at text you cannot see.
+returned, and what the agent told the user, IN FULL. You do not see the rest of the \
+conversation, and you must not assume anything from beyond it. Individual tool arguments \
+and results are clipped with `…`; where a cut hides the point, read the file or command \
+named in the turn before writing a note, rather than guessing at text you cannot see.
 
 Say what the turn got wrong or left undone, in at most six short bullets, most important \
 first. Tag EVERY bullet with its severity — `[blocker]`, `[concern]` or `[nit]` — and order \
@@ -186,7 +185,7 @@ this project's review priorities. Say nothing if there is none.\n",
         // heading the model has to interpret.
         s.push_str("(not available for this turn)\n");
     } else {
-        s.push_str(&clip(ask.trim(), 1200));
+        s.push_str(ask.trim());
         s.push('\n');
     }
     // A message the user added WHILE the turn ran (a steer, or one typed into the queue) is part
@@ -194,7 +193,7 @@ this project's review priorities. Say nothing if there is none.\n",
     // without it measures the work against a request that changed under it.
     if !steers.trim().is_empty() {
         s.push_str("\n## What the user added while this turn was running\n");
-        s.push_str(&clip(steers.trim(), REPLY_CHARS));
+        s.push_str(&clip(steers.trim(), STEER_CHARS));
         s.push('\n');
     }
     s.push_str("\n## What the agent ran\n");
@@ -229,15 +228,8 @@ this project's review priorities. Say nothing if there is none.\n",
         // saying so is better than an empty heading the model has to interpret.
         s.push_str("(the turn produced no reply text)\n");
     } else {
-        let clipped = clip(reply.trim(), REPLY_CHARS);
-        s.push_str(&clipped);
+        s.push_str(reply.trim());
         s.push('\n');
-        if clipped.ends_with('…') {
-            s.push_str(
-                "(The reply was clipped for length. If a claim beyond the cut matters, read the \
-turn's message in the session before writing a note — do not guess about what it said.)\n",
-            );
-        }
     }
     s
 }
@@ -601,12 +593,16 @@ mod tests {
     }
 
     #[test]
-    fn a_clipped_reply_tells_the_reviewer_the_cut_is_not_the_whole_message() {
-        let long = "the answer said something important. ".repeat(200);
-        let p = prompt("go", &long, &[], "", "", "");
-        assert!(p.contains("…"), "the reply is visibly clipped");
-        assert!(p.contains("clipped for length"), "the cut is named");
-        assert!(p.contains("do not guess"), "the reviewer is told not to invent text");
+    fn a_long_ask_and_reply_are_shown_in_full() {
+        let ask = "please check this. ".repeat(400);
+        let reply = "the agent said something important at the end. ".repeat(400);
+        let p = prompt(&ask, &reply, &[], "", "", "");
+        assert!(
+            p.contains("the agent said something important at the end."),
+            "the reply is never clipped"
+        );
+        assert!(p.contains(ask.trim()), "the ask is never clipped");
+        assert!(!p.contains("clipped for length"), "nothing to warn about");
     }
 
     #[test]
