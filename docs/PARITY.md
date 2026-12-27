@@ -255,7 +255,6 @@ excluded = 36
 | `ui.chat-raw-output-copy` | excluded: tool output renders as plain Text with no copy gesture — the phone's SelectionContainer covers bubble markdown and the catalog, not a tool call's output | yes: ui/ChatPage.qml#Copy output+ui/ChatPage.qml#Copy this error |
 | `ui.model-picker` | yes: SettingsScreens.kt#internal fun ModelSheet | yes: ui/ModelPickerDialog.qml#function providerName+ui/ChatPage.qml#modelPicker |
 | `ui.recipe-model-picker` | yes: RecipeScreens.kt#private fun RecipeModelSheet | yes: ui/RecipesDialog.qml#function modelChoicesFor |
-| `ui.composer-presets` | yes: ChatComposer.kt#showPresets | yes: ui/PresetsDialog.qml#Mgr.runRecipe |
 | `ui.advisor-model-picker` | yes: SettingsScreens.kt#internal fun AdvisorModelSheet | yes: ui/AdvisorModelDialog.qml#function usableProviders+ui/SettingsDialog.qml#advisorModelDialog |
 | `ui.advisor-model-endpoint` | yes: RoamScreens.kt#peer = label | yes: ui/main.qml#peerAdvisorDialog.openFor |
 | `ui.new-chat-kind-toggle` | yes: Drawer.kt#var devMode by remember | yes: ui/main.qml#root.newChatDevMode |

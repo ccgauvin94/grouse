@@ -15,6 +15,7 @@
 // holds the row the reader was on.
 #include <QtTest>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QJSValue>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -458,6 +459,7 @@ private slots:
     void contentAboveKeepsViewportSteady();
     void prependWhileAwayHoldsRow();
     void returningToChatRestoresAnchor();
+    void composerOmitsPresetsAndTopLevelRoamPins();
     void roamCardDialogScopesToEndpoint();
 };
 
@@ -748,13 +750,35 @@ void TstChatPage::returningToChatRestoresAnchor()
                             .arg(stub.marks().join(QStringLiteral(" | ")))));
 }
 
+void TstChatPage::composerOmitsPresetsAndTopLevelRoamPins()
+{
+    ChatMgrStub stub;
+    QQuickView view;
+    QVERIFY(setupView(view, stub));
+    QObject *page = view.rootObject();
+
+    QFile qml(QStringLiteral(GROUSE_UI_DIR) + QStringLiteral("/ChatPage.qml"));
+    QVERIFY(qml.open(QIODevice::ReadOnly));
+    const QString source = QString::fromUtf8(qml.readAll());
+    QVERIFY(!source.contains(QStringLiteral("id: pinsPill")));
+    QVERIFY(!source.contains(QStringLiteral("id: presetsButton")));
+    QVERIFY(!source.contains(QStringLiteral("PresetsDialog")));
+    // The rest of the header and the per-endpoint pin recovery path stay put.
+    QVERIFY(source.contains(QStringLiteral("id: toolsPill")));
+    QVERIFY(source.contains(QStringLiteral("id: artifactsPill")));
+    QVERIFY(source.contains(QStringLiteral("function openRoamPins(peer)")));
+    QVERIFY(page->findChild<QObject *>(QStringLiteral("roamPinDialog")));
+    QVERIFY(QMetaObject::invokeMethod(page, "openRoamPins",
+                                      Q_ARG(QVariant, QVariant(QStringLiteral("Phaethon")))));
+}
+
 QTEST_MAIN(TstChatPage)
 #include "tst_chatpage.moc"
 
 /*
- * The Roam row's "Roam card…" entry opens the pin dialog scoped to THAT peer;
- * the header's "Roam pins" button still opens the all-peers list. Clearing the
- * filter must not leave the previous endpoint's row on screen.
+ * The Roam row's "Roam card…" entry opens the pin dialog scoped to THAT peer.
+ * The no-argument form still opens the complete list for existing callers; clearing
+ * the filter must not leave the previous endpoint's row on screen.
  */
 void TstChatPage::roamCardDialogScopesToEndpoint()
 {

@@ -72,11 +72,6 @@ final class UnstableListener: GrouseUnstableListener, @unchecked Sendable {
         onMain { $0.handleProjectsJSON(projects) }
     }
 
-    /// The server's saved recipes, raw JSON (`recipes/list`) — composer presets.
-    func onRecipes(recipes: String) {
-        onMain { $0.handleRecipes(recipes) }
-    }
-
     /// The server's context breakdown, raw JSON, for one session.
     func onContextReport(sessionId: String, report: String) {
         onMain { $0.handleContextReport(sessionId: sessionId, json: report) }

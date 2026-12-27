@@ -4,6 +4,16 @@ All notable changes to Grouse are recorded here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Removed
+
+- **Composer Presets (gh#167):** the duplicate recipe-list entry points are gone from
+  Android, desktop and macOS. Recipes, their existing dialogs and recipe slash commands
+  remain unchanged.
+- **Desktop top-bar Roam pins (gh#166):** the header pill is gone. The per-endpoint
+  **Roam card…** menu, pin dialogs, changed-card recovery and core enforcement remain.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added — one versioned Grouse ↔ grouse-tools contract

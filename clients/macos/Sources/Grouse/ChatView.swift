@@ -332,7 +332,6 @@ struct ComposerView: View {
     let onSend: () -> Void
     @FocusState private var focused: Bool
     @State private var pasteMonitor = PasteMonitor()
-    @State private var showingPresets = false
 
     /// The slash commands that match what is typed after `/` (recipe commands and the
     /// local `/advisor` arrive through `bridge.commands` as full records — gh#125).
@@ -421,26 +420,6 @@ struct ComposerView: View {
                     .buttonStyle(ComposerChipStyle())
                     .font(.callout)
                     .frame(maxWidth: 360, alignment: .leading)
-
-                Button {
-                    bridge.refreshRecipes()
-                    showingPresets = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "bookmark")
-                            .foregroundStyle(.secondary)
-                        Text("Presets")
-                    }
-                }
-                .buttonStyle(ComposerChipStyle())
-                .font(.callout)
-                .help("Start a saved recipe preset from the composer")
-                .sheet(isPresented: $showingPresets) {
-                    PresetsSheet { id in
-                        showingPresets = false
-                        bridge.startRecipe(id)
-                    }
-                }
 
                 Spacer(minLength: 8)
 

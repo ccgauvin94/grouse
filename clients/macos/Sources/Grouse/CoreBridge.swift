@@ -104,10 +104,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
 
     @Published var commands: [SlashCommand] = []
 
-    /// The server's saved recipes, offered as composer presets (gh#124). Loaded from the
-    /// unstable `recipes/list` whenever a wire becomes ready (and when the sheet opens).
-    @Published var recipes: [RecipePreset] = []
-
     // Dev advisor (Settings → Dev, global like the other clients)
     @Published var advisorEnabled = UserDefaults.standard.bool(forKey: "advisor") {
         didSet {
@@ -842,7 +838,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
             // Unstable intents can block inside the core: never on the main thread
             // (calling providersList here froze the app before the first chat opened).
             if let unstable { coreQueue.async { unstable.providersList() } }
-            refreshRecipes()
             refreshProjects()
             if let core { configStore.apply(core.config()) }
             openLaunchSessionIfRequested()
@@ -1126,31 +1121,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         commands = list
     }
 
-    /// Ask the server for its saved recipes (composer presets). Unstable intents can
-    /// block inside the core, so they go on the core queue — never the main thread.
-    func refreshRecipes() {
-        guard let unstable else { return }
-        coreQueue.async { unstable.recipesList() }
-    }
-
-    func handleRecipes(_ json: String) {
-        recipes = RecipePreset.parse(json)
-    }
-
-    /// Start a saved recipe as a NEW chat (`newSessionWithMode` with its id): goose mints
-    /// the recipe session, and any parameters arrive as the usual recipe-params form.
-    func startRecipe(_ id: String) {
-        guard !id.isEmpty else { return }
-        pendingProjectFiling = nil
-        showingMyDay = false
-        openAttempt = nil
-        chat.reset()
-        currentSessionId = ""
-        prompting = false
-        advisorReport = nil
-        core?.newSessionWithMode(recipeId: id, projectId: nil, mode: nil)
-    }
-
     func handleProjects(_ list: [ProjectSummary]) {
         projects = list
     }
@@ -1159,27 +1129,6 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
         guard sessionId == currentSessionId, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return }
         advisorReport = AdvisorReport(sessionId: sessionId, text: text)
-    }
-}
-
-/// One saved recipe, as the composer's presets list needs it (gh#124). The wire shape is
-/// `[{ id, recipe: { title, description, … } }]` (the unstable `recipes/list` payload).
-struct RecipePreset: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let description: String
-
-    static func parse(_ json: String) -> [RecipePreset] {
-        guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data),
-              let rows = obj as? [[String: Any]] else { return [] }
-        return rows.compactMap { row in
-            guard let id = row["id"] as? String, !id.isEmpty,
-                  let recipe = row["recipe"] as? [String: Any] else { return nil }
-            let title = (recipe["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "(untitled)"
-            let description = recipe["description"] as? String ?? ""
-            return RecipePreset(id: id, title: title, description: description)
-        }
     }
 }
 

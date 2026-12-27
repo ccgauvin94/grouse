@@ -40,9 +40,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -90,7 +87,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.width
@@ -148,33 +144,6 @@ internal fun ChatComposer(
     // The same snapshot list the parent hands to cm.send: the cards below are the drafts
     // about to go out, so they must read the list, not a copy of it.
     val attachments = cm.draftAttachments
-    // Composer presets (gh#124): the server's saved recipes offered as one-tap starts.
-    var showPresets by remember { mutableStateOf(false) }
-    if (showPresets) {
-        AlertDialog(
-            onDismissRequest = { showPresets = false },
-            title = { Text("Presets") },
-            text = {
-                if (cm.recipes.value.isEmpty()) Text("No recipe presets on the server yet — save one in Recipes.")
-                else Column(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                    LazyColumn(Modifier.fillMaxWidth()) {
-                        items(cm.recipes.value, key = { it.id }) { r ->
-                            Column(Modifier.fillMaxWidth().clickable {
-                                showPresets = false
-                                cm.runRecipe(r.id)
-                            }.padding(vertical = 8.dp)) {
-                                Text(r.title.ifBlank { r.id }, style = MaterialTheme.typography.bodyMedium)
-                                if (r.description.isNotBlank())
-                                    Text(r.description, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.outline)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPresets = false }) { Text("Close") } },
-        )
-    }
                 // Slash-command autocomplete (goose's available commands).
                 val slash = input.startsWith("/") && !input.contains(' ')
                 if (slash) {
@@ -368,17 +337,6 @@ internal fun ChatComposer(
                             ModelPill(modelOpt, cm.knownModels.value, cm::setOption,
                                 onOpenSheet = { onShowModelSheet() },
                                 modifier = Modifier.weight(1f, fill = false))
-                            if (cm.recipes.value.isNotEmpty()) {
-                                Spacer(Modifier.width(6.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.clickable { showPresets = true },
-                                ) {
-                                    Text("Presets", modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                        style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
                             Spacer(Modifier.weight(1f))
                             // Conversation mode: one tap in, one tap out. A plain Box, not a
                             // Button — a Button's own clickable consumes the press (and a

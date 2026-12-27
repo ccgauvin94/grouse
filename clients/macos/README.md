@@ -113,8 +113,7 @@ that makes it pleasant:
   streaming and rendered once the turn ends
 - **composer**: Return sends, ⌥↩ starts a new line. Under the text: attach (📎, or drop
   files on the box; uploaded through the core's `sendPromptWithPaths`), the model picker,
-  **Presets** (the server's saved recipes as one-tap starts, gh#124), the
-  context ring, and one round button that is Send, or Stop while a reply runs and
+  the context ring, and one round button that is Send, or Stop while a reply runs and
   nothing is typed (⌘. also stops)
 - **slash commands** (gh#125): typing `/` suggests what the server announced — name,
   input hint and description, recipe commands included — plus the local `/advisor` while
