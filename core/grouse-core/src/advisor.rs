@@ -601,7 +601,7 @@ mod tests {
             p.contains("the agent said something important at the end."),
             "the reply is never clipped"
         );
-        assert!(p.contains(&ask.trim()), "the ask is never clipped");
+        assert!(p.contains(ask.trim()), "the ask is never clipped");
         assert!(!p.contains("clipped for length"), "nothing to warn about");
     }
 
