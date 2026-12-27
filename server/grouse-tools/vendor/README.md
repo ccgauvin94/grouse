@@ -9,4 +9,7 @@ refresh them, and `tests/test_contract.py` fails if the tool lists drift from th
 the implementations move into this repo, delete this note and the script's copy step.
 
 The copies here are scrubbed for publication: upstream comments name the host they were
-written on. A re-sync restores those comments, so re-scrub before committing.
+written on. A re-sync restores those comments, so re-scrub before committing. Compatibility
+fixes must keep `tests/test_notify_compat.py` green: in particular, the notifier's optional
+`grouse-card` argument and the `GOOSE_SESSIONS_DB` overrides are live deployment requirements,
+not host-specific defaults to discard on the next sync.

@@ -12,6 +12,9 @@ ENV PYTHONPATH=/opt/grouse-tools/src:/opt/grouse-tools/vendor \
     PYTHONUNBUFFERED=1 \
     GROUSE_TOOLS_HTTP_PORT=8770
 
-USER 65532:65532
+# The supplied Quadlet uses UserNS=keep-id:uid=1000,gid=1000. UID 1000 is still
+# unprivileged inside the container, but maps to the host user who owns the attachment
+# and session mounts. An arbitrary UID maps to a subuid and cannot write those directories.
+USER 1000:1000
 EXPOSE 8770
 ENTRYPOINT ["python3", "/opt/grouse-tools/run_http.py"]

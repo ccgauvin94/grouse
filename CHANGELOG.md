@@ -30,6 +30,17 @@ All notable changes to Grouse are recorded here. The format is based on
   installation and migration rules; `server/grouse-tools/docs/TOOLS.md` records the complete
   client-required inventory and argument shapes.
 
+### Fixed — the consolidated server preserves live cards and writable mounts
+
+- **Notifier compatibility:** the vendored snapshot had fallen behind the live server and dropped
+  `notify`'s optional `card` argument and canonical `grouse-card` relay. Both are restored, with
+  the push remaining plain text and regression tests for the wire form, limits and dispatch.
+  Compaction verification continues to honor `GOOSE_SESSIONS_DB` rather than a host-specific path.
+- **Container mounts:** the HTTP image now runs as UID 1000, which is unprivileged in the container
+  but maps to the host user under the supplied Quadlet's `UserNS=keep-id:uid=1000,gid=1000`.
+  The previous arbitrary UID mapped to a subuid and could not write the existing attachment or
+  session directories. CI now proves a real host-mounted write as well as the HTTP smoke.
+
 ### Fixed — the advisor sees the full message before judging a turn
 
 - **Core:** the advisor prompt clipped the user's ask at 1,200 characters and the agent's reply

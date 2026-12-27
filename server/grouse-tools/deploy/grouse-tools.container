@@ -22,7 +22,7 @@ EnvironmentFile=%h/grouse-tools.env
 Volume=%h/grouse-tools/data:/data
 DropCapability=all
 NoNewPrivileges=true
-UserNS=keep-id
+UserNS=keep-id:uid=1000,gid=1000
 
 [Service]
 Restart=on-failure
