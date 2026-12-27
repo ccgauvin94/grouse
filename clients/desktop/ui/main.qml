@@ -1018,7 +1018,7 @@ Controls.ApplicationWindow {
                         text: qsTr("Assistant")
                         icon.name: "view-calendar-day"
                         Layout.fillWidth: true
-                        visible: Mgr.features && Mgr.assistantStack
+                        visible: Mgr.features && Mgr.grouseTools && Mgr.assistantStack
                         // The Assistant chat with its board pinned above; the full list
                         // is the board's "All".
                         onClicked: Mgr.openAssistant()
@@ -1334,6 +1334,11 @@ Controls.ApplicationWindow {
         onOpenGlobalTools: globalExtensionsDialog.open()
         onOpenTurnLog: if (Mgr.debugTools) turnLogDialog.open()
         onOpenGooseConfig: gooseConfigDialog.open()
+        onOpenGrouseToolsInstall: grouseToolsInstallDialog.open()
+    }
+
+    GrouseToolsInstallDialog {
+        id: grouseToolsInstallDialog
     }
 
     SkillsDialog {

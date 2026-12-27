@@ -99,6 +99,7 @@ class Manager : public QObject
     // have. Off is a plain goose client, and the CORE enforces it; the QML only hides the
     // entry points. Sub-switch: the assistant stack (My Day, threads, the Assistant chat).
     Q_PROPERTY(bool features READ features WRITE setFeatures NOTIFY settingsChanged)
+    Q_PROPERTY(bool grouseTools READ grouseTools WRITE setGrouseTools NOTIFY settingsChanged)
     Q_PROPERTY(bool assistantStack READ assistantStack WRITE setAssistantStack NOTIFY settingsChanged)
     Q_PROPERTY(bool advisor READ advisor WRITE setAdvisor NOTIFY settingsChanged)
     /// Reviews held for the CURRENT chat, newest first: [{text, anchor, at}]. A REVIEW is
@@ -247,9 +248,11 @@ public:
     QStringList configuredProviders() const { return m_configuredProviders; }
     bool runSummaries() const;
     bool features() const;
+    bool grouseTools() const;
     bool assistantStack() const;
     bool advisor() const;
     void setFeatures(bool v);
+    void setGrouseTools(bool v);
     void setAssistantStack(bool v);
     void setAdvisor(bool v);
 
@@ -277,7 +280,9 @@ public:
      *  an OFF setting has to reach it explicitly). */
     void syncRunSummariesToCore();
     void syncFeaturesToCore();
+    void syncGrouseToolsToCore();
     void syncAssistantStackToCore();
+    Q_INVOKABLE void installGrouseToolsStdio();
     void syncAdvisorToCore();
     /** The ACP endpoint URL the configured host/port/key map to ("wss://host:port/acp"). */
     QString wsUrl() const;

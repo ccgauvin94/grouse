@@ -22,36 +22,13 @@
 
 use serde_json::{json, Value};
 
-/// The extension the task tools live on, as `name_to_key` spells it.
-///
-/// Measured against the live server: a session advertises
-/// `assistantstate__state_items`, i.e. goose's key for the config entry strips
-/// the punctuation out of the name — the config key is `assistant-state` and the
-/// tool prefix is `assistantstate`. The `extensionName` argument is normalised by
-/// the same function, so the display name works there; the TOOL name is compared
-/// verbatim, so it needs the key.
-pub(crate) const EXTENSION: &str = "Assistant State";
-
-/// The extension KEY, which is what prefixes every tool name.
-pub(crate) const EXTENSION_KEY: &str = "assistantstate";
-
-/// The notifier, which owns the relay into a session's transcript. Only
-/// `thread_note` is exposed on it globally (see the `notify` block in config.yaml).
-pub(crate) const NOTE_EXTENSION: &str = "Notify";
-pub(crate) const NOTE_EXTENSION_KEY: &str = "notify";
-
 /// `_goose/unstable/tools/call` params for one tool on `wire`.
 ///
 /// `extensionName` is REQUIRED by the server's `GooseToolCallRequest` and it is
 /// what scopes the lookup (`list_tools(session, Some(extension))`); the older
 /// two-argument shape in this shim omitted it and could never have worked.
 pub(crate) fn tool_params(wire: &str, tool: &str, arguments: Value) -> Value {
-    json!({
-        "sessionId": wire,
-        "extensionName": EXTENSION,
-        "name": format!("{EXTENSION_KEY}__{tool}"),
-        "arguments": arguments,
-    })
+    crate::grouse_tools::params(wire, crate::grouse_tools::ToolGroup::State, tool, arguments)
 }
 
 /// The open list: `open` plus `snoozed`, because a snoozed item is still open —
@@ -486,7 +463,7 @@ fn header_note(label: &str, count: usize, shown: usize) -> ContextNote {
         text: format!(
             "Thread {label}: this chat is that area's own conversation. {held}What it holds \
              follows, with the detail behind each row. Everything under the label — evidence, \
-             provenance and state — is `assistantstate__state_items(thread=\"{label}\")`, and \
+             provenance and state — is `grouse-tools__state_items(thread=\"{label}\")`, and \
              `state_item(<id>)` returns one row in full."
         ),
     }
@@ -559,7 +536,7 @@ fn row_note(row: &Value, kind: &str, id: &str, title: &str) -> String {
     text
 }
 
-/// `notify__thread_note` — append one line into a thread's own conversation.
+/// `grouse-tools__thread_note` — append one line into a thread's own conversation.
 ///
 /// The CORE uses it for exactly one thing: a thread chat's context notes. It must never
 /// write into `sessions.db` itself, and this is the one path that already knows how.
@@ -612,12 +589,12 @@ pub(crate) fn thread_prompt_params(session_id: &str, text: &str) -> Value {
 }
 
 pub(crate) fn note_params(wire: &str, label: &str, text: &str, key: &str) -> Value {
-    json!({
-        "sessionId": wire,
-        "extensionName": NOTE_EXTENSION,
-        "name": format!("{NOTE_EXTENSION_KEY}__thread_note"),
-        "arguments": { "thread": label, "text": text, "key": key },
-    })
+    crate::grouse_tools::params(
+        wire,
+        crate::grouse_tools::ToolGroup::Notify,
+        "thread_note",
+        json!({ "thread": label, "text": text, "key": key }),
+    )
 }
 
 /// The conversation label of one board item's own chat (an ISSUE chat).
@@ -957,78 +934,33 @@ fn has_blank(body: &str) -> bool {
     false
 }
 
-/// The one action a Send tap may run: assistant-state's `state_prepared(send)` answers
-/// with it, and the core runs nothing else. The allow-list is here, in the client, so a
-/// server answer naming any other tool is refused rather than executed.
-pub(crate) const SEND_EXTENSION: &str = "nextcloud";
-pub(crate) const SEND_TOOL: &str = "nextcloud__nc_mail_send_message";
-
-/// The arguments the mail send tool may receive from a tap. Anything else (`bcc`,
-/// attachments, a future field) is refused rather than passed through.
-const SEND_ARGUMENTS: [&str; 7] = ["account_id", "to", "cc", "subject", "body", "is_html", "references"];
-
-/// The addresses in one of the tool's recipient arguments (a JSON-array string of
-/// `{label, email}`), joined as the card shows them.
-fn recipients(arg: Option<&Value>) -> Result<String, String> {
-    let Some(raw) = arg else { return Ok(String::new()) };
-    let list: Value = raw
-        .as_str()
-        .and_then(|s| serde_json::from_str(s).ok())
-        .ok_or_else(|| "the recipient list was not readable".to_string())?;
-    let emails: Vec<&str> = list
-        .as_array()
-        .ok_or_else(|| "the recipient list was not a list".to_string())?
-        .iter()
-        .map(|r| r.get("email").and_then(Value::as_str).unwrap_or(""))
-        .collect();
-    if emails.iter().any(|e| e.is_empty()) {
-        return Err("a recipient had no address".to_string());
-    }
-    Ok(emails.join(", "))
+/// The only client-supplied values in a prepared send: the exact prepared version and
+/// the envelope the confirmation showed. grouse-tools revalidates the action, recipients,
+/// and outcome server-side; the client never sees or executes a Nextcloud tool call.
+pub(crate) fn prepared_send_params(
+    wire: &str,
+    id: &str,
+    content: &str,
+    to: &str,
+    cc: &str,
+) -> Value {
+    tool_params(
+        wire,
+        crate::grouse_tools::PREPARED_SEND_TOOL,
+        json!({ "id": id, "content": content, "to": to, "cc": cc }),
+    )
 }
 
-/// `_goose/unstable/tools/call` params for the action in a `state_prepared(send)` reply,
-/// or why it will not be run.
-///
-/// Bound to what he confirmed: the action's To and Cc must be exactly the `to` and `cc`
-/// the confirmation showed, and only the known arguments may be present.
-pub(crate) fn send_call_params(wire: &str, reply: &str, to: &str, cc: &str) -> Result<Value, String> {
-    let parsed: Value = serde_json::from_str(reply).map_err(|_| "the server's answer was not JSON".to_string())?;
-    let action = parsed.get("action").ok_or_else(|| "the server returned no send action".to_string())?;
-    let extension = action.get("extensionName").and_then(Value::as_str).unwrap_or("");
-    let name = action.get("name").and_then(Value::as_str).unwrap_or("");
-    if extension != SEND_EXTENSION || name != SEND_TOOL {
-        return Err(format!("refusing to run {name:?}: only the mail send tool may run from a tap"));
-    }
-    let arguments = action
-        .get("arguments")
-        .and_then(Value::as_object)
-        .ok_or_else(|| "the send action had no arguments".to_string())?;
-    if let Some(extra) = arguments.keys().find(|k| !SEND_ARGUMENTS.contains(&k.as_str())) {
-        return Err(format!("refusing to send: unexpected argument {extra:?}"));
-    }
-    if recipients(arguments.get("to"))? != to || recipients(arguments.get("cc"))? != cc {
-        return Err("refusing to send: the recipients are not the ones you confirmed".to_string());
-    }
-    if to.is_empty() {
-        return Err("refusing to send: no recipient".to_string());
-    }
-    Ok(json!({
-        "sessionId": wire,
-        "extensionName": SEND_EXTENSION,
-        "name": SEND_TOOL,
-        "arguments": arguments,
-    }))
-}
-
-/// The client's report on a send it ran: `sent`, or `send_failed` with the error.
-pub(crate) fn send_report_params(wire: &str, id: &str, content: &str, error: Option<&str>) -> Value {
-    let mut args = json!({ "id": id, "content": content, "verdict": "sent" });
-    if let Some(e) = error {
-        args["verdict"] = json!("send_failed");
-        args["error"] = json!(e.chars().take(300).collect::<String>());
-    }
-    tool_params(wire, "state_prepared", args)
+/// The identity handshake required before any versioned capability. Contract version 1
+/// introduced prepared send; an older server fails closed rather than using the retired
+/// direct-Nextcloud path.
+pub(crate) fn info_params(wire: &str) -> Value {
+    crate::grouse_tools::params(
+        wire,
+        crate::grouse_tools::ToolGroup::Identity,
+        crate::grouse_tools::INFO_TOOL,
+        json!({}),
+    )
 }
 
 /// `thread` is a LABEL on the server since schema v3 (2026-10-29): one nullable
@@ -1191,8 +1123,8 @@ mod tests {
     fn params_carry_the_extension_the_server_requires() {
         let p = open_params("s1", 50);
         assert_eq!(p["sessionId"], "s1");
-        assert_eq!(p["extensionName"], EXTENSION);
-        assert_eq!(p["name"], "assistantstate__state_items");
+        assert_eq!(p["extensionName"], "grouse-tools");
+        assert_eq!(p["name"], "grouse-tools__state_items");
         assert_eq!(p["arguments"]["state"], "open,snoozed");
         assert_eq!(p["arguments"]["limit"], 50);
     }
@@ -1220,7 +1152,7 @@ mod tests {
             "i1"
         );
         let not_real = close_params("s", "i1", "dropped", "");
-        assert_eq!(not_real["name"], format!("{EXTENSION_KEY}__state_verdict"));
+        assert_eq!(not_real["name"], "grouse-tools__state_verdict");
         assert_eq!(not_real["arguments"]["verdict"], "not_real");
         assert_eq!(
             close_params("s", "i1", "done", "")["arguments"]["verdict"],
@@ -1400,33 +1332,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_mail_send_tool_runs_from_a_tap() {
-        let action = |extra: &str| {
-            format!(
-                r#"{{"action":{{"extensionName":"nextcloud","name":"nextcloud__nc_mail_send_message",
-                "arguments":{{"account_id":3,"to":"[{{\"label\":\"p\",\"email\":\"pat@lab.example\"}}]",
-                "subject":"Re: x","body":"b"{extra}}}}}}}"#
-            )
-        };
-        let params = send_call_params("w1", &action(""), "pat@lab.example", "").unwrap();
-        assert_eq!(params["sessionId"], "w1");
-        assert_eq!(params["name"], SEND_TOOL);
-        assert_eq!(params["arguments"]["account_id"], 3);
-        // Not the recipients he confirmed, a Bcc slipped in, or nobody at all: refused.
-        assert!(send_call_params("w1", &action(""), "sam@lab.example", "").is_err());
-        assert!(send_call_params("w1", &action(""), "pat@lab.example", "sam@lab.example").is_err());
-        assert!(send_call_params("w1", &action(r#","bcc":"[]""#), "pat@lab.example", "").is_err());
-        let other = r#"{"action":{"extensionName":"developer","name":"developer__shell",
-            "arguments":{"command":"rm -rf /"}}}"#;
-        assert!(send_call_params("w1", other, "", "").is_err());
-        assert!(send_call_params("w1", r#"{"prepared":{}}"#, "", "").is_err());
-        assert!(send_call_params("w1", "not json", "", "").is_err());
-        let failed = send_report_params("w1", "itm", "h", Some("503"));
-        assert_eq!(failed["arguments"]["verdict"], "send_failed");
-        assert_eq!(send_report_params("w1", "itm", "h", None)["arguments"]["verdict"], "sent");
-    }
-
-    #[test]
     fn a_blank_is_spotted_as_the_server_spots_it() {
         assert!(has_blank("It is [which dataset?]."));
         assert!(!has_blank("It is done."));
@@ -1486,7 +1391,7 @@ mod tests {
     #[test]
     fn a_verdict_on_prepared_work_quotes_the_hash_that_was_shown() {
         let p = prepared_params("s", "itm_p", "abc123", "used");
-        assert_eq!(p["name"], "assistantstate__state_prepared");
+        assert_eq!(p["name"], "grouse-tools__state_prepared");
         assert_eq!(p["arguments"]["id"], "itm_p");
         assert_eq!(p["arguments"]["content"], "abc123");
         assert_eq!(p["arguments"]["verdict"], "used");
@@ -1514,11 +1419,11 @@ mod tests {
     fn the_thread_map_params_name_the_tools_the_server_serves() {
         assert_eq!(
             thread_map_params("s1")["name"],
-            "assistantstate__thread_sessions"
+            "grouse-tools__thread_sessions"
         );
-        assert_eq!(thread_map_params("s1")["extensionName"], EXTENSION);
+        assert_eq!(thread_map_params("s1")["extensionName"], "grouse-tools");
         let link = link_params("s1", "nuclera-pricing", "20261104_9", "Thread: Nuclera pricing");
-        assert_eq!(link["name"], "assistantstate__thread_link");
+        assert_eq!(link["name"], "grouse-tools__thread_link");
         assert_eq!(link["arguments"]["thread"], "nuclera-pricing");
         assert_eq!(link["arguments"]["session_id"], "20261104_9");
         // An empty id is the FORGET form: the session is gone, so the link is dropped
@@ -1568,7 +1473,7 @@ mod tests {
         // A header naming the area and the tool that holds the rest, then one note per row.
         assert_eq!(notes.len(), 3);
         assert!(notes[0].text.contains(&notes[0].key), "{}", notes[0].key);
-        assert!(notes[0].text.contains("assistantstate__state_items(thread=\"heike-1-1\")"),
+        assert!(notes[0].text.contains("grouse-tools__state_items(thread=\"heike-1-1\")"),
                 "{}", notes[0].text);
         // The title arrives WHOLE — no 110-char ellipsis, which is what removed "Schaible's".
         let first = &notes[1];
@@ -1644,8 +1549,8 @@ mod tests {
     #[test]
     fn the_note_params_name_the_relay_tool() {
         let p = note_params("s1", "a-one", "hello", "itm_1");
-        assert_eq!(p["name"], "notify__thread_note");
-        assert_eq!(p["extensionName"], NOTE_EXTENSION);
+        assert_eq!(p["name"], "grouse-tools__thread_note");
+        assert_eq!(p["extensionName"], "grouse-tools");
         assert_eq!(p["arguments"]["thread"], "a-one");
         // The key is the whole idempotence story: the relay writes only when the
         // conversation does not already mention it.
@@ -1681,9 +1586,9 @@ mod tests {
     #[test]
     fn task_params_ask_for_the_states_a_person_cares_about() {
         let p = task_params("s1", 20);
-        assert_eq!(p["name"], "assistantstate__task_list");
+        assert_eq!(p["name"], "grouse-tools__task_list");
         assert_eq!(p["arguments"]["state"], "running,review");
-        assert_eq!(p["extensionName"], EXTENSION);
+        assert_eq!(p["extensionName"], "grouse-tools");
     }
 
     #[test]

@@ -1,7 +1,8 @@
-# Release: on a version tag (`v*`), run the reusable gate FIRST, then build the
-# signed Android APK and the desktop Flatpak bundle and publish both as GitHub
-# Release assets. A tag whose commit failed core/clippy/JUnit/ctest/parity/
-# secrets/freshness never reaches a publish step (every build job `needs: gate`).
+# Release: on a full-semver tag (`vMAJOR.MINOR.PATCH`), verify the shared VERSION,
+# run the reusable gate FIRST, then build the signed Android APK, desktop Flatpak,
+# grouse-tools wheel and HTTP container archive as ONE release. A tag whose commit
+# failed core/clippy/JUnit/ctest/parity/secrets/freshness/tool-contract checks never
+# reaches a publish step (every build job needs gate).
 #
 # The `release` environment protects the signing secrets and the publish step:
 # create it in repo settings with required reviewers (and, ideally, a `v*`
@@ -34,9 +35,17 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag, root VERSION and generated package constants agree
+        run: python3 scripts/sync-version.py --check "${GITHUB_REF_NAME#v}"
+
   # Checkout in a called workflow resolves to the caller's ref: the tag, i.e.
   # exactly the tree whose artifacts are about to be published.
   gate:
+    needs: version
     uses: ./.github/workflows/gate.yml
 
   android:
@@ -101,7 +110,7 @@ jobs:
           GROUSE_KEY_ALIAS: ${{ secrets.GROUSE_KEY_ALIAS }}
           GROUSE_KEY_PASSWORD: ${{ secrets.GROUSE_KEY_PASSWORD }}
         working-directory: clients/android
-        run: ./gradlew --no-daemon assembleRelease -Pgrouse.versionName="${GITHUB_REF_NAME#v}"
+        run: ./gradlew --no-daemon assembleRelease -Pgrouse.versionName="$(cat ../../VERSION)"
 
       # Prove the artifact, not just the config: the actual APK must carry the
       # pinned signer, and its versionCode must be strictly ahead of the last
@@ -260,8 +269,41 @@ jobs:
           path: grouse-desktop.flatpak
           if-no-files-found: error
 
+  grouse-tools:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Test and build the same-release wheel
+        run: |
+          set -euo pipefail
+          python3 scripts/sync-version.py --check "${GITHUB_REF_NAME#v}"
+          make -C server/grouse-tools test
+          uv build --out-dir dist server/grouse-tools
+
+      - name: Build the same-release HTTP container archive
+        run: |
+          set -euo pipefail
+          podman build -t "localhost/grouse-tools:${GITHUB_REF_NAME#v}" \
+            -f server/grouse-tools/Containerfile server/grouse-tools
+          podman save --format docker-archive \
+            -o dist/grouse-tools-container.tar "localhost/grouse-tools:${GITHUB_REF_NAME#v}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grouse-tools
+          path: dist/*
+          if-no-files-found: error
+
   release:
-    needs: [gate, android, desktop]
+    needs: [gate, android, desktop, grouse-tools]
     runs-on: ubuntu-latest
     # The protected environment is the last gate: only after its reviewers
     # approve does this job get a token with contents: write.
@@ -278,6 +320,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: desktop-flatpak
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: grouse-tools
           path: dist
 
       - name: Publish GitHub Release

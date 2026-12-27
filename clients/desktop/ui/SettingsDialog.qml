@@ -36,6 +36,7 @@ Controls.Dialog {
     signal openGlobalTools()
     signal openTurnLog()
     signal openGooseConfig()
+    signal openGrouseToolsInstall()
 
     Component.onCompleted: reload()
     function reload() {
@@ -55,6 +56,7 @@ Controls.Dialog {
         rescaleBox.checked = Mgr.rescaleImages
         debugBox.checked = Mgr.debugTools
         featuresBox.checked = Mgr.features
+        grouseToolsBox.checked = Mgr.grouseTools
         assistantStackBox.checked = Mgr.assistantStack
         advisorBox.checked = Mgr.advisor
         // The advisor's model lives on the server, so the row below is only
@@ -81,6 +83,7 @@ Controls.Dialog {
         Mgr.rescaleImages = rescaleBox.checked
         Mgr.debugTools = debugBox.checked
         Mgr.features = featuresBox.checked
+        Mgr.grouseTools = grouseToolsBox.checked
         Mgr.assistantStack = assistantStackBox.checked
         Mgr.advisor = advisorBox.checked
     }
@@ -226,8 +229,28 @@ Controls.Dialog {
                     text: qsTr("Off: no My Day, threads, advisor, run labels or notifications. Chat, recipes, tools, projects and config still work.")
                 }
                 Controls.CheckBox {
-                    id: assistantStackBox
+                    id: grouseToolsBox
                     enabled: featuresBox.checked
+                    text: qsTr("Grouse tools (files, push, My Day)")
+                    Kirigami.FormData.label: qsTr("Sub-feature:")
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
+                    color: Kirigami.Theme.disabledTextColor
+                    Kirigami.FormData.label: ""
+                    text: qsTr("The versioned grouse-tools MCP contract. Off refuses file transfer and Grouse tool calls, unregisters push, and hides My Day. Attachments are never silently dropped.")
+                }
+                Controls.Button {
+                    text: qsTr("Install grouse-tools…")
+                    icon.name: "download"
+                    Kirigami.FormData.label: ""
+                    onClicked: { dialog.commit(); dialog.close(); dialog.openGrouseToolsInstall() }
+                }
+                Controls.CheckBox {
+                    id: assistantStackBox
+                    enabled: featuresBox.checked && grouseToolsBox.checked
                     text: qsTr("Assistant stack (My Day and threads)")
                     Kirigami.FormData.label: qsTr("Sub-feature:")
                 }
@@ -238,7 +261,7 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
-                    text: qsTr("Requires the assistant-state server on the goose host.")
+                    text: qsTr("Requires grouse-tools with the assistant-state backend on the goose host.")
                 }
 
                 Controls.Label {
@@ -369,6 +392,7 @@ Controls.Dialog {
                 // A stock goose server never pushes — nothing depends on this.
                 Controls.CheckBox {
                     id: pushBox
+                    enabled: featuresBox.checked && grouseToolsBox.checked
                     text: qsTr("Register with the desktop's UnifiedPush distributor")
                     Kirigami.FormData.label: qsTr("Push:")
                     onToggled: Push.enabled = checked

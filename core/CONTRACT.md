@@ -102,6 +102,9 @@ defaulting to real verification; roam byte stream). The UI supplies only
 | `roam_disconnect(label)` | | |
 | `roam_network_changed()` | — | the device's network changed or the app was foregrounded: re-check the shared roam endpoint, end every peer's re-dial backoff, and restart a dial still in flight after 3 s (§6). Dials nothing that is connected or closed |
 | `roam_open_session(label, session_id)` | | |
+| `set_features(enabled)` / `features()` | — | master Grouse boundary; OFF is a plain Goose client |
+| `set_grouse_tools(enabled)` / `grouse_tools_enabled()` | — | versioned grouse-tools MCP gate (ABI 35): files, push and client-initiated contract calls. Default ON; OFF refuses transfer/calls explicitly and never drops attachments silently |
+| `set_assistant_stack(enabled)` / `assistant_stack()` | — | My Day/threads subswitch, also requiring the master and grouse-tools switches |
 | `tasks_refresh()` | — | My Day (§3.6): open items, the done tail and handed-over tasks arrive in ONE `on_tasks` |
 | `activity()` | → `Vec<ActiveWork>` | §3.7: the chat's work lanes — delegate/sub-agent runs only (deliberate background work), oldest first. An ordinary call, even one still in flight, is the transcript's business, not a lane. Print `outcome`, not `status`: a delegate's call completes its ack in a second while the child works, and `cancelled` is set when the turn that fired it was stopped. A getter over the transcript the core holds (no network, no extra state), so it answers for a roam chat and a replayed one alike |
 | `tasks_paint()` | → `bool` | My Day from the DISK CACHE, marked `cached: true` on `on_tasks`; `false` when there is none. Called on every open, before (and independently of) `tasks_refresh`, so the tab is never blank while four round trips run — and is filled at all when there is no wire |
@@ -218,8 +221,10 @@ the unstable form callbacks now carry the owner and the request id needed to
 answer them (§5). **31** extends `on_elicitation_request` with a fourth
 argument, `session_id` (the display chat id the form belongs to); the slot
 position is unchanged but its arity is not, so the desktop and core must bump
-`grouse_abi_version()` together. The legacy single-payload slots stay in place
-for offset stability but are not fired.
+`grouse_abi_version()` together. **35** adds `grouse_set_grouse_tools`,
+`grouse_grouse_tools_enabled` and `grouse_unstable_install_grouse_tools_stdio`
+(the settings gate and connected-server install); no listener slot changed.
+The legacy single-payload slots stay in place for offset stability but are not fired.
 Slots are never inserted: a client built for an older ABI would call every
 later callback with the wrong arity, so `grouse_abi_version()` is a hard gate.
 
@@ -478,11 +483,11 @@ Rules:
   pulled one chunk at a time and never held whole on either side of the
   boundary. Images keep the inline path unchanged.
 - **A file the SERVER shares travels the other way as a REFERENCE, never bytes.**
-  When a tool call is `attachments__attachment_share` — recognised from
+  When a tool call is `grouse-tools__attachment_share` — recognised from
   `_meta.goose.toolCall.toolName` + its arguments, not from the model's prose —
   the core emits an `ItemKind::File` row carrying `files[0] = {name, mime, bytes,
   path, sha256}` and fetches nothing. `fetch_file(...)` then pulls the bytes on
-  demand (`attachments__attachment_read`, 512 KiB chunks, hidden `auto`-mode
+  demand (`grouse-tools__attachment_read`, 512 KiB chunks, hidden `auto`-mode
   session per endpoint) and reports on `on_file`; the local copy is
   content-addressed under `<cache>/files/`. **Why it is not in the transcript:**
   measured 2026-11-03 against the live server, a tool result carrying a blob is
@@ -603,10 +608,11 @@ reason this path exists.
   its context stays empty) and sets it to `auto`. It is created on first use and
   **dropped on any failed call**, which is what recovers from a server restart or
   from goose evicting it.
-- **The params are a contract, not free-form:** `extensionName` is the
-  extension's display name (`Assistant State`; goose keys it through
-  `name_to_key`), and the TOOL name must carry the extension key prefix
-  (`assistantstate__state_items`) — goose compares tool names verbatim.
+- **The params are a contract, not free-form:** canonical calls carry
+  `extensionName: "grouse-tools"` and `name: "grouse-tools__state_items"` together.
+  Only an explicit unknown-tool answer permits one retry with the complete legacy
+  `Assistant State` / `assistantstate__*` pair, cached per endpoint and tool group.
+  See `docs/GROUSE_TOOLS_CONTRACT.md` §3–4.
 - **Freshness is pull-shaped, by design.** Task state changes inside goose's own
   scheduled sessions (the briefings), which `session/update` — session-scoped —
   cannot report. So there is no push: clients refresh on tab open, on an explicit
@@ -863,7 +869,7 @@ Separate `GrouseUnstable` interface, clearly marked for retirement. Methods
 - `session_project(session_id, project_id?)` — move between projects
 - `list_tools(session_id)`, `session_extensions_list/add/remove(session_id, …)` — `remove` takes the extension's KEY (session list `extensionKey` = global list `configKey`), not the display name: goose renamed the wire param and rejects `name` now. UIs must match rows by key, since `extension.name` can differ from the key ("Extension Manager" vs `extensionmanager`)
 - `extension_catalog(session_id)` → `on_extension_catalog(session_id, extensions)` — the third list of the extension family, and the one an in-chat tools sheet needs for rows it does NOT have. It is `config/extensions/list` asked **on the chat's own connection**, so a roam chat gets its PEER's catalog; `list_global_extensions()` below always asks the MAIN connection (the settings screen's defaults, and nothing at all on a client that only talks to peers). A sheet built from `session_extensions_list` alone can only ever show what the chat already has, which is why a chat whose lease predated an extension could not be told the extension existed, let alone add it.
-- `list_global_extensions()`, `set_extension_enabled(config_key, enabled)`, `add_extension(…)` — `set_extension_enabled` takes the global list's `configKey` (goose renamed the wire param from `name` and rejects it now)
+- `list_global_extensions()`, `set_extension_enabled(config_key, enabled)`, `add_extension(…)` — `set_extension_enabled` takes the global list's `configKey` (goose renamed the wire param from `name` and rejects it now). `install_grouse_tools_stdio()` (ABI 35) adds the same-release `grouse-tools` extension on the connected server with `/usr/bin/env uvx` and a tag-pinned monorepo subdirectory, then re-lists
 - `sources_list/create/delete/update` (projects + skills) — `sourcesCreate(type, name, description, content)` creates a GLOBAL source; project-scoped skills were removed (goose is migrating sources CRUD out of the server — grouse#5)
 - `config_read(key)`, `config_upsert(key, value)`, `supported_models(provider)`
 - ACP-only global config surface: `config_read_all()` emits `on_config_value(key, value)` for

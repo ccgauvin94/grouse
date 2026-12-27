@@ -39,10 +39,25 @@ PushClient::PushClient(Manager *manager, QObject *parent)
 {
     QSettings store(QStringLiteral("grouse"), QStringLiteral("grouse-desktop"));
     m_enabled = store.value(QStringLiteral("push_enabled"), true).toBool();
+    m_toolsAllowed = !m_manager || (m_manager->features() && m_manager->grouseTools());
+    if (m_manager) {
+        connect(m_manager, &Manager::settingsChanged, this, [this] {
+            const bool allowed = m_manager->features() && m_manager->grouseTools();
+            if (allowed == m_toolsAllowed)
+                return;
+            m_toolsAllowed = allowed;
+            if (!allowed)
+                unregister();
+            else if (m_enabled)
+                start();
+        });
+    }
 }
 
 void PushClient::setEnabled(bool on)
 {
+    if (on && !m_toolsAllowed)
+        return;
     if (m_enabled == on)
         return;
     m_enabled = on;
@@ -119,7 +134,7 @@ QString PushClient::pickDistributor() const
 
 void PushClient::start()
 {
-    if (!m_enabled)
+    if (!m_enabled || !m_toolsAllowed)
         return;
     // Registration starts before the wire does (the endpoint can arrive while the app is
     // still connecting), and publishing it is a config write that needs a connection —
@@ -128,7 +143,7 @@ void PushClient::start()
     if (m_manager && !m_onlineHooked) {
         m_onlineHooked = true;
         connect(m_manager, &Manager::onlineChanged, this, [this] {
-            if (m_manager->online() && !m_endpoint.isEmpty())
+            if (m_toolsAllowed && m_manager->online() && !m_endpoint.isEmpty())
                 emit endpointRegistered(m_endpoint);
         });
     }
@@ -208,6 +223,8 @@ void PushClient::runBackground(int quitAfterMs)
 
 QVariantMap PushClient::NewEndpoint(const QVariantMap &args)
 {
+    if (!m_toolsAllowed)
+        return {};
     const QString url = args.value(QStringLiteral("endpoint")).toString();
     if (!url.isEmpty()) {
         setEndpoint(url);
@@ -222,7 +239,7 @@ QVariantMap PushClient::Unregistered(const QVariantMap &args)
     Q_UNUSED(args);
     setEndpoint(QString());
     // The spec: an app that wants to stay registered must register again.
-    if (m_enabled) {
+    if (m_enabled && m_toolsAllowed) {
         setStatus(QStringLiteral("unregistered — re-registering"));
         registerWithDistributor();
     } else {
@@ -243,7 +260,7 @@ QVariantMap PushClient::Message(const QVariantMap &args)
 
 void PushClient::handlePush(const QString &raw)
 {
-    if (!m_manager)
+    if (!m_manager || !m_toolsAllowed)
         return;
     // ONE policy, in the core: the same parser and the same show/don't-show rule the
     // phone calls over uniffi. This client contributes only what it knows.

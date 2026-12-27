@@ -30,6 +30,7 @@ bool SettingsStore::rescaleImages() const { return m_store.value(QStringLiteral(
 // THE BOUNDARY: everything grouse adds that stock goose does not have
 // (docs/NON_STANDARD.md). ON by default so an existing install keeps what it had.
 bool SettingsStore::features() const { return m_store.value(QStringLiteral("features"), true).toBool(); }
+bool SettingsStore::grouseTools() const { return m_store.value(QStringLiteral("grouse_tools"), true).toBool(); }
 bool SettingsStore::assistantStack() const { return m_store.value(QStringLiteral("assistant"), true).toBool(); }
 bool SettingsStore::advisor() const { return m_store.value(QStringLiteral("advisor"), false).toBool(); }
 bool SettingsStore::debugTools() const { return m_store.value(QStringLiteral("debug_tools"), false).toBool(); }
@@ -111,6 +112,14 @@ void SettingsStore::setFeatures(bool v)
     m_store.setValue(QStringLiteral("features"), v);
     emit m_manager.settingsChanged();
     m_manager.syncFeaturesToCore();
+}
+void SettingsStore::setGrouseTools(bool v)
+{
+    if (grouseTools() == v)
+        return;
+    m_store.setValue(QStringLiteral("grouse_tools"), v);
+    emit m_manager.settingsChanged();
+    m_manager.syncGrouseToolsToCore();
 }
 void SettingsStore::setAssistantStack(bool v)
 {

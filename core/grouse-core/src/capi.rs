@@ -170,7 +170,11 @@ use crate::{
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
 /// to 34, add the trailing `on_hidden_work` field to `GrouseCoreListener`, and
 /// declare `grouse_probe_active_runs`.
-pub const GROUSE_ABI_VERSION: u32 = 34;
+/// 35: `grouse_set_grouse_tools`, `grouse_grouse_tools_enabled`, and
+/// `grouse_unstable_install_grouse_tools_stdio` — the versioned grouse-tools
+/// settings gate and one-click connected-server install. No listener slot
+/// changed; desktop declares all three, so an older `.so` is refused at load.
+pub const GROUSE_ABI_VERSION: u32 = 35;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -1288,6 +1292,20 @@ pub extern "C" fn grouse_assistant_stack(h: *mut c_void) -> i32 {
     catch_unwind(AssertUnwindSafe(|| handle(h).core.assistant_stack() as i32)).unwrap_or(1)
 }
 
+/// Sub-switch under the master: the versioned grouse-tools MCP contract.
+#[no_mangle]
+pub extern "C" fn grouse_set_grouse_tools(h: *mut c_void, enabled: i32) {
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).core.set_grouse_tools(enabled != 0);
+    }))
+    .ok();
+}
+
+#[no_mangle]
+pub extern "C" fn grouse_grouse_tools_enabled(h: *mut c_void) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| handle(h).core.grouse_tools_enabled() as i32)).unwrap_or(1)
+}
+
 /// My Day (CONTRACT §3.3): the task lists come back on the `on_tasks` callback,
 /// `state` is `done` | `dropped` | `expired`, and `resolution` is the one line
 /// that keeps the next briefing from re-raising the item.
@@ -2027,6 +2045,11 @@ pub extern "C" fn grouse_unstable_set_extension_enabled(h: *mut c_void, config_k
 pub extern "C" fn grouse_unstable_add_extension(h: *mut c_void, extension: *const c_char, enabled: i32) {
     let Some(extension) = (unsafe { c_param(extension) }).map(str::to_owned) else { return };
     catch_unwind(AssertUnwindSafe(|| handle(h).unstable.add_extension(extension, enabled != 0))).ok();
+}
+
+#[no_mangle]
+pub extern "C" fn grouse_unstable_install_grouse_tools_stdio(h: *mut c_void) {
+    catch_unwind(AssertUnwindSafe(|| handle(h).unstable.install_grouse_tools_stdio())).ok();
 }
 
 #[no_mangle]

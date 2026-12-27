@@ -24,14 +24,6 @@ use serde_json::{json, Value};
 
 use crate::PromptBlock;
 
-/// The extension, as the config names it. goose normalises `extensionName`
-/// (`name_to_key`), so the display name is accepted here; the TOOL name is
-/// compared verbatim and so needs the key.
-pub(crate) const EXTENSION: &str = "Attachments";
-
-/// The extension key, which is what prefixes every tool name.
-pub(crate) const EXTENSION_KEY: &str = "attachments";
-
 /// Raw bytes per chunk. 8 MiB base64-encodes to ~10.7 MiB, which clears every
 /// hop we measured: tungstenite's 64 MiB message limit, goose's dispatch, and
 /// the 16 MiB `MAX_POST_BODY_BYTES` on the HTTP ACP transport (unused by this
@@ -63,12 +55,7 @@ pub const DOWNLOAD_CHUNK: usize = 512 * 1024;
 /// older two-argument shape in `unstable.rs` omitted it and could never have
 /// worked -- and the tool name must be the full `<key>__<tool>`.
 pub(crate) fn tool_params(wire: &str, tool: &str, arguments: Value) -> Value {
-    json!({
-        "sessionId": wire,
-        "extensionName": EXTENSION,
-        "name": format!("{EXTENSION_KEY}__{tool}"),
-        "arguments": arguments,
-    })
+    crate::grouse_tools::params(wire, crate::grouse_tools::ToolGroup::Attachments, tool, arguments)
 }
 
 pub(crate) fn begin_params(wire: &str, name: &str, mime: &str, size: u64) -> Value {
@@ -786,8 +773,8 @@ mod tests {
     #[test]
     fn params_carry_the_extension_and_the_prefixed_tool_name() {
         let params = begin_params("wire-1", "notes.txt", "text/plain", 42);
-        assert_eq!(params["extensionName"], "Attachments");
-        assert_eq!(params["name"], "attachments__attachment_begin");
+        assert_eq!(params["extensionName"], "grouse-tools");
+        assert_eq!(params["name"], "grouse-tools__attachment_begin");
         assert_eq!(params["sessionId"], "wire-1");
         assert_eq!(params["arguments"]["size"], 42);
     }
@@ -799,7 +786,7 @@ mod tests {
         let params = chunk_params("w", "up-1", 8_388_608, "AAAA");
         assert_eq!(params["arguments"]["offset"], 8_388_608u64);
         assert_eq!(params["arguments"]["uploadId"], "up-1");
-        assert_eq!(params["name"], "attachments__attachment_chunk");
+        assert_eq!(params["name"], "grouse-tools__attachment_chunk");
     }
 
     #[test]
