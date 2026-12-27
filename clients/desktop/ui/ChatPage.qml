@@ -16,8 +16,8 @@ Kirigami.Page {
     /// The core's dial-time card pins, refreshed when the manager dialog OPENS —
     /// never as a binding on an invokable (QML evaluates that once, at startup).
     property var roamPinRows: []
-    /// Empty = every peer (the header's Roam pins button); a label = that endpoint's
-    /// menu entry, so the dialog edits only its card pin.
+    /// Empty = every peer for callers that request the complete list; a label = that
+    /// endpoint's menu entry, so the dialog edits only its card pin.
     property string roamPinPeer: ""
     readonly property var shownRoamPinRows: {
         const all = roamPinRows || []
@@ -356,11 +356,6 @@ Kirigami.Page {
 
     ArtifactsDialog {
         id: artifactsDialog
-        parent: Overlay.overlay
-    }
-
-    PresetsDialog {
-        id: presetsDialog
         parent: Overlay.overlay
     }
 
@@ -1295,18 +1290,6 @@ Kirigami.Page {
                               ? qsTr("%1 / %2").arg(Mgr.replayLoaded).arg(Mgr.replayTotal)
                               : qsTr("%1 messages").arg(Mgr.replayLoaded)
                     }
-                }
-
-                // Dial-time trust anchor for roam peers: the fingerprint the core
-                // pinned is shown here, and clearing it is a typed, deliberate act.
-                Controls.ToolButton {
-                    id: pinsPill
-                    display: Controls.AbstractButton.TextBesideIcon
-                    icon.name: "network-workgroup"
-                    text: qsTr("Roam pins")
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Show the card fingerprints pinned for each roam peer")
-                    onClicked: page.openRoamPins()
                 }
 
                 Controls.Button {
@@ -3581,14 +3564,6 @@ Keys.onPressed: (event) => {
                         onClicked: modelPicker.open()
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Provider, model and thinking effort for this chat")
-                    }
-                    Controls.Button {
-                        id: presetsButton
-                        text: qsTr("Presets")
-                        icon.name: "bookmarks"
-                        onClicked: presetsDialog.open()
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Start a recipe preset from the composer")
                     }
                     Item { Layout.fillWidth: true }
 
