@@ -32,9 +32,11 @@ const ARGS_CHARS: usize = 700;
 /// lines, so it is capped rather than trusted.
 const OUTPUT_CHARS: usize = 500;
 
-/// How much of the agent's own reply to show. Long enough for a summary with claims in it,
-/// short enough that the request stays about the turn rather than a transcript.
-const REPLY_CHARS: usize = 2_000;
+/// How much of the agent's own reply to show. A reply longer than this gets clipped with a
+/// marker, and the reviewer is told it can read the full message from the working directory
+/// if the cut hides the point — so a long answer never produces a note about a sentence the
+/// advisor never saw.
+const REPLY_CHARS: usize = 4_000;
 
 /// How much of a project/operator review-priorities document to carry. Enough for a page of
 /// rules; past that the request is mostly policy and the turn stops being the subject.
@@ -46,7 +48,7 @@ pub(crate) const MAX_NOTES: usize = 6;
 
 /// How many calls one review covers. A turn can loop for dozens of steps; a review
 /// of the first N is worth more than a request the model truncates itself.
-const MAX_CALLS: usize = 24;
+const MAX_CALLS: usize = 40;
 
 /// How hard a note presses. Deliberately three levels, and deliberately NOT a delivery policy:
 /// we review after the turn, so everything lands in the same card — the severity is what
@@ -107,7 +109,9 @@ user reads it as a second opinion on the turn that just ended.
 
 You see exactly ONE turn: what the user asked, the tools the agent ran and what they \
 returned, and what the agent told the user. You do not see the rest of the conversation, \
-and you must not assume anything from beyond it.
+and you must not assume anything from beyond it. Long asks, arguments, results and replies \
+are clipped with `…`; where a cut hides the point, read the file or command named in the turn \
+before writing a note, rather than guessing at text you cannot see.
 
 Say what the turn got wrong or left undone, in at most six short bullets, most important \
 first. Tag EVERY bullet with its severity — `[blocker]`, `[concern]` or `[nit]` — and order \
@@ -225,8 +229,15 @@ this project's review priorities. Say nothing if there is none.\n",
         // saying so is better than an empty heading the model has to interpret.
         s.push_str("(the turn produced no reply text)\n");
     } else {
-        s.push_str(&clip(reply.trim(), REPLY_CHARS));
+        let clipped = clip(reply.trim(), REPLY_CHARS);
+        s.push_str(&clipped);
         s.push('\n');
+        if clipped.ends_with('…') {
+            s.push_str(
+                "(The reply was clipped for length. If a claim beyond the cut matters, read the \
+turn's message in the session before writing a note — do not guess about what it said.)\n",
+            );
+        }
     }
     s
 }
@@ -587,6 +598,15 @@ mod tests {
         // The line that keeps a reviewer from turning into an actor.
         assert!(p.contains("never anything that writes"));
         assert!(p.contains("unverified"));
+    }
+
+    #[test]
+    fn a_clipped_reply_tells_the_reviewer_the_cut_is_not_the_whole_message() {
+        let long = "the answer said something important. ".repeat(200);
+        let p = prompt("go", &long, &[], "", "", "");
+        assert!(p.contains("…"), "the reply is visibly clipped");
+        assert!(p.contains("clipped for length"), "the cut is named");
+        assert!(p.contains("do not guess"), "the reviewer is told not to invent text");
     }
 
     #[test]
