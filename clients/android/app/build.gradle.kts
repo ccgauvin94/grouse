@@ -27,7 +27,8 @@ android {
         // set by .github/workflows/release.yml); local builds keep the committed
         // value. versionCode stays committed: it MUST be bumped by hand before
         // tagging so an install is never silently skipped.
-        versionName = findProperty("grouse.versionName")?.toString() ?: "0.4"
+        versionName = findProperty("grouse.versionName")?.toString()
+            ?: rootProject.file("../../VERSION").readText().trim()
     }
 
     // Release signing, used ONLY when the four properties below are supplied (CI sets them from

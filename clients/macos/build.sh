@@ -30,6 +30,7 @@ cd "$(dirname "$0")"
 
 PKG_DIR="$PWD"
 REPO_ROOT="$(cd ../.. && pwd)"
+GROUSE_VERSION="$(cat "$REPO_ROOT/VERSION")"
 CORE_DIR="$REPO_ROOT/core"
 LIB_DIR="$PKG_DIR/build/lib"
 GEN_SWIFT="$PKG_DIR/Sources/GrouseCore/Generated"
@@ -149,7 +150,7 @@ cp "$PKG_DIR/.build/debug/Grouse" "$APP/Contents/MacOS/Grouse"
 # the two can never drift. A failure leaves the app without an icon, never unbuilt.
 swift "$PKG_DIR/make-icon.swift" "$REPO_ROOT/clients/desktop/data/hicolor/scalable/apps/id.gauvin.Grouse.svg" \
     "$APP/Contents/Resources/AppIcon.icns" || echo "note: icon not built; the app has the generic icon"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -160,7 +161,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>Grouse</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>CFBundleShortVersionString</key><string>0.4.0</string>
+    <key>CFBundleShortVersionString</key><string>${GROUSE_VERSION}</string>
     <key>CFBundleVersion</key><string>4</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>

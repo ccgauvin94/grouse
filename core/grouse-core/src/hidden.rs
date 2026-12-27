@@ -309,6 +309,9 @@ impl Core {
         owner: &Arc<dyn crate::session::ChatEndpoint>,
         build: F,
     ) -> Result<Value, String> {
+        if !self.grouse_tools_wanted() {
+            return Err("grouse-tools is disabled in Grouse settings".to_string());
+        }
         let drop_wire = || {
             self.inner
                 .file_sessions
@@ -344,7 +347,7 @@ impl Core {
     /// Pull one file: windows until `total`, then land it atomically.
     ///
     /// The owner is the chat's OWN endpoint, not the main wire: a file shared in
-    /// a roam chat lives on that peer's filesystem, and `attachments__attachment_read`
+    /// a roam chat lives on that peer's filesystem, and `grouse-tools__attachment_read`
     /// has to run there.
     pub(crate) async fn download_one(
         &self,
@@ -353,6 +356,9 @@ impl Core {
         name: &str,
         sha256: &str,
     ) -> Result<(PathBuf, u64), String> {
+        if !self.grouse_tools_wanted() {
+            return Err("grouse-tools is disabled in Grouse settings".to_string());
+        }
         let local = self.local_file_path(display, path, name, sha256);
         if !path_within_files(self.inner.cache.dir(), &local) {
             return Err("refusing a file path outside the cache".to_string());

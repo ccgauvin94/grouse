@@ -341,7 +341,7 @@ private fun MainApp(activity: FragmentActivity, cm: ConnectionManager, unlocked:
                             if (drawerTab == "main") R.string.search_chats else R.string.search_endpoints),
                     )
                     if (drawerTab == "main") {
-                        if (cm.features.value && cm.assistantEnabled.value) {
+                        if (cm.features.value && cm.grouseToolsEnabled.value && cm.assistantEnabled.value) {
                             // Assistant: the privileged thread, with the board pinned above it
                             // (AssistantBoard); the full list is the board's "All". Gated by the
                             // same switch, because the state and the assistant are one feature.

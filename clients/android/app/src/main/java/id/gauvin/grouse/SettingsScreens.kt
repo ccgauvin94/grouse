@@ -143,10 +143,16 @@ internal fun SettingCaption(text: String) {
 
 /** A label + trailing switch row. */
 @Composable
-internal fun SettingsSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingsSwitchRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Text(label, Modifier.weight(1f), color = if (enabled) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.outline)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
@@ -308,7 +314,8 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
 
             SettingsSection("Notifications") {
                 var pushOn by remember { mutableStateOf(cm.store.pushEnabled) }
-                SettingsSwitchRow("Push Notifications", pushOn) { on ->
+                SettingsSwitchRow("Push Notifications", pushOn,
+                    enabled = cm.features.value && cm.grouseToolsEnabled.value) { on ->
                     pushOn = on
                     val act = ctx.findActivity()
                     if (on && act != null) Push.enable(act) else Push.disable(ctx)
@@ -359,6 +366,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
             // and the grouse session tags. Off, the app is a plain goose client — the core
             // refuses those calls and the entry points disappear, so a server that is just
             // `goose serve` is never asked for anything it cannot answer.
+            var grouseToolsInstall by remember { mutableStateOf(false) }
             SettingsSection("Grouse features") {
                 SettingsSwitchRow("Grouse features", cm.features.value) { on ->
                     cm.setFeatures(on)
@@ -366,12 +374,26 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                 SettingCaption("Everything this app adds that stock goose does not have. " +
                     "Off leaves a plain goose client: chat, recipes, tools and the config " +
                     "editor all keep working, and none of the extra server calls are made.")
+                SettingsSwitchRow("Grouse tools (files, push, My Day)", cm.grouseToolsEnabled.value,
+                    enabled = cm.features.value) { on ->
+                    cm.setGrouseToolsEnabled(on)
+                }
+                SettingCaption("The versioned grouse-tools MCP contract. Off refuses file " +
+                    "transfer and Grouse tool calls, unregisters push, and hides My Day. " +
+                    "Attachments are never silently dropped.")
+                SettingsNavRow("Install grouse-tools", "stdio one-click or streamable HTTP") {
+                    grouseToolsInstall = true
+                }
                 // Sub-switch: the operator's assistant stack (assistant-state, threads).
-                SettingsSwitchRow("Assistant (My Day and threads)", cm.assistantEnabled.value) {
-                    cm.setAssistantEnabled(it)
+                SettingsSwitchRow("Assistant (My Day and threads)", cm.assistantEnabled.value,
+                    enabled = cm.features.value && cm.grouseToolsEnabled.value) { on ->
+                    cm.setAssistantEnabled(on)
                 }
                 SettingCaption("My Day, per-area thread chats and the Assistant chat. Needs " +
-                    "the assistant-state MCP server on the goose host.")
+                    "grouse-tools with the assistant-state backend on the goose host.")
+            }
+            if (grouseToolsInstall) {
+                GrouseToolsInstallDialog(cm) { grouseToolsInstall = false }
             }
 
             // Features still finding their shape, grouped so "this may move" is stated once
@@ -442,6 +464,68 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+/** Install the versioned server contract without relying on a laptop-local deeplink. */
+@Composable
+internal fun GrouseToolsInstallDialog(cm: ConnectionManager, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val http = """
+        Streamable HTTP — one process for every session (recommended for a server)
+
+        1. From the Grouse checkout, build and run server/grouse-tools on the
+           same podman network as goose:
+             podman build -t localhost/grouse-tools:latest \
+               -f server/grouse-tools/Containerfile server/grouse-tools
+           See server/grouse-tools/.env.example for attachments, ACP,
+           assistant-state and push configuration.
+
+        2. Add ONE extension named grouse-tools to goose's config.yaml:
+             extensions:
+               grouse-tools:
+                 type: streamable_http
+                 uri: http://grouse-tools:8770/mcp
+                 enabled: true
+                 timeout: 300
+
+        3. Restart goose and open a NEW chat. Existing sessions keep their
+           original extension list. The URL must be reachable from goose,
+           not from this phone.
+    """.trimIndent()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Install grouse-tools") },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                Text("One extension, one namespace: grouse-tools__*. The client and server " +
+                    "use the same Grouse release version and a separate contract version.")
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        cm.installGrouseToolsStdio()
+                        Toast.makeText(ctx, "Install requested — open a new chat when it finishes",
+                            Toast.LENGTH_LONG).show()
+                        onDismiss()
+                    },
+                    enabled = cm.online.value && !cm.extensionsBusy.value,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Install stdio on this Goose server") }
+                Spacer(Modifier.height(6.dp))
+                SettingCaption("Uses /usr/bin/env uvx on the connected server and pins this " +
+                    "client's release tag. The server needs uvx on PATH and access to GitHub. " +
+                    "One stdio child is spawned per session; use HTTP on a busy server.")
+                HorizontalDivider(Modifier.padding(vertical = 14.dp))
+                Text(http, style = MaterialTheme.typography.bodySmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(http)) },
+                    modifier = Modifier.fillMaxWidth()) { Text("Copy HTTP instructions") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 // ---- Advisor model (gh #49) --------------------------------------------------

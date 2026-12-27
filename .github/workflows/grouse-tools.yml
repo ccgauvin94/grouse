@@ -1,0 +1,96 @@
+# grouse-tools: the server half of the versioned Grouse contract.
+# The same checks are duplicated in gate.yml so a tag tests the tagged tree.
+name: Grouse tools
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Check the shared release version
+        run: python3 scripts/sync-version.py --check
+
+      - name: Test the tool and transport contract
+        run: make -C server/grouse-tools test
+
+      - name: Build the wheel
+        run: uv build --out-dir "$RUNNER_TEMP/dist" server/grouse-tools
+
+      - name: Smoke the packaged stdio server
+        run: |
+          set -euo pipefail
+          uv pip install --quiet --target "$RUNNER_TEMP/wheel" "$RUNNER_TEMP"/dist/*.whl
+          PYTHONPATH="$RUNNER_TEMP/wheel" python3 - <<'PY'
+          import json
+          import pathlib
+          import grouse_tools
+
+          version = pathlib.Path("VERSION").read_text().strip()
+          initialized = grouse_tools.handle({
+              "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
+          })
+          assert initialized["result"]["serverInfo"]["version"] == version
+          assert initialized["result"]["_meta"]["grouse"]["contractVersion"] == 1
+          listed = grouse_tools.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+          names = {tool["name"] for tool in listed["result"]["tools"]}
+          assert {"attachment_begin", "attachment_read", "thread_note", "ask_user",
+                  "grouse_tools_info"} <= names
+          info = grouse_tools.handle({
+              "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+              "params": {"name": "grouse_tools_info", "arguments": {}},
+          })
+          payload = json.loads(info["result"]["content"][0]["text"])
+          assert payload["version"] == version
+          assert payload["transports"] == ["stdio", "streamable_http"]
+          print(f"wheel smoke: grouse-tools {version}, contract {payload['contractVersion']}")
+          PY
+
+      - name: Build and smoke the Streamable-HTTP container
+        run: |
+          set -euo pipefail
+          podman build -t localhost/grouse-tools:ci -f server/grouse-tools/Containerfile server/grouse-tools
+          podman run -d --rm --name grouse-tools-ci -p 127.0.0.1:18770:8770 localhost/grouse-tools:ci
+          trap 'podman stop grouse-tools-ci >/dev/null 2>&1 || true' EXIT
+          python3 - <<'PY'
+          import json
+          import time
+          import urllib.request
+
+          def call(message):
+              request = urllib.request.Request(
+                  "http://127.0.0.1:18770/mcp",
+                  data=json.dumps(message).encode(),
+                  headers={"Content-Type": "application/json"},
+              )
+              with urllib.request.urlopen(request, timeout=2) as response:
+                  return json.loads(response.read())
+
+          for attempt in range(30):
+              try:
+                  initialized = call({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+                  break
+              except OSError:
+                  if attempt == 29:
+                      raise
+                  time.sleep(0.2)
+          assert initialized["result"]["serverInfo"]["name"] == "grouse-tools"
+          listed = call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+          names = {tool["name"] for tool in listed["result"]["tools"]}
+          assert {"attachment_begin", "thread_note", "ask_user", "grouse_tools_info"} <= names
+          print(f"HTTP smoke: {len(names)} tools")
+          PY

@@ -51,7 +51,7 @@ object Push {
     fun enable(activity: Activity) {
         // Push is part of the grouse boundary (the envelope, the endpoint key, the sender):
         // a plain-goose client registers nothing.
-        if (!SecureStore(activity).features) return
+        if (!SecureStore(activity).features || !SecureStore(activity).grouseTools) return
         SecureStore(activity).pushEnabled = true
         UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { ok ->
             if (ok) UnifiedPush.register(activity)
@@ -67,7 +67,7 @@ object Push {
     /** Re-register on app start so the endpoint is refreshed (endpoints can rotate). */
     fun refresh(context: Context) {
         val store = SecureStore(context)
-        if (!store.features) return
+        if (!store.features || !store.grouseTools) return
         if (store.pushEnabled && UnifiedPush.getSavedDistributor(context) != null) UnifiedPush.register(context)
     }
 }
@@ -75,6 +75,7 @@ object Push {
 /** Receives UnifiedPush events: renders pushes as notifications, records/publishes the endpoint. */
 class GoosePushService : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
+        if (!SecureStore(this).features || !SecureStore(this).grouseTools) return
         val raw = String(message.content).trim()
         if (raw.isEmpty()) return
         val cm = ConnectionManager.get(this)
@@ -156,6 +157,7 @@ class GoosePushService : PushService() {
     }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
+        if (!SecureStore(this).features || !SecureStore(this).grouseTools) return
         SecureStore(this).pushEndpoint = endpoint.url
         // Self-heal for rotation (the exact bug that made "test pushes not arrive": a reinstall
         // minted a fresh uppush registration while the server kept POSTing the dead token).

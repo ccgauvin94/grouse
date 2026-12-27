@@ -327,7 +327,7 @@ bool Manager::notificationsEnabled() const
 {
     // Notifications are a grouse feature (the envelope, the endpoint key, the sender), so the
     // boundary switch gates them without taking the setting away.
-    return m_settings.features() && m_settings.notificationsEnabled();
+    return m_settings.features() && m_settings.grouseTools() && m_settings.notificationsEnabled();
 }
 bool Manager::configuredProvidersOnly() const
 {
@@ -344,6 +344,10 @@ bool Manager::rescaleImages() const
 bool Manager::features() const
 {
     return m_settings.features();
+}
+bool Manager::grouseTools() const
+{
+    return m_settings.grouseTools();
 }
 bool Manager::assistantStack() const
 {
@@ -443,6 +447,10 @@ void Manager::setFeatures(bool v)
 {
     m_settings.setFeatures(v);
 }
+void Manager::setGrouseTools(bool v)
+{
+    m_settings.setGrouseTools(v);
+}
 void Manager::setAssistantStack(bool v)
 {
     m_settings.setAssistantStack(v);
@@ -458,6 +466,23 @@ void Manager::syncFeaturesToCore()
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_set_features)
         return;
     m_bridge->api().grouse_set_features(m_bridge->handle(), features() ? 1 : 0);
+}
+
+void Manager::syncGrouseToolsToCore()
+{
+    if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_set_grouse_tools)
+        return;
+    m_bridge->api().grouse_set_grouse_tools(m_bridge->handle(), grouseTools() ? 1 : 0);
+}
+
+void Manager::installGrouseToolsStdio()
+{
+    if (!m_bridge || !m_bridge->isAvailable()
+        || !m_bridge->api().grouse_unstable_install_grouse_tools_stdio)
+        return;
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([api, h] { api.grouse_unstable_install_grouse_tools_stdio(h); });
 }
 
 void Manager::syncAssistantStackToCore()
@@ -970,10 +995,14 @@ void Manager::flushQueue()
 
 QStringList Manager::pickAttachmentFiles()
 {
+    if (!features() || !grouseTools())
+        return {};
     return m_chat.pickAttachmentFiles();
 }
 QStringList Manager::clipboardAttachmentFiles()
 {
+    if (!features() || !grouseTools())
+        return {};
     return m_chat.clipboardAttachmentFiles();
 }
 QVariantList Manager::buildAttachmentBlocks(const QVariantList &paths)
@@ -2051,7 +2080,7 @@ void Manager::openMyDay()
 {
     // The boundary (and its assistant sub-switch) owns this page: with either off there is
     // nothing on it a plain goose server can answer.
-    if (!features() || !assistantStack()) {
+    if (!features() || !grouseTools() || !assistantStack()) {
         setMyDayVisible(false);
         return;
     }

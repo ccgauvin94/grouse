@@ -3456,7 +3456,7 @@ id: attachRow
 
                     Controls.Button {
                         id: attachButton
-                        visible: Mgr.wireUpForCurrentChat
+                        visible: Mgr.features && Mgr.grouseTools && Mgr.wireUpForCurrentChat
                         // Boxed (bordered) but snug: the 4px side paddings match the
                         // mode pill's, so the drawn box is ~24px on a 16px glyph.
                         Layout.preferredWidth: implicitWidth

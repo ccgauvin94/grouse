@@ -107,7 +107,7 @@ round-trips through the cache.
 rows. A `toolgroup`'s id is its first child's id.
 
 **A `file` row is a REFERENCE, not a payload.** It is emitted when a tool call
-is `attachments__attachment_share` (recognised from `_meta.goose.toolCall.toolName`
+is `grouse-tools__attachment_share` (recognised from `_meta.goose.toolCall.toolName`
 and the call's arguments — never from the model's prose), and its `files[0]` is
 `{name, mime, bytes, path, sha256}` where `path` is the SERVER-side file. The
 bytes are never in the item: a tool result carrying a blob is stored verbatim in

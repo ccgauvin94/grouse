@@ -32,6 +32,7 @@ public:
     bool runSummaries() const;
     bool rescaleImages() const;
     bool features() const;
+    bool grouseTools() const;
     bool assistantStack() const;
     bool advisor() const;
     bool debugTools() const;
@@ -52,6 +53,7 @@ public:
     void setRunSummaries(bool v);
     void setRescaleImages(bool v);
     void setFeatures(bool v);
+    void setGrouseTools(bool v);
     void setAssistantStack(bool v);
     void setAdvisor(bool v);
     void setDebugTools(bool v);

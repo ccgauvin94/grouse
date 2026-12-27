@@ -6,6 +6,30 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Added — one versioned Grouse ↔ grouse-tools contract
+
+- **Monorepo + releases:** a `grouse-tools` snapshot now lives at `server/grouse-tools/` (original
+  history remains in its repository and `archive/grouse-tools-history`).
+  Root `VERSION` drives Android, desktop, macOS, the Rust handshake, the Python wheel and the
+  installer. One full-semver tag builds the APK, Flatpak, wheel and HTTP container archive;
+  `scripts/sync-version.py --check` and the new CI job reject drift.
+- **One namespace:** client-initiated calls use `grouse-tools__*` first. Legacy pairs are a
+  migration fallback only on an explicit unknown-tool answer, cached per endpoint and tool group;
+  real errors and ambiguous outcomes are never retried. `grouse_tools_info` exposes the shared
+  release and independent contract version/capabilities.
+- **Settings + install:** Android and desktop gain a Grouse-tools gate for files, push and
+  My Day/threads. Off refuses transfer and contract calls explicitly — attachments are never
+  silently dropped — and unregisters push. Settings also offers a connected-server stdio install
+  and copyable Streamable-HTTP instructions. The toggle is client-local; it does not globally
+  disable the extension for other clients or scheduled jobs.
+- **Prepared send:** the client no longer calls Nextcloud directly. It sends only the exact hash
+  and confirmed To/Cc to `grouse-tools__state_prepared_send`; the server revalidates the one
+  allowlisted action and recipients and executes through Goose ACP without taking a Nextcloud
+  credential. A lost response means CHECK SENT, never an automatic retry.
+- **Contract documentation:** `docs/GROUSE_TOOLS_CONTRACT.md` owns ownership, compatibility,
+  installation and migration rules; `server/grouse-tools/docs/TOOLS.md` records the complete
+  client-required inventory and argument shapes.
+
 ### Fixed — the advisor sees the full message before judging a turn
 
 - **Core:** the advisor prompt clipped the user's ask at 1,200 characters and the agent's reply

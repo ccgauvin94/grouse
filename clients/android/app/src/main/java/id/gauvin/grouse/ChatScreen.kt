@@ -1692,6 +1692,7 @@ internal fun ComposerSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            val attachmentsEnabled = cm.features.value && cm.grouseToolsEnabled.value
             // Attach squares, Claude-style: three equal tiles across the top.
             Row(Modifier.fillMaxWidth()) {
                 listOf(
@@ -1701,16 +1702,18 @@ internal fun ComposerSheet(
                 ).forEach { (label, icon, action) ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(
+                            alpha = if (attachmentsEnabled) 1f else 0.45f),
                         // Dismiss BEFORE the action: the tile opens the system
                         // picker/camera, and coming back to a sheet that covers
                         // the input hides the attachment just picked. Done here
                         // (not per call site) so a new tile cannot reintroduce
                         // the leak (grouse#17).
-                        modifier = Modifier.weight(1f).padding(end = 8.dp).clickable {
-                            onDismiss()
-                            action()
-                        },
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            .clickable(enabled = attachmentsEnabled) {
+                                onDismiss()
+                                action()
+                            },
                     ) {
                         Column(
                             Modifier.fillMaxWidth().padding(vertical = 14.dp),

@@ -1,10 +1,10 @@
-PY ?= python3
+PY ?= python3.12
 IMAGE ?= localhost/grouse-tools:latest
 
 .PHONY: test build image publish deeplink deeplink-stdio deeplink-uvx run run-stdio
 
 test:
-	PYTHONPATH=src:vendor $(PY) -m unittest discover -s tests -t . -v
+	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:vendor $(PY) -m unittest discover -s tests -t . -v
 
 build:
 	uv build
@@ -29,4 +29,4 @@ deeplink-stdio:
 	@$(PY) scripts/deeplink.py --stdio $${PATH:-/opt/grouse-tools-mcp/run_stdio.py}
 
 deeplink-uvx:
-	@$(PY) scripts/deeplink.py --uvx $${SPEC:-grouse-tools}
+	@if [ -n "$${SPEC:-}" ]; then $(PY) scripts/deeplink.py --uvx "$$SPEC"; else $(PY) scripts/deeplink.py --uvx; fi

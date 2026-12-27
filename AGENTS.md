@@ -20,6 +20,7 @@ the same invariant in five).
 |---|---|---|
 | Normative — architecture | this file (`AGENTS.md`) | how the pieces talk; protocol notes that bite |
 | Normative — core API | `core/CONTRACT.md` | the uniffi interface and its listener/record semantics |
+| Normative — grouse-tools | `docs/GROUSE_TOOLS_CONTRACT.md` | client/server ownership, tool namespace, compatibility, settings gates, install and shared releases |
 | Normative — internal seams | `core/grouse-core/INTERNAL.md` | module boundaries and threading inside the core |
 | Audit — non-ACP surface | `docs/NON_STANDARD.md` | what grouse relies on that ACP does not define (the `_goose/unstable` methods, `_meta` keys, custom notifications, and the assumptions behind them) |
 | Normative — generated surface | `core/grouse-core/src/surface.rs` + generated bindings | the authoritative field / op / callback inventory, checked by `scripts/check-parity.py` (a hand-written list in prose can lag; it is not a second source of truth) |
@@ -42,6 +43,10 @@ Grouse is a set of native chat clients for a self-hosted **goose** server
 transport). Clients expose sessions, transcripts, tools, permissions, and recipe
 runs; the server owns sessions, memory, tools, and model choice — the clients
 hold only caches.
+
+Grouse-owned server capabilities live beside the clients in `server/grouse-tools/`: one versioned
+MCP package with stdio and Streamable-HTTP transports. It shares the root `VERSION` and release tag
+with the clients; `docs/GROUSE_TOOLS_CONTRACT.md` owns that boundary.
 
 One implementation of client logic exists: **the Rust core in `core/`** (three
 crates — see below), built on the official goose GDK (the
@@ -302,9 +307,9 @@ keep them when extending the core.
 - **A thread chat's context is a set of notes, keyed per ROW and re-offered on every
   open** (2026-11-12). `thread_notes` turns the board into a header note
   (`thread:<label>`, naming the area and pointing at
-  `assistantstate__state_items(thread=…)`) plus one note per row: the full title, the
+  `grouse-tools__state_items(thread=…)`) plus one note per row: the full title, the
   row's `detail`, and a footer naming its id, kind, state and due date. The relay
-  (`notify__thread_note`, `key`) writes a note only when the conversation does not
+  (`grouse-tools__thread_note`, `key`) writes a note only when the conversation does not
   already mention that key, which is what makes re-offering free AND self-healing: a
   thread that gained an item gains exactly that item's note next time it is opened, one
   that is current gets nothing, and one minted before the notes carried detail is
@@ -321,7 +326,7 @@ keep them when extending the core.
 - **A file the server shares is a REFERENCE in the transcript, and its bytes are
   pulled on demand.** `ItemKind::File` rows carry `{name, mime, bytes, path,
   sha256}` and never the payload; `Core::fetch_file` chunks
-  `attachments__attachment_read` (512 KiB — roam's `RoamCodec::MAX_FRAME_BYTES`
+  `grouse-tools__attachment_read` (512 KiB — roam's `RoamCodec::MAX_FRAME_BYTES`
   is 1 MiB and *drops* overflow) into `<cache>/files/<digest16>-<name>`. Putting
   the bytes in the transcript is what must not happen: a tool result with an
   embedded blob is stored verbatim in `sessions.db`, re-sent on every replay and
@@ -351,6 +356,7 @@ keep them when extending the core.
 |`core/`|Rust workspace (`core/Cargo.toml` is the workspace root — the repo root has no Cargo.toml). The three crates above. `core/CONTRACT.md` = the uniffi interface spec; `core/grouse-core/INTERNAL.md` = pinned internal module seams + threading model.|
 |`core/grouse-core/src/`|`lib.rs` (uniffi surface + Core/GrouseUnstable objects), `capi.rs` (the `grouse_*` C ABI for the desktop), `transport.rs` (WsTransport), `session.rs` (the single session layer: ACP params, wire→item translation, `PaintPlan`, `SessionHub` + display gate, `DispatchHost`/`dispatch`, `ChatEndpoint`, `connect_client`), `spine.rs` (main connection: dial + handshake + reconnect + server requests), `transcript.rs` (TranscriptStore: chunks → items, the 60-item window), `cache.rs` (CacheStore: per-session transcript + tools), `unstable.rs` (the `_goose/unstable/*` shim), `roam.rs` (peer registry: iroh transport, supervisor, id namespace), `notify.rs` (push policy), `speak.rs` (TTS chunking), `summarize.rs` (tool-run labels). Bindings staged in `bindings/kotlin/`.|
 |`core/grouse-roam-core/src/`|iroh transport (`lib.rs`), C ABI (`capi.rs`, `grc_*` symbols). An rlib dependency of `grouse-core` — no separate `.so` ships.|
+|`server/grouse-tools/`|Grouse-owned MCP server: identity, files, notify/ask_user, state proxy and prepared send; stdio + Streamable-HTTP, wheel and container. Owned by `docs/GROUSE_TOOLS_CONTRACT.md`.|
 |`clients/desktop/`|Qt6/KF6 Kirigami thin client: QML + `corebridge` (dlopen of `libgrouse_core.so`, the only wire path), plus the host-side KRunner plugin (its own `AGENTS.md` is the C++-side contract).|
 |`clients/android/`|Kotlin/Compose client (app) + `grouse-core-aar` module carrying the uniffi bindings and native `.so`s.|
 |`clients/cli/`|Rust TUI — **README placeholder only, no `Cargo.toml` yet.**|
@@ -381,6 +387,8 @@ cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
 ```sh
 just build         # cargo build --manifest-path core/Cargo.toml
 just test          # cargo test  --manifest-path core/Cargo.toml
+just tools-test    # make -C server/grouse-tools test
+just version-check # python3 scripts/sync-version.py --check
 just desktop       # cd clients/desktop && ./build-flatpak.sh
 just android-libs  # ./scripts/build-android-libs.sh   (regenerate .so + uniffi Kotlin)
 just android       # cd clients/android && ./gradlew assembleDebug
@@ -467,8 +475,8 @@ gitleaks detect --source .    # CI-gated; a commit must not contain secrets
 The workflow files themselves are the source of truth for CI's jobs, triggers and
 required checks — read them before claiming that a check exists; do not duplicate
 their contents here (a table of jobs goes stale the moment a workflow changes).
-That directory currently holds `core.yml`, `android.yml`, `parity.yml`,
-`flatpak.yml`, `codeql.yml`, `secrets.yml`, `macos.yml`, `gate.yml` and
+That directory currently holds `core.yml`, `android.yml`, `grouse-tools.yml`,
+`parity.yml`, `flatpak.yml`, `codeql.yml`, `secrets.yml`, `macos.yml`, `gate.yml` and
 `release.yml`. Android JVM tests, desktop `ctest` and the parity ratchet are gated
 in those workflows; QML lint and the `xvfb-run` page-load check remain manual, and
 `macos.yml` guards the Swift bindings without compiling Swift.

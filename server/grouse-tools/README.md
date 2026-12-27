@@ -1,144 +1,122 @@
 # grouse-tools
 
-**One goose extension for every grouse server-side feature.** Add one URL to goose and the
-client gets attachments, notifications, thread notes and My Day — instead of three extension
-blocks across two containers.
+**One Goose extension for every Grouse-owned server capability.** Files, notifications,
+`ask_user`, My Day/threads, identity, and the narrow prepared-send operation share one process and
+one namespace: `grouse-tools__*`.
 
-This repo is the home of that extension: the MCP front door, the tool contract, the one-click
-installer, and the image/quadlet that run it.
+This directory is part of the [Grouse monorepo](../../README.md). The normative ownership,
+versioning, compatibility, settings, and installation rules are in
+[`docs/GROUSE_TOOLS_CONTRACT.md`](../../docs/GROUSE_TOOLS_CONTRACT.md); the per-tool shapes are in
+[`docs/TOOLS.md`](docs/TOOLS.md).
 
 ```
   goose  ──MCP──▶  grouse-tools  ──┬── attachments (in-process)
-   │                    │          ├── notify      (in-process, ACP into goose)
-   │                    │          └── state       (proxy → state store)
+   │                    │          ├── notify + ask_user (in-process)
+   │                    │          ├── identity + prepared send (in-process)
+   │                    │          └── state (proxy → assistant-state)
    └──── ACP (chat) ────┘
 ```
 
+Third-party stores stay behind that front door. `assistant-state` keeps its database and Nextcloud
+keeps mail and its credentials; Grouse clients do not call those integrations directly.
+
 ## Install
 
-Three shapes, one extension. Pick by where the server should live.
+Use **Settings → Grouse features → Install grouse-tools** in Android or desktop.
 
-**1. In goose itself, from PyPI — the one-block install.** Press the uvx link in `install.html`,
-or paste this into goose Desktop's deeplink handler:
+- **StdIO (one click):** installs on the *connected* Goose server through its extension-add API.
+  The command is `/usr/bin/env uvx`, pinned to the client's exact release tag and this
+  subdirectory. The server needs `uvx` on `PATH` and access to GitHub. One child is spawned per
+  session, so this is for a laptop or a small server.
+- **Streamable HTTP (instructions in Settings):** one process for every session, recommended for a
+  busy server. Build this directory's `Containerfile`, run it where Goose can reach it, and use
+  `http://grouse-tools:8770/mcp` in one extension block named `grouse-tools`.
 
-```
-goose://extension?cmd=uvx&arg=grouse-tools&name=grouse-tools&id=grouse-tools&timeout=300
-```
+For a manual/deeplink install from this directory:
 
-Nothing has to exist on the machine first. `uvx` fetches the package and runs the stdio
-server. Works out of the box for the file tools; push and thread notes need the env below.
-
-Until the package is on PyPI, use the git form — same install, but the repo must be public:
-
-```
-make deeplink-uvx SPEC=git+https://github.com/ccgauvin94/grouse-tools
-```
-
-**2. A server you run once — recommended where many chats are live.** Build and run the image
-(or the quadlet) somewhere the goose server can reach, then install by URL:
-
-```
-podman build -t localhost/grouse-tools:latest -f Containerfile .
+```sh
+# Replace 0.4.0 with the root VERSION you are installing.
+make deeplink-uvx SPEC='git+https://github.com/ccgauvin94/grouse.git@v0.4.0#subdirectory=server/grouse-tools'
 make deeplink URL=http://grouse-tools:8770/mcp
 ```
 
-**3. A checkout on this machine — `type: stdio` in `config.yaml`.** `run_stdio.py` is the same
-server from a checkout; the block shape is in its docstring.
+The standalone `install.html` generates the same forms. Whichever transport you choose, enable the
+extension and open a **new chat** — Goose freezes a session's extension list at creation.
 
-Whichever you pick, the extension is added as one block named `grouse-tools`. Enable it, then
-open a **new chat** — goose freezes a session's tool list at creation.
+## Transports
 
-For route 2, the URL is the one goose dials, not your browser's: `http://grouse-tools:8770/mcp`
-on the same podman network, or a published/LAN address across hosts. The server is stateless
-and safe to expose behind a bearer-checking proxy; it parses untrusted files, so keep it off
-the public internet.
-
-## Two transports, and when to use which
-
-This is a goose extension either way — `goose://extension` installs an MCP server, and where
-that server runs is a separate decision.
-
-| | `run_http.py` | `run_stdio.py` |
+| | StdIO | Streamable HTTP |
 |---|---|---|
-| shape | one process, every session | one child **per session** |
-| install | URL deeplink, works from any goose and any client | `type: stdio` block in `config.yaml` |
-| best for | a server with many live chats | a laptop, a single-user install |
+| Entry point | `grouse-tools` / `run_stdio.py` | `grouse-tools-http` / `run_http.py` |
+| Process model | one child **per session** | one process for every session |
+| Best for | laptop/single user | a server with many live chats |
+| Elicitation | worker thread keeps stdin open for the answer | request-scoped SSE stream |
 
-The per-session cost is the reason the container exists: measured on a goose server with 37
-live sessions, stdio notify children alone were ~785 MB. A server should run the HTTP server
-once. Both entry points call the same `handle()`, so the tool surface cannot drift between
-them.
+Both call the same `handle()` and the same dynamic `tool_list()`; transport choice cannot change
+the tool schema. `ask_user` needs the legacy `2025-11-25` MCP protocol and form-elicitation
+capability. Option descriptions are folded into titles because Goose's typed schema keeps only
+`const` and `title`.
 
-Desktop will only accept a stdio deeplink whose `cmd` is `cu`, `docker`, `jbang`, `npx`,
-`uvx` or `goose` — `python3` is refused there, so a `python3` install is a `config.yaml` edit.
-Publishing the package and installing via `uvx` is the one-click stdio path.
+## Capabilities
 
-## Tool contract
+- **Identity:** `grouse_tools_info` reports the shared release version, independent contract
+  version, current capabilities, and transports. MCP `initialize` carries the same handshake.
+- **Files:** chunked upload, store-only download/share/list/extract, and optional vision.
+- **Notify:** push, thread notes, compaction, session housekeeping, and the recipe clock.
+- **Ask:** `ask_user`, a 2–5 option clarifying question rendered by the client.
+- **State:** discovered assistant-state tools, including every tool required by My Day/threads.
+  Discovery updates the *next* `tools/list`; it is not a stale import-time snapshot.
+- **Prepared send:** `state_prepared_send` revalidates the exact prepared hash and confirmed To/Cc,
+  allowlists the one mail action and its arguments, and executes it through Goose's existing ACP
+  connection. No Nextcloud credential is copied here. An ambiguous outcome means **check Sent**,
+  never an automatic retry.
 
-Everything below is a tool the client (or a recipe) may call. Names are load-bearing: a rename
-is a coordinated client release, and `tests/test_contract.py` fails if one disappears.
+See [`docs/TOOLS.md`](docs/TOOLS.md) for the complete client-required inventory and argument shapes.
 
-| group | tools | what it does |
-|---|---|---|
-| files | `attachment_begin`, `attachment_chunk`, `attachment_commit`, `attachment_share`, `attachment_read`, `describe_image` | the phone uploads in chunks; the agent shares a file by path and the client pulls the bytes on demand |
-| notify | `notify`, `thread_note`, `compact_thread`, `tidy_sessions`, `purge_sessions` | a push to the phone; one line appended into a thread's own conversation; session housekeeping |
-| state | `state_items`, `state_item`, `state_close`, `state_snooze`, `state_react`, `state_sensitivity`, `state_sensitivity_preview`, `task_list`, `thread_sessions`, `thread_link`, `thread_timeline` | My Day's open loops and handovers, the thread map, an area's timeline (proxied to the state store) |
-| ask | `ask_user` | a 2–5 option clarifying question, rendered by the client through MCP form elicitation; returns the chosen label (or declined/cancelled) |
+## Environment
 
-`ask_user` is a server→client request mid-tool-call, so the HTTP transport answers that tool
-call with a request-scoped SSE stream (`streaming_tools={"ask_user"}` in `http_server.py`) and
-the stdio transport keeps reading stdin while the call waits on a worker thread. It requires an
-MCP client that negotiated the legacy `2025-11-25` protocol and advertised form elicitation;
-option descriptions are folded into option titles because goose's typed MCP schema drops them.
+See [`.env.example`](.env.example). In short:
 
-`docs/TOOLS.md` has the per-tool shapes and the invariants behind them.
+- **Files:** `ATTACHMENTS_DIR`, `ATTACHMENTS_IMPORT_ROOTS`, optional `VISION_URL` /
+  `VISION_MODEL` / `VISION_API_KEY`.
+- **Notify:** `GOOSE_ACP_HOST` / `GOOSE_ACP_PORT` / `GOOSE_SERVER__SECRET_KEY`,
+  `GOOSE_SESSIONS_DB`, and `GOOSE_PUSH_ENDPOINT` as bootstrap only. The live endpoint is learned
+  over ACP.
+- **State:** `ASSISTANT_STATE_URL` and `ASSISTANT_STATE_TOKEN`. Unset or unreachable means state
+  tools are not advertised; local tools still work.
+- **Prepared send:** the state operation plus ACP secret must both be present. `GOOSE_WORKING_DIR`
+  overrides the hidden session's default `/workspace`.
 
-## Why the state half is proxied
+The one-click install supplies the conventional `ASSISTANT_STATE_URL=http://assistant-state:8765`
+and names the two secret keys above. Edit that URL for a different backend layout.
 
-The state store owns a SQLite schema, migrations, salience, a matcher and a maintenance
-timer. Folding it in here would mean copying thousands of lines (a fork that drifts) or moving
-a live store. Proxying keeps one tool surface for the client and leaves the store where it
-belongs.
-`ASSISTANT_STATE_URL` unset ⇒ the state tools are simply not advertised; everything else still
-works, which is what makes this installable on a goose host that has no assistant.
+## Compatibility
 
-## Env
+New clients call `grouse-tools__*` first. Only an explicit unknown-tool answer permits one retry
+with the complete legacy pair (`attachments__*`, `notify__*`, or `assistantstate__*`), cached per
+endpoint and tool group. Real errors and ambiguous outcomes are never retried. New versioned
+capabilities have no legacy fallback.
 
-See `.env.example`. The three groups need:
+Keep legacy blocks during a mixed-version fleet. Older clients still use them, and older prepared
+send still calls Nextcloud directly. Remove them only after every client has moved to the
+versioned server operation.
 
-- **files**: `ATTACHMENTS_DIR` (required), `ATTACHMENTS_IMPORT_ROOTS`, optional vision
-  (`VISION_URL`/`VISION_MODEL`/`VISION_API_KEY`) for `describe_image`.
-- **notify**: `GOOSE_ACP_HOST`/`GOOSE_ACP_PORT`/`GOOSE_SERVER__SECRET_KEY` (ACP to the same
-  goose), `GOOSE_SESSIONS_DB` (the sessions *directory*), `GOOSE_PUSH_ENDPOINT` as a bootstrap
-  only — the live UnifiedPush endpoint is learned over ACP and left behind for the senders.
-- **state**: `ASSISTANT_STATE_URL`, `ASSISTANT_STATE_TOKEN`.
+## Develop and verify
 
-## Compatibility with the legacy blocks
-
-goose namespaces a tool by its extension block, so this block makes every tool
-`grouse-tools__<tool>`. Deployments that still declare the old `attachments`, `notify` and
-`assistant-state` blocks keep working unchanged; nothing here removes them. Moving a client to
-the merged name is a client change (the core currently asks for `assistantstate__…`,
-`notify__…`, `attachments__…`), tracked in `docs/TOOLS.md`.
-
-## Layout
-
-```
-src/grouse_tools/__init__.py   the front door: TOOLS, handle(), routing, state proxy
-src/grouse_tools/ask_user.py   the MCP elicitation question tool
-src/mcp_http.py                the stdlib Streamable-HTTP transport (no SDK, no pip)
-vendor/                        attachments_mcp + notify_mcp (a snapshot; scripts/sync-vendor.sh)
-run_http.py                    the entry point (one process, every session)
-run_stdio.py                   the stdio entry point (one child per session)
-install.html, scripts/deeplink.py   the one-click installer
-Containerfile, deploy/         image + rootless podman quadlet
-tests/                         the tool contract (stdlib unittest)
+```sh
+make test                         # Python 3.12, stdlib unittest
+uv build                          # wheel + sdist; version comes from ../../VERSION
+podman build -t localhost/grouse-tools:latest -f Containerfile .
+../../scripts/sync-version.py --check
 ```
 
-`vendor/` is a snapshot of implementations that are developed elsewhere today, because a
-container there serves them. `scripts/sync-vendor.sh` is the only sanctioned way to refresh
-it; retire it when those packages move here.
+From the monorepo root, `.github/workflows/grouse-tools.yml` also smoke-tests the packaged wheel
+and a real HTTP container. `release.yml` builds the wheel and container archive from the same tag
+as the Android APK and desktop Flatpak.
+
+`vendor/` contains snapshots of implementations developed elsewhere. `scripts/sync-vendor.sh` is
+the only sanctioned way to refresh them; review the resulting diff and rerun the full suite.
 
 ## License
 
-AGPL-3.0-or-later, matching grouse.
+AGPL-3.0-or-later, matching Grouse.

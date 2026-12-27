@@ -188,6 +188,7 @@ private:
     void refreshToolGroups();
     void syncRunSummariesToCore();
     void syncFeaturesToCore();
+    void syncGrouseToolsToCore();
     void syncAssistantStackToCore();
     void syncAdvisorToCore();
     void syncRescaleToCore();

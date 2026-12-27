@@ -271,6 +271,10 @@ public:
         void (*grouse_set_advisor)(void *h, int on);
         /// Whether dev-session turns are reviewed.
         int (*grouse_advisor)(void *h);
+        /// ABI 35: the versioned grouse-tools settings gate.
+        void (*grouse_set_grouse_tools)(void *h, int on);
+        int (*grouse_grouse_tools_enabled)(void *h);
+        void (*grouse_unstable_install_grouse_tools_stdio)(void *h);
     };
 
     /// Process-scoped singleton. First call performs the dlopen + symbol
