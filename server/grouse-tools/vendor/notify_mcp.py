@@ -52,6 +52,35 @@ TOOLS = [
                     "type": "string",
                     "description": "One short plain-text sentence. No markdown, no greeting.",
                 },
+                "card": {
+                    "type": "object",
+                    "description": (
+                        "Optional: show this in the assistant thread as a CARD about board "
+                        "items instead of a plain line. `type` is 'briefing' (the morning "
+                        "summary), 'update' (something changed on an item) or 'call' (an "
+                        "item needs the user's yes: its decision or prepared draft becomes "
+                        "the card's buttons). `items` are the board rows it is about, by id, "
+                        "with their titles. The card carries no action of its own: every "
+                        "button comes from the named row. `text` is still the push."
+                    ),
+                    "properties": {
+                        "type": {"type": "string", "enum": ["briefing", "update", "call"]},
+                        "title": {"type": "string"},
+                        "body": {"type": "string"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "title": {"type": "string"},
+                                },
+                                "required": ["id"],
+                            },
+                        },
+                    },
+                    "required": ["type"],
+                },
                 "target": {
                     "type": "string",
                     "enum": ["thread", "tasks"],
@@ -318,6 +347,57 @@ def relay(acp: "Acp", sid: str, text: str) -> str:
     except Exception as e:  # delivery must degrade, never abort the push
         return f"relay failed: {type(e).__name__}: {str(e)[:80]}"
     return f"relayed into {sid} (direct db)"
+
+
+CARD_TYPES = ("briefing", "update", "call")
+CARD_FENCE = "```grouse-card"
+
+
+def card_block(card: dict, at: str = "") -> str:
+    """The fenced card block Grouse draws (docs/CARDS.md), or "" when invalid.
+
+    Written in the canonical form the core re-serialises: every field, this key order,
+    no spaces, and the same limits. A card in this form round-trips through a client's
+    cache without being redrawn.
+    """
+    if not isinstance(card, dict):
+        return ""
+    kind = str(card.get("type") or "").strip()
+    if kind not in CARD_TYPES:
+        return ""
+
+    def text(value, limit: int) -> str:
+        return str(value or "").strip()[:limit]
+
+    items = []
+    for ref in card.get("items") or []:
+        if not isinstance(ref, dict):
+            continue
+        rid = str(ref.get("id") or "").strip()
+        if not rid or len(rid) > 80:
+            continue
+        items.append({"id": rid, "title": text(ref.get("title"), 160)})
+        if len(items) == 12:
+            break
+    if kind == "call" and not items:
+        return ""
+    body = {
+        "v": 1,
+        "type": kind,
+        "id": text(card.get("id"), 80),
+        "title": text(card.get("title"), 160),
+        "body": text(card.get("body"), 4000),
+        "at": text(at or card.get("at"), 40),
+        "items": items,
+    }
+    return f"{CARD_FENCE}\n{json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n```"
+
+
+def with_card(text: str, card) -> str:
+    """The thread row for a notify call: readable text, then an optional card block."""
+    block = card_block(card, at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")) \
+        if card else ""
+    return f"{text}\n\n{block}" if block else text
 
 
 def normalise_label(name: str | None) -> str:
@@ -910,7 +990,8 @@ def call_tool(name: str, arguments: dict) -> dict | None:
         return _text(f"push failed: {exc}", error=True)
     if acp is not None:
         try:
-            notes.append(relay(acp, sid, text))
+            # The push stays the plain sentence; the thread row carries the optional card.
+            notes.append(relay(acp, sid, with_card(text, a.get("card"))))
         except (OSError, RuntimeError, http.client.HTTPException) as exc:
             notes.append(f"relay failed: {exc}")
     # Report both outcomes so a partial success is visible rather than looking like a clean one.

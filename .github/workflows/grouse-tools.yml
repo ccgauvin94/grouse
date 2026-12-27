@@ -64,6 +64,11 @@ jobs:
         run: |
           set -euo pipefail
           podman build -t localhost/grouse-tools:ci -f server/grouse-tools/Containerfile server/grouse-tools
+          mkdir -p "$RUNNER_TEMP/grouse-tools-write"
+          podman run --rm --userns=keep-id:uid=1000,gid=1000 --entrypoint python3 \
+            -v "$RUNNER_TEMP/grouse-tools-write:/data:z" localhost/grouse-tools:ci \
+            -c "import os; from pathlib import Path; assert os.getuid() == 1000; Path('/data/probe').write_text('ok')"
+          test "$(cat "$RUNNER_TEMP/grouse-tools-write/probe")" = ok
           podman run -d --rm --name grouse-tools-ci -p 127.0.0.1:18770:8770 localhost/grouse-tools:ci
           trap 'podman stop grouse-tools-ci >/dev/null 2>&1 || true' EXIT
           python3 - <<'PY'
