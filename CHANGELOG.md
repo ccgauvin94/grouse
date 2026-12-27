@@ -4,7 +4,7 @@ All notable changes to Grouse are recorded here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-26
 
 ### Added — one versioned Grouse ↔ grouse-tools contract
 
@@ -50,8 +50,6 @@ All notable changes to Grouse are recorded here. The format is based on
   the reply are now included IN FULL, tool-call coverage raised to 40, and the prompt names
   `…` clips on individual tool arguments/results so the reviewer reads the file or command
   instead of guessing.
-
-## [0.4] - 2026-12-24
 
 ### Added — a chat running on another device shows as running in the lists (gh#62)
 
