@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "grouse-tools"
-version = "0.2.0"
+dynamic = ["version"]
 description = "One goose MCP extension for every grouse server-side feature"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -17,7 +17,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/ccgauvin94/grouse-tools"
+Homepage = "https://github.com/ccgauvin94/grouse/tree/main/server/grouse-tools"
+
+[tool.hatch.version]
+path = "src/grouse_tools/_version.py"
 
 [project.scripts]
 grouse-tools = "grouse_tools.cli:stdio_main"
@@ -38,8 +41,16 @@ packages = ["src/grouse_tools"]
 include = [
   "/src",
   "/vendor",
+  "/scripts",
+  "/docs",
+  "/deploy",
   "/run_http.py",
   "/run_stdio.py",
   "/README.md",
   "/LICENSE",
+  "/AGENTS.md",
+  "/Containerfile",
+  "/Makefile",
+  "/install.html",
+  "/.env.example",
 ]

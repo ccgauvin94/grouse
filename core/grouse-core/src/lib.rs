@@ -40,8 +40,11 @@ pub mod cards;
 mod android_context;
 mod connection;
 mod followed_run;
+mod grouse_tools;
 mod hidden;
 mod my_day;
+#[cfg(test)]
+mod my_day_tests;
 mod paging;
 mod roam_intents;
 
@@ -65,6 +68,7 @@ mod tasks;
 pub mod transcript;
 pub mod transport;
 pub mod unstable;
+mod version;
 
 pub use transport::WsTransport;
 pub use unstable::GrouseUnstable;
@@ -258,7 +262,7 @@ pub enum ItemKind {
     ToolGroup,
     Chart,
     McpApp,
-    /// A file the SERVER shared (`attachments__attachment_share`). Carries the
+    /// A file the SERVER shared (`grouse-tools__attachment_share`). Carries the
     /// reference in `files` and never the bytes — the client fetches them with
     /// `Core::fetch_file`, so the transcript, the session store and every replay
     /// stay small (see `attachments::SharedFile`).
@@ -1475,6 +1479,9 @@ struct CoreInner {
     /// written at `session/new`, and the UIs hide the entry points. Default ON so a client
     /// that never sets it keeps its old behaviour.
     features: std::sync::atomic::AtomicBool,
+    /// Sub-switch under `features`: the versioned grouse-tools MCP contract (files,
+    /// notifications, My Day/threads). Default ON so an upgrade keeps existing behavior.
+    grouse_tools: std::sync::atomic::AtomicBool,
     /// Sub-switch under `features`: the assistant stack (My Day, threads, the Assistant chat).
     /// Off while `features` is on is a grouse client that does not use the operator's
     /// assistant — a stock-goose-plus-medical-records deployment, for instance.
@@ -1514,10 +1521,9 @@ struct CoreInner {
     /// Refreshed with the My Day lists; the label set that needs one is derived from
     /// those same rows.
     thread_map: Mutex<std::collections::BTreeMap<String, String>>,
-    /// Which extension block each grouse tool GROUP answers to on this endpoint, once the
-    /// server has said the legacy prefix is unknown: `assistantstate`/`notify`/`attachments`
-    /// → `grouse-tools` (the single-block install). Empty is every deployment until it
-    /// installs the merged extension, and means "use the legacy constants".
+    /// The canonical/legacy pair each tool GROUP answered with on this ENDPOINT.
+    /// Key = `<peer label>:<group>`; value = `grouse-tools` or the legacy key. Canonical
+    /// is always tried first; only an explicit unknown-tool answer selects the fallback.
     tool_prefix: Mutex<HashMap<String, String>>,
     /// Serialises My Day refreshes.
     ///
@@ -1695,6 +1701,7 @@ impl Core {
                 listener,
                 image_rescale: std::sync::atomic::AtomicBool::new(true),
                 features: std::sync::atomic::AtomicBool::new(true),
+                grouse_tools: std::sync::atomic::AtomicBool::new(true),
                 assistant: std::sync::atomic::AtomicBool::new(true),
                 hub,
                 cache: Arc::new(CacheStore::new(cache_dir)),
@@ -2552,6 +2559,16 @@ impl Core {
         mime: String,
         sha256: String,
     ) {
+        if !self.grouse_tools_wanted() {
+            self.inner.listener.on_file(crate::attachments::FileEvent::Failed {
+                path,
+                name,
+                message: "grouse-tools is disabled in Grouse settings".to_string(),
+                session_id,
+                request_id: String::new(),
+            });
+            return;
+        }
         let this = self.clone();
         crate::roam::runtime().spawn(async move {
             let display = session_id.clone();
@@ -2591,6 +2608,10 @@ impl Core {
         files: Vec<Arc<dyn FileSource>>,
         expect: Option<SendExpect>,
     ) {
+        if !files.is_empty() && !self.grouse_tools_wanted() {
+            self.alert("grouse-tools is disabled in Grouse settings — the message and its attachments were NOT sent");
+            return;
+        }
         if files.is_empty() {
             self.send_prompt(prompt, expect);
             return;
@@ -3165,7 +3186,7 @@ impl Core {
     /// The master switch: everything grouse adds that stock goose does not have
     /// (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
     ///
-    /// Gated when OFF, in the core: My Day's `assistantstate__*` calls, the thread map and
+    /// Gated when OFF, in the core: My Day's `grouse-tools__*` calls, the thread map and
     /// its notes, the area timeline, the sensitivity readout, the Assistant chat's entry
     /// points (`open_thread`), the dev advisor and the tool-run labels, plus the
     /// `grouse.mode` / `grouse.project` tags written at `session/new`. The CLIENTS gate their
@@ -3188,8 +3209,7 @@ impl Core {
             .features
             .store(enabled, std::sync::atomic::Ordering::Relaxed);
         if was && !enabled {
-            self.inner.thread_map.lock().clear();
-            self.inner.last_notes.lock().clear();
+            self.clear_grouse_tool_state();
             self.note("features: OFF — no My Day, threads, Assistant, advisor, run labels or push");
         } else if !was && enabled {
             self.note("features: ON");
@@ -3198,6 +3218,26 @@ impl Core {
         if let Some(conn) = self.inner.conn.lock().clone() {
             conn.set_features(enabled);
         }
+    }
+
+    /// Sub-switch under the master: the versioned grouse-tools MCP contract. OFF refuses
+    /// file transfer and every client-initiated grouse tool call; the UI also hides the
+    /// attachment, push and My Day entry points. Default ON for upgrade compatibility.
+    pub fn set_grouse_tools(&self, enabled: bool) {
+        let was = self.grouse_tools_enabled();
+        self.inner
+            .grouse_tools
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        if was && !enabled {
+            self.clear_grouse_tool_state();
+        }
+        self.note(format!("features: grouse-tools {}", if enabled { "ON" } else { "OFF" }));
+    }
+
+    pub fn grouse_tools_enabled(&self) -> bool {
+        self.inner
+            .grouse_tools
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Sub-switch under the master: the assistant stack only (My Day, threads, the Assistant
@@ -3235,9 +3275,9 @@ impl Core {
     }
 
     /// Every caller of this one is an assistant-stack call (My Day, threads, timeline,
-    /// sensitivity, the Assistant chat), so it checks the sub-switch as well as the master.
+    /// sensitivity, the Assistant chat), so it checks both sub-switches as well as the master.
     fn assistant_wanted(&self) -> bool {
-        if !self.features_wanted() {
+        if !self.grouse_tools_wanted() {
             return false;
         }
         if !self.assistant_stack() {
@@ -3442,7 +3482,7 @@ impl Core {
     /// paints is a real answer — never a half-refreshed one whose failed section
     /// would read as "nothing is open".
     pub fn tasks_paint(&self) -> bool {
-        if !self.assistant_stack() || !self.features() {
+        if !self.assistant_stack() || !self.features() || !self.grouse_tools_enabled() {
             return false;
         }
         let Some(json) = self.inner.cache.load_tasks() else {
@@ -3510,11 +3550,11 @@ impl Core {
         });
     }
 
-    /// The Send tap on a drafted reply: assistant-state checks the text is current and
-    /// complete and answers with the one mail action; the core runs it on the hidden
-    /// session (only the allow-listed tool, `tasks::send_call_params`) and reports the
-    /// outcome back, which marks the row as waiting on them or puts the draft back.
-    /// `to` and `cc` are the recipients the confirmation showed; the action must match.
+    /// The Send tap on a drafted reply: the core first verifies the grouse-tools
+    /// contract/capability handshake, then sends only the exact hash and confirmed To/Cc
+    /// to `grouse-tools__state_prepared_send`. The server revalidates and executes the
+    /// allowlisted action and records the outcome. A lost response means CHECK SENT,
+    /// never an automatic retry or a fallback to a direct Nextcloud call.
     pub fn prepared_send(&self, id: String, content: String, to: String, cc: String) {
         if !self.assistant_wanted() {
             return;
@@ -3772,6 +3812,25 @@ fn merge_config_options(existing: &mut Vec<ConfigOption>, options: Vec<ConfigOpt
 }
 
 impl Core {
+    fn clear_grouse_tool_state(&self) {
+        self.inner.tool_prefix.lock().clear();
+        *self.inner.tasks_session.lock() = None;
+        self.inner.file_sessions.lock().clear();
+        self.inner.thread_map.lock().clear();
+        self.inner.last_notes.lock().clear();
+    }
+
+    /// The grouse-tools gate every client-initiated contract call goes through.
+    fn grouse_tools_wanted(&self) -> bool {
+        if !self.features_wanted() {
+            return false;
+        }
+        if !self.grouse_tools_enabled() {
+            self.note("features: grouse-tools call refused — its sub-switch is off");
+            return false;
+        }
+        true
+    }
 
     /// The store of the chat the UI is showing, if any.
     fn store(&self) -> Option<Arc<TranscriptStore>> {

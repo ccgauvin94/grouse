@@ -70,6 +70,14 @@ android-release:
 publish-apk slug:
     ./scripts/publish-apk.sh {{slug}}
 
+# grouse-tools: server contract, both transports and prepared-send safety.
+tools-test:
+    make -C server/grouse-tools test
+
+# Root VERSION -> Android/desktop/macOS/Rust/Python/installer consistency.
+version-check:
+    python3 scripts/sync-version.py --check
+
 # The client parity ratchet: every surface the core exposes must be implemented
 # or explicitly excluded in every client (docs/PARITY.md). Runs in CI too.
 parity:

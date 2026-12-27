@@ -13,6 +13,9 @@ impl Core {
     /// One grouse tool call, with the merged-extension compatibility retry (see
     /// [`Core::call_grouse_tool`]).
     pub(crate) async fn tasks_call<F: Fn(&str) -> Value>(&self, build: F) -> Result<String, String> {
+        if !self.grouse_tools_wanted() {
+            return Err("grouse-tools is disabled in Grouse settings".to_string());
+        }
         let (conn, wire) = self.tasks_wire().await?;
         let reply = self.call_grouse_tool(conn.as_ref(), build(&wire)).await;
         match reply {
@@ -34,56 +37,62 @@ impl Core {
         }
     }
 
-    /// `_goose/unstable/tools/call` with ONE compatibility retry.
-    ///
-    /// A deployment may expose every grouse tool under a single extension block — the
-    /// single-click `grouse-tools` install (github.com/ccgauvin94/grouse-tools). goose
-    /// namespaces a tool by its BLOCK, so those tools arrive as `grouse-tools__<tool>` while
-    /// the constants here still say `assistantstate__` / `notify__` / `attachments__` (the
-    /// three legacy blocks, which every shipped client still asks for). Rather than a config
-    /// resolution pass and a coordinated client release, the call retries once under the
-    /// merged prefix when the server says the name is unknown, and remembers the winner so
-    /// only the first call of a session pays for it.
-    ///
-    /// The block must be named `grouse-tools` for this path; the installer's deeplink pins
-    /// that name. An unrecognised failure is returned untouched — this must never turn one
-    /// real error into a second call.
+    /// One contract call: canonical `grouse-tools` first, legacy pair only on an
+    /// explicit unknown-tool answer. Both `name` and `extensionName` move together,
+    /// the selected pair is remembered per ENDPOINT + tool group, and only a
+    /// non-error result is cached. Versioned capabilities have no legacy alternate.
     pub(crate) async fn call_grouse_tool(
         &self,
         conn: &dyn crate::session::ChatEndpoint,
-        mut params: Value,
+        params: Value,
     ) -> Result<Value, crate::spine::AcpError> {
-        const MERGED: &str = "grouse-tools";
-        let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-        let Some((prefix, tool)) = name.split_once("__") else {
-            return crate::session::request(conn, "_goose/unstable/tools/call", params).await;
-        };
-        // What this endpoint has answered to before, per tool group. A merged install answers
-        // once with a not-found and then never pays again.
-        let remembered = self.inner.tool_prefix.lock().get(prefix).cloned();
-        if let Some(known) = remembered {
-            if known != prefix {
-                params["name"] = Value::String(format!("{known}__{tool}"));
-            }
+        if !self.grouse_tools_wanted() {
+            return Err(crate::spine::AcpError::invalid_params()
+                .data("grouse-tools is disabled in Grouse settings"));
         }
-        let reply = crate::session::request(conn, "_goose/unstable/tools/call", params.clone()).await;
-        let unknown = match &reply {
-            Err(error) => error.to_string().to_lowercase().contains("not found"),
-            Ok(value) => {
-                crate::tasks::is_error(value)
-                    && crate::tasks::content_text(value).to_lowercase().contains("not found")
-            }
+        let Some((canonical, group)) = crate::grouse_tools::canonical_params(&params) else {
+            return Err(crate::spine::AcpError::invalid_params()
+                .data("not a tool in the grouse-tools contract"));
         };
-        if !unknown || prefix == MERGED {
+        let legacy = crate::grouse_tools::legacy_params(&canonical, group);
+        let legacy_key = crate::grouse_tools::legacy_key(group);
+        let endpoint = conn.label().unwrap_or_default();
+        let cache_key = format!("{endpoint}:{}", group.cache_key());
+        let remembered = self.inner.tool_prefix.lock().get(&cache_key).cloned();
+        let prefer_legacy = legacy.is_some() && remembered.as_deref() == legacy_key;
+        let first = if prefer_legacy {
+            legacy.clone().expect("checked above")
+        } else {
+            canonical.clone()
+        };
+        let second = if prefer_legacy { Some(canonical.clone()) } else { legacy.clone() };
+        let first_key = if prefer_legacy {
+            legacy_key.unwrap_or(crate::grouse_tools::EXTENSION_KEY)
+        } else {
+            crate::grouse_tools::EXTENSION_KEY
+        };
+        let second_key = if prefer_legacy {
+            crate::grouse_tools::EXTENSION_KEY
+        } else {
+            legacy_key.unwrap_or(crate::grouse_tools::EXTENSION_KEY)
+        };
+        let succeeded = |reply: &Result<Value, crate::spine::AcpError>| {
+            matches!(reply, Ok(value) if !crate::tasks::is_error(value))
+        };
+
+        let reply = crate::session::request(conn, "_goose/unstable/tools/call", first).await;
+        if succeeded(&reply) {
+            self.inner.tool_prefix.lock().insert(cache_key.clone(), first_key.to_string());
+        }
+        if !crate::grouse_tools::is_unknown_tool(&reply) {
             return reply;
         }
-        params["name"] = Value::String(format!("{MERGED}__{tool}"));
-        let retried = crate::session::request(conn, "_goose/unstable/tools/call", params).await;
-        if retried.is_ok() {
-            self.inner
-                .tool_prefix
-                .lock()
-                .insert(prefix.to_string(), MERGED.to_string());
+        let Some(second) = second else {
+            return reply;
+        };
+        let retried = crate::session::request(conn, "_goose/unstable/tools/call", second).await;
+        if succeeded(&retried) {
+            self.inner.tool_prefix.lock().insert(cache_key, second_key.to_string());
         }
         retried
     }
@@ -439,68 +448,130 @@ pub(crate) fn issue_tags(row: &crate::tasks::IssueRow) -> Vec<(String, String)> 
     tags
 }
 
+fn prepared_send_capability(reply: &Value) -> Result<(), String> {
+    if crate::tasks::is_error(reply) {
+        return Err(crate::tasks::content_text(reply));
+    }
+    let info: Value = serde_json::from_str(&crate::tasks::content_text(reply))
+        .map_err(|_| "grouse-tools returned an invalid identity response".to_string())?;
+    let version = info.get("contractVersion").and_then(Value::as_u64).unwrap_or(0);
+    let capable = info
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .map(|caps| caps.iter().any(|cap| cap.as_str() == Some("prepared_send")))
+        .unwrap_or(false);
+    if version < crate::grouse_tools::CONTRACT_VERSION || !capable {
+        return Err(format!(
+            "grouse-tools {} does not support prepared send (contract {} required); update grouse-tools — no mail was sent",
+            info.get("version").and_then(Value::as_str).unwrap_or("unknown"),
+            crate::grouse_tools::CONTRACT_VERSION,
+        ));
+    }
+    Ok(())
+}
+
+fn send_outcome_is_unknown(message: &str) -> bool {
+    let message = message.to_lowercase();
+    message.contains("unknownsendoutcome")
+        || message.contains("outcome is unknown")
+        || message.contains("check sent")
+}
+
 impl Core {
-    /// `prepared_send`'s body: ask, run the one allowed action, report.
+    /// Prepared send is a versioned grouse-tools operation. The client supplies only
+    /// the exact hash and confirmed envelope; the server validates and executes the one
+    /// allowlisted action and records the result. No direct Nextcloud call remains here.
     pub(crate) async fn run_prepared_send(&self, id: &str, content: &str, to: &str, cc: &str) {
-        let reply = match self
-            .tasks_call(|wire| crate::tasks::prepared_params(wire, id, content, "send"))
-            .await
-        {
-            Ok(reply) => reply,
+        let (conn, wire) = match self.tasks_wire().await {
+            Ok(found) => found,
             Err(e) => {
                 self.alert(format!("Not sent: {e}"));
                 return;
             }
         };
-        let (conn, wire) = match self.tasks_wire().await {
-            Ok(found) => found,
-            Err(e) => {
-                self.report_send(id, content, &e).await;
-                return;
-            }
-        };
-        let params = match crate::tasks::send_call_params(&wire, &reply, to, cc) {
-            Ok(params) => params,
-            Err(e) => {
-                self.report_send(id, content, &e).await;
-                return;
-            }
-        };
-        eprintln!("[prepared-send] {id}: running the mail send action");
-        let outcome = crate::session::request(conn.as_ref(), "_goose/unstable/tools/call", params).await;
-        let error = match &outcome {
-            Ok(value) if crate::tasks::is_error(value) => Some(crate::tasks::content_text(value)),
-            Ok(_) => None,
-            Err(e) => {
-                // The request may have reached the mail server before the answer was lost,
-                // so this is UNKNOWN, not failed. Report nothing: the row stays `sending`,
-                // which refuses a second tap until the server's timeout, and he is told to
-                // look in Sent rather than invited to send it twice.
-                eprintln!("[prepared-send] {id}: outcome unknown: {e}");
-                self.alert(format!("The reply may or may not have been sent ({e}). Check Sent before trying again."));
-                return;
-            }
-        };
-        match error {
-            None => {
-                if let Err(e) = self
-                    .tasks_call(|wire| crate::tasks::send_report_params(wire, id, content, None))
-                    .await
-                {
-                    // The mail went; only the bookkeeping failed. Say so plainly rather
-                    // than inviting a second tap that would send it twice.
-                    self.alert(format!("Sent, but the board was not updated ({e})"));
+        let info = self
+            .call_grouse_tool(conn.as_ref(), crate::tasks::info_params(&wire))
+            .await;
+        match info {
+            Ok(reply) => {
+                if let Err(e) = prepared_send_capability(&reply) {
+                    self.alert(format!("Not sent: {e}"));
+                    return;
                 }
             }
-            Some(e) => self.report_send(id, content, &e).await,
+            Err(e) => {
+                self.alert(format!(
+                    "Not sent: could not verify the grouse-tools contract ({e}); no mail was sent"
+                ));
+                return;
+            }
+        }
+
+        let outcome = self
+            .call_grouse_tool(
+                conn.as_ref(),
+                crate::tasks::prepared_send_params(&wire, id, content, to, cc),
+            )
+            .await;
+        match outcome {
+            Ok(value) if crate::tasks::is_error(&value) => {
+                let message = crate::tasks::content_text(&value);
+                if send_outcome_is_unknown(&message) {
+                    self.alert(format!(
+                        "The reply may or may not have been sent ({message}). Check Sent before trying again."
+                    ));
+                } else {
+                    self.alert(format!("Not sent: {message}"));
+                }
+            }
+            Ok(_) => {
+                // grouse-tools recorded `sent`; the refresh that follows paints the row.
+            }
+            Err(e) => {
+                // The request may have reached grouse-tools and then the mail server.
+                // Never turn a lost response into an invitation to send a duplicate.
+                self.alert(format!(
+                    "The reply may or may not have been sent ({e}). Check Sent before trying again."
+                ));
+            }
         }
     }
+}
 
-    async fn report_send(&self, id: &str, content: &str, error: &str) {
-        eprintln!("[prepared-send] {id}: not sent: {error}");
-        let _ = self
-            .tasks_call(|wire| crate::tasks::send_report_params(wire, id, content, Some(error)))
-            .await;
-        self.alert(format!("Not sent: {error}"));
+#[cfg(test)]
+mod prepared_send_tests {
+    use super::*;
+
+    #[test]
+    fn identity_must_advertise_the_prepared_send_capability() {
+        let good = json!({"content": [{"type": "text", "text": format!(
+            r#"{{"version":"{}","contractVersion":1,"capabilities":["prepared_send"]}}"#,
+            crate::version::GROUSE_VERSION,
+        )}],
+            "isError": false});
+        assert!(prepared_send_capability(&good).is_ok());
+        let old = json!({"content": [{"type": "text", "text":
+            r#"{"version":"0.3.0","contractVersion":0,"capabilities":[]}"#}],
+            "isError": false});
+        assert!(prepared_send_capability(&old).unwrap_err().contains("no mail was sent"));
+    }
+
+    #[test]
+    fn only_an_explicit_unknown_outcome_gets_the_check_sent_wording() {
+        assert!(send_outcome_is_unknown("UnknownSendOutcome: outcome is unknown; check Sent"));
+        assert!(send_outcome_is_unknown("the outcome is unknown"));
+        assert!(!send_outcome_is_unknown("mail refused"));
+    }
+
+    #[test]
+    fn prepared_send_params_carry_only_the_confirmation() {
+        let params = crate::tasks::prepared_send_params("w", "i", "h", "a@example.org", "");
+        assert_eq!(params["name"], "grouse-tools__state_prepared_send");
+        assert_eq!(params["extensionName"], "grouse-tools");
+        assert_eq!(params["arguments"], json!({
+            "id": "i", "content": "h", "to": "a@example.org", "cc": ""
+        }));
+        assert!(params["arguments"].get("body").is_none());
+        assert!(params["arguments"].get("action").is_none());
     }
 }

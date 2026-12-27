@@ -379,6 +379,12 @@ class SecureStore(context: Context) {
         get() = cfg.getBoolean("features", true)
         set(v) = cfg.edit().putBoolean("features", v).apply()
 
+    /** Sub-switch under [features]: the versioned grouse-tools MCP contract.
+     *  ON by default so an upgrade keeps file transfer, push and My Day working. */
+    var grouseTools: Boolean
+        get() = cfg.getBoolean("grouse_tools", true)
+        set(v) = cfg.edit().putBoolean("grouse_tools", v).apply()
+
     /** Sub-switch under [features]: the assistant stack (My Day, threads, the Assistant chat). */
     var assistantEnabled: Boolean
         get() = cfg.getBoolean("assistant_enabled", false)

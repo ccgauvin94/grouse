@@ -2852,6 +2852,25 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         core.setFeatures(on)
     }
 
+    /** Sub-switch under [features]: the versioned grouse-tools MCP contract. */
+    val grouseToolsEnabled = mutableStateOf(store.grouseTools)
+    fun setGrouseToolsEnabled(on: Boolean) {
+        store.grouseTools = on
+        grouseToolsEnabled.value = on
+        core.setGrouseTools(on)
+        if (!on) Push.disable(appContext)
+    }
+
+    /** Install the same release's stdio server on the CONNECTED Goose server. */
+    fun installGrouseToolsStdio() {
+        if (!live) {
+            noteApp("grouse-tools install refused: not connected")
+            return
+        }
+        extensionsBusy.value = true
+        io { unstable.installGrouseToolsStdio() }
+    }
+
     /** Sub-switch under [features]: the assistant stack only. */
     val assistantEnabled = mutableStateOf(store.assistantEnabled)
     fun setAssistantEnabled(on: Boolean) {
@@ -5540,6 +5559,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 // The boundary is a core setting, and the core is rebuilt on reconnect: push
                 // both levels every time a wire comes up.
                 core.setFeatures(store.features)
+                core.setGrouseTools(store.grouseTools)
                 core.setAssistantStack(store.assistantEnabled)
                 // connect() returned: either Ready arrived (fine) or the bounded wait timed
                 // out / the handshake failed (the core emits no error status for the

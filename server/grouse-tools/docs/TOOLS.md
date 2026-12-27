@@ -1,78 +1,121 @@
-# Tool contract
+# grouse-tools tool reference
 
-The names here are the wire contract. A client (or a recipe) calls them; a rename is a
-coordinated release. `tests/test_contract.py` pins the sets.
+Canonical presentation is always **`grouse-tools__<tool>`**. The ownership, version handshake,
+legacy migration, and release rules are in
+[`docs/GROUSE_TOOLS_CONTRACT.md`](../../../docs/GROUSE_TOOLS_CONTRACT.md). This file records shapes
+and invariants; `tests/test_contract.py` and `tests/test_prepared_send.py` pin the behavior.
 
-## files
+## Identity
+
+| tool | arguments | result |
+|---|---|---|
+| `grouse_tools_info` | none | JSON `{name, version, contractVersion, capabilities, stateToolCount, transports}` |
+
+MCP `initialize` also returns `serverInfo.version` and
+`_meta.grouse.{contractVersion,capabilities}`. Clients verify this before using a versioned
+capability. `VERSION` is the monorepo release; `CONTRACT_VERSION` changes only for an incompatible
+tool-contract change.
+
+## Files
 
 | tool | arguments | notes |
 |---|---|---|
-| `attachment_begin` | `name`, `size?` | opens an upload; the reply carries the id the next two calls use |
-| `attachment_chunk` | `id`, `offset`, `data` (base64) | `offset` must equal the bytes already received — a mismatch is refused, never guessed |
-| `attachment_commit` | `id` | returns the stored path; the prompt carries a `resource_link`, never the bytes |
-| `attachment_share` | `path`, `name?`, `mime?` | the client fetches the bytes with `attachment_read` in 512 KiB windows; the file must be under `ATTACHMENTS_IMPORT_ROOTS` (or the store) |
-| `attachment_read` | `path`, `offset?`, `length?` | store-only: never an arbitrary path |
-| `describe_image` | `path?`, `url?` | one vision call through `VISION_URL`; costs no model context |
+| `attachment_begin` | `name`, `mime`, `size` | opens an upload; returns `uploadId` |
+| `attachment_chunk` | `uploadId`, `offset`, `data` (base64) | `offset` must equal bytes already received; a mismatch is refused |
+| `attachment_commit` | `uploadId` | returns `{name, mime, bytes, path, sha256}`; the prompt carries a `resource_link`, never the bytes |
+| `attachment_share` | `path`, `name?`, `mime?` | model-invoked; client recognizes the call and fetches with `attachment_read` in 512 KiB windows; path must be in the store or `ATTACHMENTS_IMPORT_ROOTS` |
+| `attachment_read` | `path`, `offset?`, `length?` | store-only, never an arbitrary path; returns `offset`, `total`, base64 `data` |
+| `attachment_list` | — | lists files in the store |
+| `attachment_extract` | `path`, `offset?`, `maxChars?` | text extraction for PDF/DOCX/XLSX/text; returns a bounded window |
+| `describe_image` | `image`, `question?` | `image` is a data URL, bare base64, HTTP(S) URL, or readable path; one optional vision call |
 
-Invariant: the transcript carries a REFERENCE (`{name, mime, bytes, path, sha256}`), never the
-payload. A blob in a tool result is stored in `sessions.db`, re-sent on every replay and shown
-to the model.
+Invariant: the transcript carries a reference (`name`, `mime`, `bytes`, `path`, `sha256`), never a
+blob. A blob in a tool result is persisted in `sessions.db`, replayed, and sent back to the model.
 
-## notify
-
-| tool | arguments | notes |
-|---|---|---|
-| `notify` | `text`, `target?` (`tasks`/`turn`), `session?`, `title?` | posts `{type, session, text}` to the live UnifiedPush endpoint. `target=tasks` opens My Day. |
-| `thread_note` | `thread`, `text`, `key?` | appends one line into that thread's conversation; with `key`, only if no row already mentions it (the relay is the dedupe) |
-| `compact_thread` | `thread` | compacts a thread's conversation |
-| `tidy_sessions` / `purge_sessions` | `type?`, `limit?` | session housekeeping; purge reads `sessions.db` directly because `session/list` hides hidden/subagent rows |
-
-Invariants: the endpoint is LEARNED (the server records it at `POST /push-endpoint`), never
-hardcoded; `GOOSE_PUSH_ENDPOINT` is a bootstrap only. Thread labels are slugs, normalised the
-same way on every side (lowercase, `-`/`_` → `-`), because the map, the note key and the title
-all have to agree.
-
-## ask
+## Notify and housekeeping
 
 | tool | arguments | notes |
 |---|---|---|
-| `ask_user` | `question`, `options` (2–5 `{label, description?}`), optional `header` | renders an MCP form elicitation (`mode: form`), one titled `oneOf` string property `choice`; returns `The user chose: <label>`, declined/cancelled, or an error the model can fall back from |
+| `notify` | `text`, `target?` (`thread`/`tasks`) | posts `{type, session, text}` to the live UnifiedPush endpoint; `tasks` opens My Day |
+| `thread_note` | `thread`, `text`, `key?`, `once?` | appends one line into that thread's conversation; `key` dedupes by searching history for the key |
+| `compact_thread` | — | compacts the Assistant thread at most once per local day |
+| `tidy_sessions` | `keep?` | archives finished scheduled-job sessions |
+| `purge_sessions` | `older_than_days?` | deletes finished machine-created sessions within strict type/age guards |
+| `now` | — | local clock and overnight cutoff for scheduled recipes |
 
-Invariants: the tool is annotated `readOnlyHint` so `smart_approve` does not prompt for
-permission before asking the question; the call's `_meta.agent-tool-call-request-id` is echoed
-on the elicitation request so goose can correlate it with the in-flight call; the client must
-have negotiated the legacy `2025-11-25` MCP protocol (server→client requests are not carried on
-the 2026 stateless protocol). Option descriptions are appended to option titles because goose's
-typed MCP schema keeps only `const` and `title`.
+The endpoint is learned and left at `POST /push-endpoint`; `GOOSE_PUSH_ENDPOINT` is bootstrap only.
+Thread labels are normalized to lowercase slugs because the map, note key, and title must agree.
 
-## state (proxied)
+## Ask
+
+| tool | arguments | notes |
+|---|---|---|
+| `ask_user` | `question`, `options` (2–5 `{label, description?}`), optional `header` | MCP form elicitation with one titled `oneOf` string property `choice`; returns the chosen label, declined/cancelled, or an error |
+
+`readOnlyHint` is true. The call's `_meta.agent-tool-call-request-id` is echoed on the elicitation
+request. HTTP answers that call with request-scoped SSE; stdio reads the answer on a worker thread.
+The client must negotiate legacy MCP `2025-11-25` and advertise form elicitation. Option
+descriptions are appended to titles because Goose's typed schema keeps only `const` and `title`.
+
+## State (proxied)
+
+`ASSISTANT_STATE_URL` enables discovery. The proxy forwards the upstream schema and arguments
+unchanged and advertises the discovered set on the next `tools/list`. Local names and
+`state_prepared_send` are reserved and cannot be shadowed by an upstream tool.
+
+Every tool required by the native client is part of the versioned contract:
 
 | tool | arguments |
 |---|---|
 | `state_items` | `state?`, `thread?`, `limit?` |
 | `state_item` | `id` |
-| `state_close` | `id`, `state` (`done`/`dropped`/`expired`), `resolution` |
+| `state_item_put` | `title`, `detail?` |
+| `state_verdict` | `id`, `verdict`, `resolution` |
 | `state_snooze` | `id`, `until`, `reason` |
-| `state_react` | `item_id`, `reaction` (`acted`/`dismissed`/`wrong`/`muted`) |
-| `state_sensitivity` / `state_sensitivity_preview` | `level?` |
-| `task_list` | `state?`, `limit?` |
-| `thread_sessions` | — (the `{label: session_id}` map) |
+| `state_answer` | `id`, `option` |
+| `state_prepared` | `id`, `content`, `verdict`, `error?` |
+| `state_react` | `item_id`, `reaction` |
+| `state_sensitivity` | `level?` |
+| `state_sensitivity_preview` | `days?` |
+| `task_list` | `state?`, `thread?`, `limit?` |
+| `thread_sessions` | — |
 | `thread_link` | `thread`, `session_id`, `session_name` |
 | `thread_timeline` | `thread`, `limit?` |
 
-Note the argument spelling: `state_react` takes `item_id` while `state_close`/`state_snooze`
-take `id`. That is the store's own contract and this proxy forwards it unchanged.
+Other upstream tools used by scheduled recipes (`state_context`, `state_observe`, `state_rank`,
+`task_start`, `task_update`, watches, beliefs, and similar) are discovered and proxied too, but are
+backend capabilities rather than additional native-client requirements. Argument spelling is the
+store's own: notably `state_react(item_id, …)` versus `state_snooze(id, …)`.
 
-## Namespacing
+Unset or unreachable state means no state tools are advertised; local file/notify/ask/identity
+tools continue to work.
 
-goose prefixes every tool with the extension block's key (`name_to_key` of the block's display
-name), so under this extension the model calls `grouse-tools__state_items`.
+## Prepared send
 
-The Grouse core still asks for the legacy names (`assistantstate__…`, `notify__…`,
-`attachments__…`), and it ships a compatibility path: when the server answers "tool not found"
-for a legacy prefix, the core retries once under `grouse-tools__` and remembers the winner for
-that session. So ONE block works with the released clients, and the legacy blocks keep working
-alongside it. The block must be named `grouse-tools`; the installer pins that.
+| tool | arguments | notes |
+|---|---|---|
+| `state_prepared_send` | `id`, `content`, `to`, `cc` | the only client-supplied values; no other properties are accepted |
 
-Removing the legacy blocks from a deployment is safe once every client is rebuilt on a core
-that knows the merged name (the retry makes that a no-op).
+The operation is advertised only when assistant-state exposes `state_prepared` and an ACP secret is
+configured. It then:
+
+1. asks `state_prepared(verdict="send")` for the exact hash and revalidates freshness;
+2. requires `extensionName=nextcloud` and `name=nextcloud__nc_mail_send_message`;
+3. allows only `account_id`, `to`, `cc`, `subject`, `body`, `is_html`, `references`;
+4. schema-checks recipient entries and requires exact To/Cc equality with the confirmation;
+5. executes that one action through Goose ACP on a hidden `auto` session and records `sent` or a
+   definite `send_failed`.
+
+No Nextcloud credential is copied into grouse-tools. A transport loss after the send request is
+`UnknownSendOutcome`: the row is left in its bounded `sending` state and the caller is told to
+**check Sent before trying again**. It is not reported as a definite failure and never automatically
+retried. `GOOSE_WORKING_DIR` overrides the hidden session's default `/workspace`.
+
+## Namespace and legacy migration
+
+New calls carry `extensionName: "grouse-tools"` and `name: "grouse-tools__<tool>"` together. Only
+an explicit unknown-tool answer permits one retry with the complete legacy pair
+(`Attachments`/`attachments__*`, `Notify`/`notify__*`, `Assistant State`/`assistantstate__*`),
+cached per endpoint and tool group after a non-error result. Timeouts, permission failures, real
+tool errors, and ambiguous outcomes are never retried. `grouse_tools_info` and
+`state_prepared_send` have no legacy alternate.

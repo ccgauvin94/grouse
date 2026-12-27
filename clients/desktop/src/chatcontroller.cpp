@@ -114,6 +114,7 @@ void ChatController::refreshProviders() { m_manager.refreshProviders(); }
 void ChatController::refreshToolGroups() { m_manager.refreshToolGroups(); }
 void ChatController::syncRunSummariesToCore() { m_manager.syncRunSummariesToCore(); }
 void ChatController::syncFeaturesToCore() { m_manager.syncFeaturesToCore(); }
+void ChatController::syncGrouseToolsToCore() { m_manager.syncGrouseToolsToCore(); }
 void ChatController::syncAssistantStackToCore() { m_manager.syncAssistantStackToCore(); }
 void ChatController::syncAdvisorToCore() { m_manager.syncAdvisorToCore(); }
 void ChatController::syncRescaleToCore() { m_manager.syncRescaleToCore(); }
@@ -1462,6 +1463,7 @@ void ChatController::onStatus(const QString &json)
             restoreRoamPeers();
         }
         syncFeaturesToCore();
+        syncGrouseToolsToCore();
         syncAssistantStackToCore();
         syncRunSummariesToCore();
         syncAdvisorToCore();

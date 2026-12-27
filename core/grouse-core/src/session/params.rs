@@ -22,7 +22,7 @@ pub(crate) fn initialize_params() -> Value {
         "protocolVersion": ProtocolVersion::V1,
         "clientInfo": {
             "name": "grouse",
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::version::GROUSE_VERSION,
         },
         "clientCapabilities": {
             "fs": { "readTextFile": false, "writeTextFile": false },
@@ -57,7 +57,7 @@ pub(crate) fn initialize_request() -> agent_client_protocol::schema::v1::Initial
     caps.meta = Some(goose_meta());
     agent_client_protocol::schema::v1::InitializeRequest::new(ProtocolVersion::V1)
         .client_capabilities(caps)
-        .client_info(Implementation::new("grouse", env!("CARGO_PKG_VERSION")))
+        .client_info(Implementation::new("grouse", crate::version::GROUSE_VERSION))
 }
 
 fn goose_meta() -> Map<String, Value> {

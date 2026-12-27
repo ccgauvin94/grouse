@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(grouse-desktop VERSION 0.4.0 LANGUAGES CXX)
+if(NOT DEFINED GROUSE_VERSION)
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../../VERSION" GROUSE_VERSION LIMIT_COUNT 1)
+endif()
+project(grouse-desktop VERSION ${GROUSE_VERSION} LANGUAGES CXX)
 
 include(CTest)   # defines BUILD_TESTING (default ON); tests live in tests/
 
@@ -116,6 +119,7 @@ qt_add_resources(grouse-desktop "app"
         ui/AppView.qml
         ui/ConnectDialog.qml
         ui/SettingsDialog.qml
+        ui/GrouseToolsInstallDialog.qml
         ui/PermissionDialog.qml
         ui/FormDialog.qml
         ui/TurnLogDialog.qml

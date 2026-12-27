@@ -74,6 +74,7 @@ private:
 
     Manager *m_manager = nullptr;
     bool m_onlineHooked = false;
+    bool m_toolsAllowed = true;
     bool m_enabled = true;
     QString m_endpoint;
     QString m_status = QStringLiteral("not registered");

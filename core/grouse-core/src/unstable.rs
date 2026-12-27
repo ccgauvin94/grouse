@@ -322,6 +322,31 @@ impl GrouseUnstable {
         self.relist_global_extensions(&*conn);
     }
 
+    /// One-click install of the SAME release's grouse-tools on the connected
+    /// server. `/usr/bin/env` is absolute (the ACP schema refuses a bare `uvx`)
+    /// and finds uvx on the server's PATH. The git subdirectory spec pins the
+    /// package to this client's release tag; no floating main-branch install.
+    pub fn install_grouse_tools_stdio(&self) {
+        let spec = format!(
+            "git+https://github.com/ccgauvin94/grouse.git@v{}#subdirectory=server/grouse-tools",
+            crate::version::GROUSE_VERSION,
+        );
+        let extension = json!({
+            "type": "mcp",
+            "server": {
+                "type": "stdio",
+                "name": "grouse-tools",
+                "command": "/usr/bin/env",
+                "args": ["uvx", "--from", spec, "grouse-tools"],
+            },
+            "description": "Grouse: files, notifications, ask_user, My Day and threads",
+            "timeout": 300,
+            "env": [{"name": "ASSISTANT_STATE_URL", "value": "http://assistant-state:8765"}],
+            "envKeys": ["ASSISTANT_STATE_TOKEN", "GOOSE_SERVER__SECRET_KEY"],
+        });
+        self.add_extension(extension.to_string(), true);
+    }
+
     // -----------------------------------------------------------------------
     // Sources (projects + skills)
     // -----------------------------------------------------------------------
@@ -2326,6 +2351,46 @@ mod tests {
                 ("_goose/unstable/config/extensions/set-enabled", json!({"configKey": "dev", "enabled": false})),
                 ("_goose/unstable/config/extensions/list", json!({})),
                 ("_goose/unstable/config/extensions/add", json!({"extension": {"name": "builtin://x"}, "enabled": true})),
+                ("_goose/unstable/config/extensions/list", json!({})),
+            ],
+        );
+    }
+
+    #[test]
+    fn grouse_tools_stdio_install_pins_the_same_release_and_uses_an_absolute_command() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![Ok(Value::Null), Ok(json!({"extensions": []}))]);
+        let (g, _rec) = harness(stub.clone());
+
+        g.install_grouse_tools_stdio();
+
+        let spec = format!(
+            "git+https://github.com/ccgauvin94/grouse.git@v{}#subdirectory=server/grouse-tools",
+            crate::version::GROUSE_VERSION,
+        );
+        assert_calls(
+            &stub,
+            &[
+                (
+                    "_goose/unstable/config/extensions/add",
+                    json!({
+                        "extension": {
+                            "type": "mcp",
+                            "server": {
+                                "type": "stdio",
+                                "name": "grouse-tools",
+                                "command": "/usr/bin/env",
+                                "args": ["uvx", "--from", spec, "grouse-tools"],
+                            },
+                            "description": "Grouse: files, notifications, ask_user, My Day and threads",
+                            "timeout": 300,
+                            "env": [{"name": "ASSISTANT_STATE_URL", "value": "http://assistant-state:8765"}],
+                            "envKeys": ["ASSISTANT_STATE_TOKEN", "GOOSE_SERVER__SECRET_KEY"],
+                        },
+                        "enabled": true,
+                    }),
+                ),
                 ("_goose/unstable/config/extensions/list", json!({})),
             ],
         );

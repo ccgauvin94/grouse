@@ -53,6 +53,10 @@ thin; protocol behavior is not duplicated in them.
 - `core/grouse-roam-core`: roam transport (iroh).
 - `core/grouse-unstable`: `_goose/unstable/*` shim for server methods not yet in the
   SDK.
+- `server/grouse-tools`: the Grouse-owned MCP server (identity, files, notify/ask_user,
+  state proxy and prepared send), with stdio and Streamable-HTTP transports. It shares the
+  root `VERSION` and release tag with the clients; see
+  [the client/server contract](docs/GROUSE_TOOLS_CONTRACT.md).
 - `clients/android`: Kotlin + Jetpack Compose.
 - `clients/desktop`: Qt 6 + KF6 Kirigami.
 - `clients/macos`: SwiftUI spike and first app slice (experimental; built on a Mac only).
@@ -68,6 +72,13 @@ cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
 ```
 
 A devcontainer is available (`scripts/dev-env.sh`); see `CONTRIBUTING.md`.
+
+Grouse-tools and the shared release version:
+
+```sh
+make -C server/grouse-tools test
+python3 scripts/sync-version.py --check
+```
 
 Android (Android SDK/NDK, JDK 17):
 

@@ -1097,6 +1097,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_flush_caches(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_grouse_tools_enabled(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_hidden_work(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_image_rescale(
@@ -1179,6 +1181,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_features(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_set_grouse_tools(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_image_rescale(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_run_summaries(
@@ -1250,6 +1254,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_grouseunstable_export_session(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_extension_catalog(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_install_grouse_tools_stdio(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_list_global_extensions(
     ): Int
@@ -1496,6 +1502,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_flush_caches(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_grouse_tools_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_grouse_core_fn_method_core_hidden_work(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_grouse_core_fn_method_core_image_rescale(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1577,6 +1585,8 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_core_set_config_option(`ptr`: Long,`configId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_set_features(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_grouse_tools(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_set_image_rescale(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1661,6 +1671,8 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_grouseunstable_export_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_extension_catalog(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_install_grouse_tools_stdio(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_list_global_extensions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1892,7 +1904,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_assistant_stack() and 0xFFFF) != 64780) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_assistant_wanted() and 0xFFFF) != 25342) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_assistant_wanted() and 0xFFFF) != 44059) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_cancel() and 0xFFFF) != 53904) {
@@ -1935,6 +1947,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_flush_caches() and 0xFFFF) != 885) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_grouse_tools_enabled() and 0xFFFF) != 26045) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_hidden_work() and 0xFFFF) != 14444) {
@@ -1982,7 +1997,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_prepared_decide() and 0xFFFF) != 4108) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_prepared_send() and 0xFFFF) != 55489) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_prepared_send() and 0xFFFF) != 6259) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_probe_active_runs() and 0xFFFF) != 49172) {
@@ -2057,7 +2072,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_set_config_option() and 0xFFFF) != 21503) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_set_features() and 0xFFFF) != 16585) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_set_features() and 0xFFFF) != 58526) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_set_grouse_tools() and 0xFFFF) != 25576) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_set_image_rescale() and 0xFFFF) != 581) {
@@ -2166,6 +2184,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_extension_catalog() and 0xFFFF) != 6511) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_install_grouse_tools_stdio() and 0xFFFF) != 60220) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_list_global_extensions() and 0xFFFF) != 49157) {
@@ -3009,7 +3030,7 @@ public interface CoreInterface {
     
     /**
      * Every caller of this one is an assistant-stack call (My Day, threads, timeline,
-     * sensitivity, the Assistant chat), so it checks the sub-switch as well as the master.
+     * sensitivity, the Assistant chat), so it checks both sub-switches as well as the master.
      */
     fun `assistantWanted`(): kotlin.Boolean
     
@@ -3147,6 +3168,8 @@ public interface CoreInterface {
      * Android reclaimed the process was never written.
      */
     fun `flushCaches`()
+    
+    fun `grouseToolsEnabled`(): kotlin.Boolean
     
     /**
      * Side-channel work in flight right now, keyed by kind ("advisor", "labels")
@@ -3293,11 +3316,11 @@ public interface CoreInterface {
     fun `preparedDecide`(`id`: kotlin.String, `content`: kotlin.String, `verdict`: kotlin.String)
     
     /**
-     * The Send tap on a drafted reply: assistant-state checks the text is current and
-     * complete and answers with the one mail action; the core runs it on the hidden
-     * session (only the allow-listed tool, `tasks::send_call_params`) and reports the
-     * outcome back, which marks the row as waiting on them or puts the draft back.
-     * `to` and `cc` are the recipients the confirmation showed; the action must match.
+     * The Send tap on a drafted reply: the core first verifies the grouse-tools
+     * contract/capability handshake, then sends only the exact hash and confirmed To/Cc
+     * to `grouse-tools__state_prepared_send`. The server revalidates and executes the
+     * allowlisted action and records the outcome. A lost response means CHECK SENT,
+     * never an automatic retry or a fallback to a direct Nextcloud call.
      */
     fun `preparedSend`(`id`: kotlin.String, `content`: kotlin.String, `to`: kotlin.String, `cc`: kotlin.String)
     
@@ -3490,7 +3513,7 @@ public interface CoreInterface {
      * The master switch: everything grouse adds that stock goose does not have
      * (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
      *
-     * Gated when OFF, in the core: My Day's `assistantstate__*` calls, the thread map and
+     * Gated when OFF, in the core: My Day's `grouse-tools__*` calls, the thread map and
      * its notes, the area timeline, the sensitivity readout, the Assistant chat's entry
      * points (`open_thread`), the dev advisor and the tool-run labels, plus the
      * `grouse.mode` / `grouse.project` tags written at `session/new`. The CLIENTS gate their
@@ -3509,6 +3532,13 @@ public interface CoreInterface {
      * wants) and `tasks_paint` refuses to serve it while off.
      */
     fun `setFeatures`(`enabled`: kotlin.Boolean)
+    
+    /**
+     * Sub-switch under the master: the versioned grouse-tools MCP contract. OFF refuses
+     * file transfer and every client-initiated grouse tool call; the UI also hides the
+     * attachment, push and My Day entry points. Default ON for upgrade compatibility.
+     */
+    fun `setGrouseTools`(`enabled`: kotlin.Boolean)
     
     /**
      * Outbound image rescale (CONTRACT §8.1). UI setting, core policy: the
@@ -3911,7 +3941,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     
     /**
      * Every caller of this one is an assistant-stack call (My Day, threads, timeline,
-     * sensitivity, the Assistant chat), so it checks the sub-switch as well as the master.
+     * sensitivity, the Assistant chat), so it checks both sub-switches as well as the master.
      */override fun `assistantWanted`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -4215,6 +4245,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 }
     }
     
+    
+
+    override fun `grouseToolsEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_grouse_tools_enabled(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     
@@ -4535,11 +4578,11 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
     
     /**
-     * The Send tap on a drafted reply: assistant-state checks the text is current and
-     * complete and answers with the one mail action; the core runs it on the hidden
-     * session (only the allow-listed tool, `tasks::send_call_params`) and reports the
-     * outcome back, which marks the row as waiting on them or puts the draft back.
-     * `to` and `cc` are the recipients the confirmation showed; the action must match.
+     * The Send tap on a drafted reply: the core first verifies the grouse-tools
+     * contract/capability handshake, then sends only the exact hash and confirmed To/Cc
+     * to `grouse-tools__state_prepared_send`. The server revalidates and executes the
+     * allowlisted action and records the outcome. A lost response means CHECK SENT,
+     * never an automatic retry or a fallback to a direct Nextcloud call.
      */override fun `preparedSend`(`id`: kotlin.String, `content`: kotlin.String, `to`: kotlin.String, `cc`: kotlin.String)
         = 
     callWithHandle {
@@ -5026,7 +5069,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * The master switch: everything grouse adds that stock goose does not have
      * (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
      *
-     * Gated when OFF, in the core: My Day's `assistantstate__*` calls, the thread map and
+     * Gated when OFF, in the core: My Day's `grouse-tools__*` calls, the thread map and
      * its notes, the area timeline, the sensitivity readout, the Assistant chat's entry
      * points (`open_thread`), the dev advisor and the tool-run labels, plus the
      * `grouse.mode` / `grouse.project` tags written at `session/new`. The CLIENTS gate their
@@ -5048,6 +5091,24 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_features(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Sub-switch under the master: the versioned grouse-tools MCP contract. OFF refuses
+     * file transfer and every client-initiated grouse tool call; the UI also hides the
+     * attachment, push and My Day entry points. Default ON for upgrade compatibility.
+     */override fun `setGrouseTools`(`enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_set_grouse_tools(
         it,
         
         FfiConverterBoolean.lower(`enabled`),_status)
@@ -6081,6 +6142,14 @@ public interface GrouseUnstableInterface {
     fun `extensionCatalog`(`sessionId`: kotlin.String)
     
     /**
+     * One-click install of the SAME release's grouse-tools on the connected
+     * server. `/usr/bin/env` is absolute (the ACP schema refuses a bare `uvx`)
+     * and finds uvx on the server's PATH. The git subdirectory spec pins the
+     * package to this client's release tag; no floating main-branch install.
+     */
+    fun `installGrouseToolsStdio`()
+    
+    /**
      * List GLOBAL extension defaults (config.yaml); surfaces as `on_extensions`.
      */
     fun `listGlobalExtensions`()
@@ -6710,6 +6779,24 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         it,
         
         FfiConverterString.lower(`sessionId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * One-click install of the SAME release's grouse-tools on the connected
+     * server. `/usr/bin/env` is absolute (the ACP schema refuses a bare `uvx`)
+     * and finds uvx on the server's PATH. The git subdirectory spec pins the
+     * package to this client's release tag; no floating main-branch install.
+     */override fun `installGrouseToolsStdio`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_install_grouse_tools_stdio(
+        it,
+        _status)
 }
     }
     
@@ -9642,7 +9729,7 @@ enum class ItemKind {
     CHART,
     MCP_APP,
     /**
-     * A file the SERVER shared (`attachments__attachment_share`). Carries the
+     * A file the SERVER shared (`grouse-tools__attachment_share`). Carries the
      * reference in `files` and never the bytes — the client fetches them with
      * `Core::fetch_file`, so the transcript, the session store and every replay
      * stay small (see `attachments::SharedFile`).

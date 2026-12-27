@@ -1,27 +1,17 @@
-"""grouse-tools — every grouse server-side feature behind ONE MCP extension.
+"""grouse-tools — every Grouse-owned server capability behind ONE MCP extension.
 
-One process, one URL, one `goose://extension` install. Four tool groups:
+One process, one URL, one install. The catalog has five groups:
 
-  files     attachment_begin/chunk/commit/share/read, describe_image   (in-process)
-  notify    notify, thread_note, compact_thread, tidy_sessions, …     (in-process)
-  ask       ask_user (MCP form elicitation, mid-tool-call)             (in-process)
-  state     state_*, task_*, thread_*                                  (proxied)
+  identity  grouse_tools_info (shared release + contract/capability handshake)
+  files     attachment_* (in-process)
+  notify    notify, thread_note, compact_thread, tidy_sessions, … (in-process)
+  ask       ask_user (MCP form elicitation, mid-tool-call; in-process)
+  state     state_*, task_*, thread_* (proxied), plus the narrow prepared send
 
-WHAT IS *NOT* HERE, deliberately: scheduled recipes, personal-context stores, mail/calendar/
-chat integrations, home automation and image generation. Each has its own auth model and
-store; they are not this extension's contract.
-
-WHY THE STATE HALF IS A PROXY. The state store owns a SQLite schema, migrations, salience, a
-matcher and a maintenance timer — it is a database service, not a shim. Folding it in would
-mean copying thousands of lines (a fork that drifts) or moving a live store. Proxying keeps
-one tool surface for the client and leaves the store where it belongs. Point
-`ASSISTANT_STATE_URL` at it; absent, the state tools are simply not advertised.
-
-TOOL NAMES. goose namespaces a tool by its extension block, so under a block named
-`grouse-tools` the model sees `grouse-tools__state_items`. Legacy blocks keep working (clients
-may still ask for `assistantstate__…`, `notify__…`, `attachments__…`), which is what makes
-this additive: install it, and existing clients keep their prefix until they learn the merged
-one.
+Third-party stores and integrations remain backend implementation details. In particular,
+assistant-state owns its SQLite schema and Nextcloud owns mail; Grouse clients see only the
+`grouse-tools__*` namespace. See docs/TOOLS.md and ../../docs/GROUSE_TOOLS_CONTRACT.md
+for ownership and compatibility rules.
 """
 
 from __future__ import annotations
@@ -37,10 +27,8 @@ import urllib.request
 def _default_paths() -> None:
     """Give a machine that is NOT a goose container sane paths.
 
-    `uvx grouse-tools` has to work with no configuration. The vendored modules default to
-    container paths, which do not exist on a laptop. Set the environment BEFORE importing
-    them — their module-level constants are computed at import — and never override a value
-    the deployment actually set.
+    Set deployment-independent defaults BEFORE importing the vendored modules: their
+    module-level constants are computed at import. Never override an explicit value.
     """
     data = pathlib.Path(os.environ.get("XDG_DATA_HOME")
                         or pathlib.Path.home() / ".local" / "share")
@@ -57,21 +45,31 @@ _default_paths()
 import attachments_mcp as _attachments  # noqa: E402  (env must be set first)
 import notify_mcp as _notify  # noqa: E402
 from . import ask_user as _ask_user  # noqa: E402
-
-VERSION = "0.2.0"
+from . import prepared_send as _prepared_send  # noqa: E402
+from ._version import CONTRACT_VERSION, VERSION  # noqa: E402
 
 STATE_URL = os.environ.get("ASSISTANT_STATE_URL", "").rstrip("/")
 STATE_TOKEN = os.environ.get("ASSISTANT_STATE_TOKEN", "")
 
-_local_tools = list(_attachments.TOOLS) + list(_notify.TOOLS) + [_ask_user.TOOL]
-_local_names = ({t["name"] for t in _attachments.TOOLS}
-                | {t["name"] for t in _notify.TOOLS}
-                | {_ask_user.TOOL_NAME})
+INFO_TOOL_NAME = "grouse_tools_info"
+INFO_TOOL = {
+    "name": INFO_TOOL_NAME,
+    "description": (
+        "Return the grouse-tools release version, client contract version, and available "
+        "capability groups. Clients use this before calling a versioned capability."
+    ),
+    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    "annotations": {"readOnlyHint": True},
+}
+
+_local_tools = (list(_attachments.TOOLS) + list(_notify.TOOLS)
+                + [_ask_user.TOOL, INFO_TOOL])
+_local_names = {t["name"] for t in _local_tools}
 if len(_local_names) != len(_local_tools):
     raise RuntimeError("grouse-tools: local tool name collision")
 
-# Filled at startup from the state server's `tools/list`; empty when it is not configured or
-# does not answer, which is the honest state of the world (no store → no state tools).
+# Filled at startup from the state server's tools/list. tool_list() reads this dynamically;
+# discovery must always change what the NEXT tools/list advertises.
 STATE_TOOLS: list[dict] = []
 
 
@@ -104,20 +102,66 @@ def discover_state_tools() -> None:
     """Ask the store what it has. Absent/unreachable is not fatal: no tools, one log line."""
     global STATE_TOOLS
     if not STATE_URL:
+        STATE_TOOLS = []
         log("no ASSISTANT_STATE_URL — state tools not advertised")
         return
     try:
-        STATE_TOOLS = list(_state_rpc("tools/list", timeout=5.0).get("tools") or [])
+        discovered = list(_state_rpc("tools/list", timeout=5.0).get("tools") or [])
+        reserved = _local_names | {_prepared_send.TOOL_NAME}
+        STATE_TOOLS = [tool for tool in discovered
+                       if isinstance(tool, dict) and tool.get("name") not in reserved]
         log(f"state: {len(STATE_TOOLS)} tools from {STATE_URL}")
     except Exception as exc:  # noqa: BLE001 - startup must not depend on the store
         STATE_TOOLS = []
         log(f"state unreachable ({type(exc).__name__}: {exc}) — state tools not advertised")
 
 
-TOOLS = _local_tools + STATE_TOOLS
+def prepared_send_available() -> bool:
+    """Whether the narrow send has both backends it needs and the state operation exists."""
+    has_acp = bool(os.environ.get("GOOSE_SERVER__SECRET_KEY")
+                   or os.environ.get("GOOSE_SECRET_KEY"))
+    has_state_operation = any(tool.get("name") == "state_prepared" for tool in STATE_TOOLS)
+    return bool(STATE_URL and has_acp and has_state_operation)
+
+
+def capabilities() -> list[str]:
+    found = ["identity", "attachments", "notify", "ask_user"]
+    if STATE_TOOLS:
+        found.append("state")
+    if prepared_send_available():
+        found.append("prepared_send")
+    return found
+
+
+def info() -> dict:
+    return {
+        "name": "grouse-tools",
+        "version": VERSION,
+        "contractVersion": CONTRACT_VERSION,
+        "capabilities": capabilities(),
+        "stateToolCount": len(STATE_TOOLS),
+        "transports": ["stdio", "streamable_http"],
+    }
+
+
+def tool_list() -> list[dict]:
+    """The current catalog; never a snapshot taken before state discovery."""
+    tools = list(_local_tools) + list(STATE_TOOLS)
+    if prepared_send_available():
+        tools.append(_prepared_send.TOOL)
+    return tools
+
+
+def _acp_factory(timeout: int = 60):
+    from acp_client import Acp
+    return Acp(timeout=timeout)
 
 
 def call_tool(name: str, arguments: dict, ctx=None, meta: dict | None = None) -> dict | None:
+    if name == INFO_TOOL_NAME:
+        return _text(json.dumps(info(), sort_keys=True))
+    if name == _prepared_send.TOOL_NAME and prepared_send_available():
+        return _prepared_send.call_tool(arguments or {}, _state_rpc, _acp_factory)
     if name == _ask_user.TOOL_NAME:
         return _ask_user.call_tool(arguments or {}, ctx=ctx, meta=meta)
     if name in _local_names:
@@ -138,9 +182,13 @@ def handle(msg: dict, ctx=None) -> dict | None:
             "protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "grouse-tools", "version": VERSION},
+            "_meta": {"grouse": {
+                "contractVersion": CONTRACT_VERSION,
+                "capabilities": capabilities(),
+            }},
         }}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": TOOLS}}
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"tools": tool_list()}}
     if method == "tools/call":
         params = msg.get("params") or {}
         name = params.get("name", "")

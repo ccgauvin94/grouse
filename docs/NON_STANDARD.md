@@ -162,57 +162,59 @@ recipes. None of it exists in stock goose, and almost all of it fails *silently*
 
 ### 6.0 The boundary switch
 
-Everything this document describes is behind one switch: **`Core::set_features`** ("Grouse
-features"), with sub-switches under it — `assistant_stack` for §6, notifications (client-side,
-gated on the same flag), the advisor and the tool-run labels (their existing switches ANDed with
-the master). OFF is a plain goose client: the core refuses the extra calls, `session/new` writes
-no `grouse.*` tag, and the clients hide the entry points.
+The boundary has three switches: **`Core::set_features`** (the master), **`Core::set_grouse_tools`**
+(the versioned MCP contract: files, push and client-initiated tool calls), and
+**`Core::set_assistant_stack`** (My Day/threads, which also requires the first two). The advisor,
+run labels and notifications use their existing switches ANDed with the master. OFF is a plain
+goose client: the core refuses the extra calls, `session/new` writes no `grouse.*` tag, and the
+clients hide the entry points. The Grouse-tools switch is client-local; it does not edit Goose's
+global extension config or disable tools for other clients or scheduled recipes.
 
 Deliberately **not** gated by it, because stock goose provides them: ACP, the 45
 `_goose/unstable/*` methods (§1), recipes, schedules, sources, projects, provider config, MCP
 Apps, roam, and dictation. The boundary is "what goose cannot do", not "what is not ACP".
 
 **The server side has its own home now.** Everything in §6 that runs *on the server* — files,
-notify and the state proxy — ships as ONE installable goose extension in
-[`ccgauvin94/grouse-tools`](https://github.com/ccgauvin94/grouse-tools): one
-`goose://extension` install (the stdio server via `uvx`, or one HTTP container where many
-sessions are live), one tool namespace (`grouse-tools__*`). The core carries a
-one-retry compatibility path (legacy `assistantstate__`/`notify__`/`attachments__` →
-`grouse-tools__` → remembered), so a single block works with already-shipped clients and the
-legacy blocks keep working beside it. The assistant's *recipes* are still files goose runs;
-`assistant-state` itself stays a separate store behind the proxy.
+notify, identity, prepared send and the state proxy — ships as ONE installable Goose extension in
+[`server/grouse-tools/`](../server/grouse-tools/), with stdio and Streamable-HTTP transports and
+one namespace (`grouse-tools__*`). Settings installs stdio on the connected server or shows HTTP
+instructions. New calls use the canonical pair first; only an explicit unknown-tool answer permits
+one retry with the complete legacy pair, cached per endpoint and tool group. The normative
+ownership/version/install rules are in
+[`docs/GROUSE_TOOLS_CONTRACT.md`](GROUSE_TOOLS_CONTRACT.md). The assistant's *recipes* are still
+files Goose runs; `assistant-state` itself stays a separate store behind the proxy.
 
 ### 6.1 What it needs on the server
 
 | dependency | kind | configured at | breaks without it |
 |---|---|---|---|
-| `assistant-state` (MCP, bearer) | operator-built | `config.yaml:75-111`; recipes | My Day entirely (items, tasks, thread map); briefing/reconcile lose all memory of open loops |
-| `grouse-tools` (one server, **two config blocks**, one URI) | operator-built | `config.yaml:12-25` (attachments), `:338-346` (notify) | file up/down, push, `thread_note`, compaction housekeeping |
+| `assistant-state` (MCP, bearer) | backend store behind grouse-tools | `ASSISTANT_STATE_URL` / `ASSISTANT_STATE_TOKEN` in the grouse-tools environment; recipes | My Day entirely (items, tasks, thread map); briefing/reconcile lose all memory of open loops |
+| `grouse-tools` (one extension, one namespace) | `server/grouse-tools/`, same release as the clients | stdio extension-add or one `streamable_http` block at `http://grouse-tools:8770/mcp` | file up/down, push, `thread_note`, My Day/threads, prepared send, compaction housekeeping |
 | `nextcloud_mcp` | operator wrapper | `config.yaml:274` | mail/calendar legs of morning and reconcile |
 | `k_ir` | operator-built | `config.yaml:184-217` | reconcile's mail sweep, every evidence lookup, the `now()` clock |
 | `google_calendar_mcp`, `beeper_mcp`, `hass-guard`, `assistant-monitor` | operator-built | `config.yaml:246,354,370`; per-recipe blocks | one content leg each; assistant-monitor's `record_health` and the in-chat dashboard |
 | goose **scheduler** platform extension | upstream goose | `config.yaml:347`; jobs in `goose/data/goose/schedule.json` | no scheduled runs at all |
 
-Client-visible surface needs only `assistant-state`, `grouse-tools`, the scheduler and the
-conventions below; the rest feeds the jobs' *content*.
+Client-visible surface needs `grouse-tools` (with its assistant-state backend for My Day), the
+scheduler and the conventions below; the rest feeds the jobs' *content*. Older clients still need
+their legacy blocks, including Nextcloud for the retired direct prepared-send path, until the
+fleet has moved to the versioned server operation.
 
 ### 6.2 The names it hardcodes
 
-Goose derives a tool prefix from the extension block's **`name:`**, not from a field we control:
-`name_to_key` lowercases it, drops whitespace and turns other punctuation into `_`
-(`goose:config/extensions.rs:22`, applied at `agents/extension_manager/mod.rs:363`). So
-`Assistant State` → `assistantstate`, and the core hardcodes the result:
-
-```
-assistantstate__{state_items,state_item,state_close,state_snooze,state_react,
-                 state_sensitivity,state_sensitivity_preview,task_list,
-                 thread_sessions,thread_link,thread_timeline}
-notify__thread_note            attachments__attachment_{begin,chunk,commit,share,read}
-```
+Goose derives a tool prefix from the extension block's **`name:`**. The canonical block is
+`grouse-tools`, so client-feature calls use `grouse-tools__{attachment_begin,attachment_chunk,
+attachment_commit,attachment_read,thread_note,state_items,task_list,state_sensitivity,
+state_sensitivity_preview,thread_timeline,state_verdict,state_snooze,state_answer,state_prepared,
+state_react,thread_sessions,thread_link,state_item_put,state_prepared_send,grouse_tools_info}`.
+The complete inventory and argument shapes live in
+[`server/grouse-tools/docs/TOOLS.md`](../server/grouse-tools/docs/TOOLS.md); legacy names are a
+migration fallback only, never a second current contract.
 
 **Renaming a config block breaks every call to it, with no error to the caller.** The arg names
-are not uniform either: `state_react(item_id, …)` but `state_close`/`state_snooze(id, …)` and
-`thread_link(thread, session_id, session_name)` (`tasks.rs:246-296`).
+are not uniform either: `state_react(item_id, …)` but `state_snooze(id, …)` and
+`thread_link(thread, session_id, session_name)`. The canonical mapping in
+`core/grouse-core/src/grouse_tools.rs` changes `extensionName` and the tool-name prefix together.
 
 Threads are the most coupled idea in the product:
 
