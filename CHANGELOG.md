@@ -4,6 +4,17 @@ All notable changes to Grouse are recorded here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed — the advisor sees the full message before judging a turn
+
+- **Core:** the advisor prompt clipped the agent's reply at 2,000 characters and only showed
+  the first 24 tool calls with 700/500 characters of arguments/results each, with no warning
+  that the turn was incomplete — so it could write a `[concern]` about a sentence or step it had
+  never seen (e.g. complaining the reply ends mid-sentence when it was the input that was cut).
+  Raise those caps (reply 4,000, 40 calls), tell the reviewer explicitly that `…` marks a clip
+  and that it can read the named file/command before writing a note, rather than guessing.
+
 ## [0.4] - 2026-12-24
 
 ### Added — a chat running on another device shows as running in the lists (gh#62)
