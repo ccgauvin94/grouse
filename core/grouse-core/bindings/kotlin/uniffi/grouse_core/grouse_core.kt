@@ -1059,6 +1059,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_all_sessions(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_apply_project_instructions(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_archive_session(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_artifacts(
@@ -1133,7 +1135,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_probe_active_runs(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_project_sessions(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_projects_enabled(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_ready(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_record_project_assignment(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_refresh_session(
     ): Int
@@ -1184,6 +1192,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_core_set_grouse_tools(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_image_rescale(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_set_projects_enabled(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_set_run_summaries(
     ): Int
@@ -1261,6 +1271,16 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_list_tools(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_project_instructions_read(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_project_instructions_update(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_project_memory_read(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_project_memory_update(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_projects_enabled(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_providers_list(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_providers_list_for(
@@ -1306,6 +1326,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_grouseunstable_session_project(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_set_extension_enabled(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_set_project_gates(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_set_projects_enabled(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_sources_create(
     ): Int
@@ -1464,6 +1488,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_grouse_core_fn_method_core_all_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_apply_project_instructions(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_archive_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_artifacts(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1538,8 +1564,14 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_probe_active_runs(`ptr`: Long,`sessionIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_project_sessions(`ptr`: Long,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_projects_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_grouse_core_fn_method_core_ready(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_grouse_core_fn_method_core_record_project_assignment(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_refresh_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_rename_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1589,6 +1621,8 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_core_set_grouse_tools(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_set_image_rescale(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_projects_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_set_run_summaries(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1678,6 +1712,16 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_list_tools(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_memory_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_memory_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_projects_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1723,6 +1767,10 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_grouseunstable_session_project(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_set_extension_enabled(`ptr`: Long,`configKey`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_set_project_gates(`ptr`: Long,`features`: Byte,`grouseTools`: Byte,`projects`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_set_projects_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_sources_create(`ptr`: Long,`sourceType`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1892,6 +1940,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_all_sessions() and 0xFFFF) != 12587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_core_apply_project_instructions() and 0xFFFF) != 63070) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_core_archive_session() and 0xFFFF) != 46828) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1973,7 +2024,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_new_issue() and 0xFFFF) != 14358) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_new_session() and 0xFFFF) != 6666) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_new_session() and 0xFFFF) != 24934) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_new_session_with_mode() and 0xFFFF) != 34744) {
@@ -2003,7 +2054,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_probe_active_runs() and 0xFFFF) != 49172) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_core_project_sessions() and 0xFFFF) != 34657) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_projects_enabled() and 0xFFFF) != 6422) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_core_ready() and 0xFFFF) != 64347) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_record_project_assignment() and 0xFFFF) != 11022) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_refresh_session() and 0xFFFF) != 22310) {
@@ -2079,6 +2139,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_set_image_rescale() and 0xFFFF) != 581) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_set_projects_enabled() and 0xFFFF) != 17508) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_set_run_summaries() and 0xFFFF) != 33914) {
@@ -2195,6 +2258,21 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_list_tools() and 0xFFFF) != 33901) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_project_instructions_read() and 0xFFFF) != 45084) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_project_instructions_update() and 0xFFFF) != 7440) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_project_memory_read() and 0xFFFF) != 49281) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_project_memory_update() and 0xFFFF) != 12089) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_projects_enabled() and 0xFFFF) != 39276) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_providers_list() and 0xFFFF) != 26785) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2262,6 +2340,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_set_extension_enabled() and 0xFFFF) != 32807) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_set_project_gates() and 0xFFFF) != 60556) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_set_projects_enabled() and 0xFFFF) != 14191) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_sources_create() and 0xFFFF) != 63216) {
@@ -3009,6 +3093,13 @@ public interface CoreInterface {
     fun `allSessions`(): List<SessionSummary>
     
     /**
+     * Apply the current Grouse-owned instructions to one tag-only project session.
+     * The local association index is required so legacy Goose project injection is
+     * never duplicated. The operation is best-effort and never starts a model turn.
+     */
+    fun `applyProjectInstructions`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
+    
+    /**
      * Archive a session (out of `session/list`, history stays on disk); re-lists.
      */
     fun `archiveSession`(`sessionId`: kotlin.String)
@@ -3235,9 +3326,9 @@ public interface CoreInterface {
     /**
      * `session/new` with `_meta.client` + cwd; replaces the current wire.
      * `recipe_id` starts a recipe session; `project_id` files the chat under a
-     * project at creation (`_meta.projectId`, which stock goose persists to the
-     * `project_id` column — the create-time bridge off `session/project/update`,
-     * see grouse#5). When a Ready wire with the same host/port/key already
+     * project at creation. Legacy clients use `_meta.projectId`; the opt-in
+     * project-memory path uses the tag and applies its own instructions instead.
+     * When a Ready wire with the same host/port/key already
      * exists, reuse it live — no `old.shutdown()` race. Only falls back to a
      * full reconnect when the wire is down or the server identity changed.
      */
@@ -3336,9 +3427,18 @@ public interface CoreInterface {
     fun `probeActiveRuns`(`sessionIds`: List<kotlin.String>)
     
     /**
+     * Session IDs in the local index for a project, for save-time fan-out.
+     */
+    fun `projectSessions`(`projectId`: kotlin.String): List<kotlin.String>
+    
+    fun `projectsEnabled`(): kotlin.Boolean
+    
+    /**
      * `ready` ⇔ an open session id exists (CONTRACT §4).
      */
     fun `ready`(): kotlin.Boolean
+    
+    fun `recordProjectAssignment`(`sessionId`: kotlin.String, `projectId`: kotlin.String?)
     
     /**
      * Reload `session_id`.
@@ -3546,6 +3646,11 @@ public interface CoreInterface {
      * store anything.
      */
     fun `setImageRescale`(`enabled`: kotlin.Boolean)
+    
+    /**
+     * Enable the project memory/instructions path. Default OFF preserves legacy projects.
+     */
+    fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
     
     /**
      * Rewrite each tool run's label with a short model-written line at the end
@@ -3871,6 +3976,25 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Apply the current Grouse-owned instructions to one tag-only project session.
+     * The local association index is required so legacy Goose project injection is
+     * never duplicated. The operation is best-effort and never starts a model turn.
+     */override fun `applyProjectInstructions`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_apply_project_instructions(
+        it,
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`projectId`),_status)
+}
+    }
+    
     
 
     
@@ -4402,9 +4526,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     /**
      * `session/new` with `_meta.client` + cwd; replaces the current wire.
      * `recipe_id` starts a recipe session; `project_id` files the chat under a
-     * project at creation (`_meta.projectId`, which stock goose persists to the
-     * `project_id` column — the create-time bridge off `session/project/update`,
-     * see grouse#5). When a Ready wire with the same host/port/key already
+     * project at creation. Legacy clients use `_meta.projectId`; the opt-in
+     * project-memory path uses the tag and applies its own instructions instead.
+     * When a Ready wire with the same host/port/key already
      * exists, reuse it live — no `old.shutdown()` race. Only falls back to a
      * full reconnect when the wire is down or the server identity changed.
      */override fun `newSession`(`recipeId`: kotlin.String?, `projectId`: kotlin.String?)
@@ -4623,6 +4747,36 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
     
     /**
+     * Session IDs in the local index for a project, for save-time fan-out.
+     */override fun `projectSessions`(`projectId`: kotlin.String): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_project_sessions(
+        it,
+        
+        FfiConverterString.lower(`projectId`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `projectsEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_projects_enabled(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * `ready` ⇔ an open session id exists (CONTRACT §4).
      */override fun `ready`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4635,6 +4789,20 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
+    
+
+    override fun `recordProjectAssignment`(`sessionId`: kotlin.String, `projectId`: kotlin.String?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_record_project_assignment(
+        it,
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterOptionalString.lower(`projectId`),_status)
+}
+    }
+    
     
 
     
@@ -5127,6 +5295,22 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_image_rescale(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Enable the project memory/instructions path. Default OFF preserves legacy projects.
+     */override fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_set_projects_enabled(
         it,
         
         FfiConverterBoolean.lower(`enabled`),_status)
@@ -6159,6 +6343,16 @@ public interface GrouseUnstableInterface {
      */
     fun `listTools`(`sessionId`: kotlin.String)
     
+    fun `projectInstructionsRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
+    
+    fun `projectInstructionsUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `content`: kotlin.String, `expectedVersion`: kotlin.ULong?)
+    
+    fun `projectMemoryRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String)
+    
+    fun `projectMemoryUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `expectedVersion`: kotlin.ULong?)
+    
+    fun `projectsEnabled`(): kotlin.Boolean
+    
     /**
      * The server's provider inventory; surfaces as `on_providers(json)`.
      *
@@ -6315,6 +6509,19 @@ public interface GrouseUnstableInterface {
      * new enabled state.
      */
     fun `setExtensionEnabled`(`configKey`: kotlin.String, `enabled`: kotlin.Boolean)
+    
+    /**
+     * Set the effective project gate from the client's three switches. The
+     * low-level `set_projects_enabled` remains for tests and direct core users;
+     * clients use this combined form so a disabled master/tools switch cannot
+     * be bypassed by a stale project flag.
+     */
+    fun `setProjectGates`(`features`: kotlin.Boolean, `grouseTools`: kotlin.Boolean, `projects`: kotlin.Boolean)
+    
+    /**
+     * Enable the project memory/instructions path for direct GrouseUnstable calls.
+     */
+    fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
     
     /**
      * Create a project or skill (`target.scope: "global"`); re-lists the touched family.
@@ -6833,6 +7040,81 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
     
     
 
+    override fun `projectInstructionsRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_instructions_read(
+        it,
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`projectId`),_status)
+}
+    }
+    
+    
+
+    override fun `projectInstructionsUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `content`: kotlin.String, `expectedVersion`: kotlin.ULong?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_instructions_update(
+        it,
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`projectId`),
+        FfiConverterString.lower(`content`),
+        FfiConverterOptionalULong.lower(`expectedVersion`),_status)
+}
+    }
+    
+    
+
+    override fun `projectMemoryRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_memory_read(
+        it,
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`projectId`),
+        FfiConverterString.lower(`key`),_status)
+}
+    }
+    
+    
+
+    override fun `projectMemoryUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `expectedVersion`: kotlin.ULong?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_memory_update(
+        it,
+        
+        FfiConverterString.lower(`sessionId`),
+        FfiConverterString.lower(`projectId`),
+        FfiConverterString.lower(`key`),
+        FfiConverterString.lower(`value`),
+        FfiConverterOptionalULong.lower(`expectedVersion`),_status)
+}
+    }
+    
+    
+
+    override fun `projectsEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_projects_enabled(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     
     /**
      * The server's provider inventory; surfaces as `on_providers(json)`.
@@ -7246,6 +7528,43 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         it,
         
         FfiConverterString.lower(`configKey`),
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Set the effective project gate from the client's three switches. The
+     * low-level `set_projects_enabled` remains for tests and direct core users;
+     * clients use this combined form so a disabled master/tools switch cannot
+     * be bypassed by a stale project flag.
+     */override fun `setProjectGates`(`features`: kotlin.Boolean, `grouseTools`: kotlin.Boolean, `projects`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_set_project_gates(
+        it,
+        
+        FfiConverterBoolean.lower(`features`),
+        FfiConverterBoolean.lower(`grouseTools`),
+        FfiConverterBoolean.lower(`projects`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Enable the project memory/instructions path for direct GrouseUnstable calls.
+     */override fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_set_projects_enabled(
+        it,
+        
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
@@ -11689,6 +12008,38 @@ public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
         } else {
             buf.put(1)
             FfiConverterUInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+    override fun read(buf: ByteBuffer): kotlin.ULong? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterULong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ULong?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterULong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterULong.write(value, buf)
         }
     }
 }

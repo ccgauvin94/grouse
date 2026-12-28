@@ -33,6 +33,7 @@ public:
     bool rescaleImages() const;
     bool features() const;
     bool grouseTools() const;
+    bool projectMemoryEnabled() const;
     bool assistantStack() const;
     bool advisor() const;
     bool debugTools() const;
@@ -54,6 +55,7 @@ public:
     void setRescaleImages(bool v);
     void setFeatures(bool v);
     void setGrouseTools(bool v);
+    void setProjectMemoryEnabled(bool v);
     void setAssistantStack(bool v);
     void setAdvisor(bool v);
     void setDebugTools(bool v);

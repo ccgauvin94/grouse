@@ -69,6 +69,15 @@ impl Core {
             drop(task); // the old task finishes after its graceful close
         }
 
+        let pending_project = match &spec {
+            ConnectSpec::New { project_id, .. }
+                if self.projects_enabled() && self.features() && self.grouse_tools_enabled() =>
+            {
+                project_id.clone()
+            }
+            _ => None,
+        };
+        *self.inner.pending_project.lock() = pending_project;
         let host = self.host();
         let (conn, ready_rx) = crate::spine::Conn::new(
             self.inner.listener.clone(),
@@ -78,6 +87,9 @@ impl Core {
             spec,
         );
         conn.set_features(self.features());
+        conn.set_projects(
+            self.projects_enabled() && self.features() && self.grouse_tools_enabled(),
+        );
         conn.set_suppress_replay(suppress_replay);
         conn.set_merge_replay(merge_replay);
         // Every hook is generation-bound. A superseded wire can still deliver a
@@ -186,6 +198,10 @@ impl Core {
                 .lock()
                 .as_ref()
                 .and_then(|conn| conn.active_session_id());
+            let pending_project = self.inner.pending_project.lock().take();
+            if let (Some(project), Some(session_id)) = (pending_project, bound.clone()) {
+                self.record_project_assignment(session_id, Some(project));
+            }
             // The handshake's bind arrived before this Ready. Announce it once
             // here; a failed load left nothing bound (and cleared its watch),
             // so the advisory Ready after grouse#19 cannot report an open.

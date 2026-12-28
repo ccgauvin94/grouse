@@ -230,6 +230,29 @@ pub(crate) fn session_new_params(
     })
 }
 
+/// Build `session/new` params for the tag-only project association path.
+///
+/// New project-memory chats must not set the legacy `projectId` column: Goose's
+/// `ProjectOperation` would inject its old project instructions in addition to the
+/// Grouse-owned instructions. The `grouse.project` tag remains available for
+/// `session/list` filtering. Plain Goose clients retain the legacy behavior.
+pub(crate) fn session_new_params_tag_only(
+    client_id: &str,
+    cwd: &str,
+    recipe_id: Option<&str>,
+    project_id: Option<&str>,
+    mode: Option<&str>,
+    features: bool,
+) -> Value {
+    let mut params = session_new_params(client_id, cwd, recipe_id, project_id, mode, features);
+    if features {
+        if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) {
+            meta.remove("projectId");
+        }
+    }
+    params
+}
+
 /// Merge organising tags into `session/new` params' `_meta.tags`, keeping any already
 /// there (`grouse.project`, `grouse.mode`). Blank keys or values are dropped: a tag
 /// nothing can filter on is worse than none.

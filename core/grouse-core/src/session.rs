@@ -974,6 +974,41 @@ mod tests {
     }
 
     #[test]
+    fn tag_only_project_session_omits_the_legacy_instruction_column() {
+        let params = session_new_params_tag_only(
+            "grouse-test",
+            "/w",
+            None,
+            Some("media"),
+            None,
+            true,
+        );
+        assert!(params.pointer("/_meta/projectId").is_none());
+        assert_eq!(
+            params
+                .pointer("/_meta/tags/grouse.project")
+                .and_then(Value::as_str),
+            Some("media")
+        );
+
+        // Plain Goose clients keep the old behavior; the tag-only path is only
+        // for Grouse's project-memory feature.
+        let plain = session_new_params_tag_only(
+            "grouse-test",
+            "/w",
+            None,
+            Some("media"),
+            None,
+            false,
+        );
+        assert_eq!(
+            plain.pointer("/_meta/projectId").and_then(Value::as_str),
+            Some("media")
+        );
+        assert!(plain.pointer("/_meta/tags").is_none());
+    }
+
+    #[test]
     fn a_new_session_can_carry_a_mode_tag() {
         // A mode is a client tag written ONCE, at creation: this server stores and
         // filters on tags but returns none and cannot mutate one, so creation is the

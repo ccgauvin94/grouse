@@ -189,6 +189,7 @@ private:
     void syncRunSummariesToCore();
     void syncFeaturesToCore();
     void syncGrouseToolsToCore();
+    void syncProjectsToCore();
     void syncAssistantStackToCore();
     void syncAdvisorToCore();
     void syncRescaleToCore();

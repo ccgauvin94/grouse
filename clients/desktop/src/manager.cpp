@@ -349,6 +349,10 @@ bool Manager::grouseTools() const
 {
     return m_settings.grouseTools();
 }
+bool Manager::projectMemoryEnabled() const
+{
+    return m_settings.projectMemoryEnabled();
+}
 bool Manager::assistantStack() const
 {
     return m_settings.assistantStack();
@@ -451,6 +455,10 @@ void Manager::setGrouseTools(bool v)
 {
     m_settings.setGrouseTools(v);
 }
+void Manager::setProjectMemoryEnabled(bool v)
+{
+    m_settings.setProjectMemoryEnabled(v);
+}
 void Manager::setAssistantStack(bool v)
 {
     m_settings.setAssistantStack(v);
@@ -483,6 +491,13 @@ void Manager::installGrouseToolsStdio()
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     runOnCore([api, h] { api.grouse_unstable_install_grouse_tools_stdio(h); });
+}
+
+void Manager::syncProjectsToCore()
+{
+    if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_set_projects_enabled)
+        return;
+    m_bridge->api().grouse_set_projects_enabled(m_bridge->handle(), projectMemoryEnabled() ? 1 : 0);
 }
 
 void Manager::syncAssistantStackToCore()
@@ -1214,9 +1229,161 @@ void Manager::newChatInProject(const QString &projectId)
     newChat();
 }
 
+void Manager::applyProjectInstructions(const QString &sessionId, const QString &projectId)
+{
+    if (!m_bridge || !m_bridge->isAvailable()
+        || !m_bridge->api().grouse_apply_project_instructions)
+        return;
+    const QByteArray sid = sessionId.toUtf8();
+    const QByteArray pid = projectId.toUtf8();
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([api, h, sid, pid] {
+        api.grouse_apply_project_instructions(h, sid.constData(), pid.constData());
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Thread chats (CONTRACT §3.6)
 // ---------------------------------------------------------------------------
+
+void Manager::callProjectTool(
+    const QString &tool,
+    const QVariantMap &arguments,
+    std::function<void(const QString &, bool)> callback)
+{
+    if (!m_bridge || !m_bridge->isAvailable()
+        || !m_bridge->api().grouse_unstable_project_tool_call) {
+        m_projectToolError = QStringLiteral("project tools are unavailable");
+        emit projectToolErrorChanged();
+        callback(m_projectToolError, true);
+        return;
+    }
+    const QString sessionId = currentSessionId().isEmpty()
+        ? QStringLiteral("project") : currentSessionId();
+    const QByteArray sid = sessionId.toUtf8();
+    const QByteArray toolName = tool.toUtf8();
+    const QByteArray args = QJsonDocument(
+        QJsonObject::fromVariantMap(arguments)).toJson(QJsonDocument::Compact);
+    const CoreBridge::AimsApi api = m_bridge->api();
+    void *h = m_bridge->handle();
+    runOnCore([this, api, h, sid, toolName, args, callback] {
+        char *raw = api.grouse_unstable_project_tool_call(
+            h, sid.constData(), toolName.constData(), args.constData());
+        const QString result = m_bridge->takeString(raw);
+        QMetaObject::invokeMethod(this, [this, result, callback] {
+            const QJsonObject envelope = QJsonDocument::fromJson(result.toUtf8()).object();
+            const QString text = envelope.value(QStringLiteral("ok")).toBool()
+                ? envelope.value(QStringLiteral("text")).toString()
+                : envelope.value(QStringLiteral("error")).toString();
+            const bool ok = envelope.value(QStringLiteral("ok")).toBool() && !text.isEmpty();
+            const QString error = ok
+                ? QString()
+                : (text.isEmpty() ? QStringLiteral("project tool call failed") : text);
+            m_projectToolError = error;
+            emit projectToolErrorChanged();
+            callback(ok ? text : error, !ok);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Manager::readProjectInstructionsForEditor(const QString &projectId)
+{
+    callProjectTool(
+        QStringLiteral("project_instructions_read"),
+        {{QStringLiteral("projectId"), projectId}},
+        [this, projectId](const QString &text, bool isError) {
+            if (isError) return;
+            const QJsonObject payload = QJsonDocument::fromJson(text.toUtf8()).object();
+            if (payload.value(QStringLiteral("found")).toBool()) {
+                m_projectInstructions[projectId] = payload.value(QStringLiteral("content")).toString();
+                m_projectInstructionVersions[projectId] = payload.value(QStringLiteral("version")).toVariant();
+            } else {
+                m_projectInstructions.remove(projectId);
+                m_projectInstructionVersions.remove(projectId);
+            }
+            emit projectInstructionsChanged();
+        });
+}
+
+void Manager::updateProjectInstructions(const QString &projectId, const QString &content)
+{
+    QVariantMap arguments{{QStringLiteral("projectId"), projectId},
+                          {QStringLiteral("content"), content}};
+    if (m_projectInstructionVersions.contains(projectId)) {
+        arguments[QStringLiteral("expectedVersion")] = m_projectInstructionVersions[projectId];
+    }
+    callProjectTool(
+        QStringLiteral("project_instructions_update"), arguments,
+        [this, projectId, content](const QString &text, bool isError) {
+            if (isError) return;
+            const QJsonObject payload = QJsonDocument::fromJson(text.toUtf8()).object();
+            m_projectInstructions[projectId] = content;
+            m_projectInstructionVersions[projectId] = payload.value(QStringLiteral("version")).toVariant();
+            emit projectInstructionsChanged();
+            applyProjectInstructionsToProject(projectId);
+        });
+}
+
+void Manager::readProjectMemoryForEditor(const QString &projectId, const QString &key)
+{
+    const QString mapKey = projectId + QLatin1Char('/') + key;
+    callProjectTool(
+        QStringLiteral("project_memory_read"),
+        {{QStringLiteral("projectId"), projectId}, {QStringLiteral("key"), key}},
+        [this, projectId, key, mapKey](const QString &text, bool isError) {
+            if (isError) return;
+            const QJsonObject payload = QJsonDocument::fromJson(text.toUtf8()).object();
+            if (payload.value(QStringLiteral("found")).toBool()) {
+                m_projectMemory[mapKey] = payload.value(QStringLiteral("value")).toString();
+                m_projectMemoryVersions[mapKey] = payload.value(QStringLiteral("version")).toVariant();
+            } else {
+                m_projectMemory.remove(mapKey);
+                m_projectMemoryVersions.remove(mapKey);
+            }
+            emit projectMemoryChanged();
+        });
+}
+
+void Manager::updateProjectMemoryForEditor(
+    const QString &projectId, const QString &key, const QString &value)
+{
+    const QString mapKey = projectId + QLatin1Char('/') + key;
+    QVariantMap arguments{{QStringLiteral("projectId"), projectId},
+                          {QStringLiteral("key"), key}, {QStringLiteral("value"), value}};
+    if (m_projectMemoryVersions.contains(mapKey)) {
+        arguments[QStringLiteral("expectedVersion")] = m_projectMemoryVersions[mapKey];
+    }
+    callProjectTool(
+        QStringLiteral("project_memory_update"), arguments,
+        [this, mapKey, value](const QString &text, bool isError) {
+            if (isError) return;
+            const QJsonObject payload = QJsonDocument::fromJson(text.toUtf8()).object();
+            m_projectMemory[mapKey] = value;
+            m_projectMemoryVersions[mapKey] = payload.value(QStringLiteral("version")).toVariant();
+            emit projectMemoryChanged();
+        });
+}
+
+QString Manager::projectSessions(const QString &projectId) const
+{
+    if (!m_bridge || !m_bridge->isAvailable()
+        || !m_bridge->api().grouse_project_sessions)
+        return QStringLiteral("[]");
+    const QByteArray pid = projectId.toUtf8();
+    return m_bridge->takeString(
+        m_bridge->api().grouse_project_sessions(m_bridge->handle(), pid.constData()));
+}
+
+void Manager::applyProjectInstructionsToProject(const QString &projectId)
+{
+    if (!projectMemoryEnabled())
+        return;
+    const QJsonArray sessions = QJsonDocument::fromJson(projectSessions(projectId).toUtf8()).array();
+    for (const auto &session : sessions) {
+        applyProjectInstructions(session.toString(), projectId);
+    }
+}
 
 QString Manager::assistantProject() const
 {

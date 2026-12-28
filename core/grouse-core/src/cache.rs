@@ -101,6 +101,24 @@ pub struct ToolCache {
     pub catalog: BTreeMap<String, Vec<String>>,
 }
 
+/// A session's project association and the instruction version last applied to it.
+///
+/// This is the interim index for chats whose association cannot be read back from
+/// Goose's session rows. New chats can instead be enumerated with the `grouse.project`
+/// tag filter; existing chats use this persistent local index.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectAssignment {
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction_version: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ProjectIndex {
+    assignments: BTreeMap<String, ProjectAssignment>,
+}
+
 /// One extension definition in the tool cache (the desktop's `ExtDef`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -375,6 +393,71 @@ impl CacheStore {
         self.cache_dir.join("directory.json")
     }
 
+    fn project_index_path(&self) -> PathBuf {
+        self.cache_dir.join("project-index.json")
+    }
+
+    fn load_project_index(&self) -> ProjectIndex {
+        fs::read(self.project_index_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_project_index(&self, index: &ProjectIndex) -> bool {
+        let Ok(bytes) = serde_json::to_vec(index) else {
+            return false;
+        };
+        atomic_write(&self.project_index_path(), &bytes).is_ok()
+    }
+
+    /// The locally persisted association for a session, if one exists.
+    pub fn project_assignment(&self, session_id: &str) -> Option<ProjectAssignment> {
+        if session_id.is_empty() {
+            return None;
+        }
+        self.load_project_index().assignments.remove(session_id)
+    }
+
+    /// Insert or replace a session's project association and applied instruction version.
+    pub fn put_project_assignment(
+        &self,
+        session_id: &str,
+        assignment: ProjectAssignment,
+    ) -> bool {
+        if session_id.is_empty() || assignment.project_id.is_empty() {
+            return false;
+        }
+        let mut index = self.load_project_index();
+        index.assignments.insert(session_id.to_string(), assignment);
+        self.save_project_index(&index)
+    }
+
+    /// Remove a session's local association. Missing rows are already removed.
+    pub fn remove_project_assignment(&self, session_id: &str) -> bool {
+        if session_id.is_empty() {
+            return false;
+        }
+        let mut index = self.load_project_index();
+        if index.assignments.remove(session_id).is_none() {
+            return true;
+        }
+        self.save_project_index(&index)
+    }
+
+    /// Session IDs currently associated with a project, in stable order.
+    pub fn project_sessions(&self, project_id: &str) -> Vec<String> {
+        if project_id.is_empty() {
+            return Vec::new();
+        }
+        self.load_project_index()
+            .assignments
+            .into_iter()
+            .filter(|(_, assignment)| assignment.project_id == project_id)
+            .map(|(session_id, _)| session_id)
+            .collect()
+    }
+
     /// Persist the tool catalog for a session. Returns whether the file was
     /// written.
     pub fn save_tools(&self, session_id: &str, tools: &ToolCache) -> bool {
@@ -450,7 +533,7 @@ mod tests {
 
     use crate::{Item, ItemKind, ToolCall};
 
-    use super::{CacheStore, ExtensionDef, ToolCache};
+    use super::{CacheStore, ExtensionDef, ProjectAssignment, ToolCache};
 
     fn temp_cache_dir(tag: &str) -> std::path::PathBuf {
         let dir =
@@ -785,6 +868,39 @@ mod tests {
         let empty_store = CacheStore::new(dir.join("other"));
         assert!(empty_store.load_directory().is_none());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn project_index_persists_associations_and_versions() {
+        let dir = temp_cache_dir("project-index");
+        let store = CacheStore::new(dir.clone());
+        let assignment = ProjectAssignment {
+            project_id: "alpha".into(),
+            instruction_version: Some("2026-12-27T22:00:00Z".into()),
+        };
+        assert!(store.put_project_assignment("s1", assignment.clone()));
+        assert!(store.put_project_assignment(
+            "s2",
+            ProjectAssignment {
+                project_id: "beta".into(),
+                instruction_version: None,
+            },
+        ));
+        assert_eq!(store.project_assignment("s1"), Some(assignment));
+        assert_eq!(store.project_sessions("alpha"), vec!["s1".to_string()]);
+        assert_eq!(store.project_sessions("beta"), vec!["s2".to_string()]);
+
+        // A new store instance reads the same on-disk index.
+        let reloaded = CacheStore::new(dir.clone());
+        assert_eq!(
+            reloaded.project_assignment("s1").unwrap().instruction_version,
+            Some("2026-12-27T22:00:00Z".into())
+        );
+        assert!(reloaded.remove_project_assignment("s1"));
+        assert!(reloaded.project_assignment("s1").is_none());
+        assert!(reloaded.project_sessions("alpha").is_empty());
+        assert!(!reloaded.put_project_assignment("", ProjectAssignment::default()));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

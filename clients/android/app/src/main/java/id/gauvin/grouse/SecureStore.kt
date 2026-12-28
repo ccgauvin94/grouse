@@ -385,6 +385,12 @@ class SecureStore(context: Context) {
         get() = cfg.getBoolean("grouse_tools", true)
         set(v) = cfg.edit().putBoolean("grouse_tools", v).apply()
 
+    /** Opt in to project memory and versioned project instructions. OFF preserves
+     *  the legacy Goose project behavior until the client explicitly enables it. */
+    var projectsEnabled: Boolean
+        get() = cfg.getBoolean("projects_enabled", false)
+        set(v) = cfg.edit().putBoolean("projects_enabled", v).apply()
+
     /** Sub-switch under [features]: the assistant stack (My Day, threads, the Assistant chat). */
     var assistantEnabled: Boolean
         get() = cfg.getBoolean("assistant_enabled", false)

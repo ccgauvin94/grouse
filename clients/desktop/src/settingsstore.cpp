@@ -31,6 +31,7 @@ bool SettingsStore::rescaleImages() const { return m_store.value(QStringLiteral(
 // (docs/NON_STANDARD.md). ON by default so an existing install keeps what it had.
 bool SettingsStore::features() const { return m_store.value(QStringLiteral("features"), true).toBool(); }
 bool SettingsStore::grouseTools() const { return m_store.value(QStringLiteral("grouse_tools"), true).toBool(); }
+bool SettingsStore::projectMemoryEnabled() const { return m_store.value(QStringLiteral("projects"), false).toBool(); }
 bool SettingsStore::assistantStack() const { return m_store.value(QStringLiteral("assistant"), true).toBool(); }
 bool SettingsStore::advisor() const { return m_store.value(QStringLiteral("advisor"), false).toBool(); }
 bool SettingsStore::debugTools() const { return m_store.value(QStringLiteral("debug_tools"), false).toBool(); }
@@ -120,6 +121,14 @@ void SettingsStore::setGrouseTools(bool v)
     m_store.setValue(QStringLiteral("grouse_tools"), v);
     emit m_manager.settingsChanged();
     m_manager.syncGrouseToolsToCore();
+}
+void SettingsStore::setProjectMemoryEnabled(bool v)
+{
+    if (projectMemoryEnabled() == v)
+        return;
+    m_store.setValue(QStringLiteral("projects"), v);
+    emit m_manager.settingsChanged();
+    m_manager.syncProjectsToCore();
 }
 void SettingsStore::setAssistantStack(bool v)
 {

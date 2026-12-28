@@ -57,6 +57,7 @@ Controls.Dialog {
         debugBox.checked = Mgr.debugTools
         featuresBox.checked = Mgr.features
         grouseToolsBox.checked = Mgr.grouseTools
+        projectsBox.checked = Mgr.projectMemoryEnabled
         assistantStackBox.checked = Mgr.assistantStack
         advisorBox.checked = Mgr.advisor
         // The advisor's model lives on the server, so the row below is only
@@ -84,6 +85,7 @@ Controls.Dialog {
         Mgr.debugTools = debugBox.checked
         Mgr.features = featuresBox.checked
         Mgr.grouseTools = grouseToolsBox.checked
+        Mgr.projectMemoryEnabled = projectsBox.checked
         Mgr.assistantStack = assistantStackBox.checked
         Mgr.advisor = advisorBox.checked
     }
@@ -247,6 +249,20 @@ Controls.Dialog {
                     icon.name: "download"
                     Kirigami.FormData.label: ""
                     onClicked: { dialog.commit(); dialog.close(); dialog.openGrouseToolsInstall() }
+                }
+                Controls.CheckBox {
+                    id: projectsBox
+                    enabled: featuresBox.checked && grouseToolsBox.checked
+                    text: qsTr("Project memory and instructions")
+                    Kirigami.FormData.label: qsTr("Sub-feature:")
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
+                    color: Kirigami.Theme.disabledTextColor
+                    Kirigami.FormData.label: ""
+                    text: qsTr("Project-scoped memory and versioned instructions, independent of working directories. Off preserves legacy Goose projects.")
                 }
                 Controls.CheckBox {
                     id: assistantStackBox

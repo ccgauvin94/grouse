@@ -100,6 +100,7 @@ class Manager : public QObject
     // entry points. Sub-switch: the assistant stack (My Day, threads, the Assistant chat).
     Q_PROPERTY(bool features READ features WRITE setFeatures NOTIFY settingsChanged)
     Q_PROPERTY(bool grouseTools READ grouseTools WRITE setGrouseTools NOTIFY settingsChanged)
+    Q_PROPERTY(bool projectMemoryEnabled READ projectMemoryEnabled WRITE setProjectMemoryEnabled NOTIFY settingsChanged)
     Q_PROPERTY(bool assistantStack READ assistantStack WRITE setAssistantStack NOTIFY settingsChanged)
     Q_PROPERTY(bool advisor READ advisor WRITE setAdvisor NOTIFY settingsChanged)
     /// Reviews held for the CURRENT chat, newest first: [{text, anchor, at}]. A REVIEW is
@@ -135,6 +136,9 @@ class Manager : public QObject
     Q_PROPERTY(QObject* roamModel READ roamModel CONSTANT)
     Q_PROPERTY(QVariant sessions READ sessions NOTIFY sessionsChanged)
     Q_PROPERTY(QVariant projects READ projects NOTIFY projectsChanged)
+    Q_PROPERTY(QVariantMap projectInstructions READ projectInstructions NOTIFY projectInstructionsChanged)
+    Q_PROPERTY(QVariantMap projectMemory READ projectMemory NOTIFY projectMemoryChanged)
+    Q_PROPERTY(QString projectToolError READ projectToolError NOTIFY projectToolErrorChanged)
     Q_PROPERTY(QVariant recipes READ recipes NOTIFY recipesChanged)
     Q_PROPERTY(QVariant schedules READ schedules NOTIFY schedulesChanged)
     Q_PROPERTY(QObject* sessionsModel READ sessionsModel CONSTANT)
@@ -249,10 +253,12 @@ public:
     bool runSummaries() const;
     bool features() const;
     bool grouseTools() const;
+    bool projectMemoryEnabled() const;
     bool assistantStack() const;
     bool advisor() const;
     void setFeatures(bool v);
     void setGrouseTools(bool v);
+    void setProjectMemoryEnabled(bool v);
     void setAssistantStack(bool v);
     void setAdvisor(bool v);
 
@@ -281,6 +287,7 @@ public:
     void syncRunSummariesToCore();
     void syncFeaturesToCore();
     void syncGrouseToolsToCore();
+    void syncProjectsToCore();
     void syncAssistantStackToCore();
     Q_INVOKABLE void installGrouseToolsStdio();
     void syncAdvisorToCore();
@@ -474,6 +481,17 @@ public:
     Q_INVOKABLE void deleteProject(const QString &nameOrPath);
     Q_INVOKABLE void moveSessionToProject(const QString &sessionId, const QString &projectId);
     Q_INVOKABLE void newChatInProject(const QString &projectId);
+    Q_INVOKABLE void applyProjectInstructions(const QString &sessionId, const QString &projectId);
+    Q_INVOKABLE QString projectSessions(const QString &projectId) const;
+    Q_INVOKABLE void applyProjectInstructionsToProject(const QString &projectId);
+    QVariantMap projectInstructions() const { return m_projectInstructions; }
+    QVariantMap projectMemory() const { return m_projectMemory; }
+    QString projectToolError() const { return m_projectToolError; }
+    Q_INVOKABLE void readProjectInstructionsForEditor(const QString &projectId);
+    Q_INVOKABLE void updateProjectInstructions(const QString &projectId, const QString &content);
+    Q_INVOKABLE void readProjectMemoryForEditor(const QString &projectId, const QString &key);
+    Q_INVOKABLE void updateProjectMemoryForEditor(
+        const QString &projectId, const QString &key, const QString &value);
     // --- recipes & schedules --------------------------------------------------
     Q_INVOKABLE void refreshRecipes();
     Q_INVOKABLE void runRecipe(const QString &id);
@@ -946,6 +964,9 @@ signals:
     void transcriptPainted();
     void sessionsChanged();
     void projectsChanged();
+    void projectInstructionsChanged();
+    void projectMemoryChanged();
+    void projectToolErrorChanged();
     void recipesChanged();
     void schedulesChanged();
     void configChanged();
@@ -1199,6 +1220,11 @@ private:
 
     QVariantList m_sessions;
     QVariantList m_projects;
+    QVariantMap m_projectInstructions;
+    QVariantMap m_projectInstructionVersions;
+    QVariantMap m_projectMemory;
+    QVariantMap m_projectMemoryVersions;
+    QString m_projectToolError;
     /// Roam session id -> the title the peer's session/list carries. The peer
     /// list is the ONLY place a roam session's human title arrives (there is no
     /// session/info for a peer on this side), so opening a chat reads it from
@@ -1298,6 +1324,10 @@ private:
     QThreadPool *m_io = nullptr;
     /// Run `work` on the core worker (in click order — the pool is single-threaded).
     void runOnCore(std::function<void()> work);
+    void callProjectTool(
+        const QString &tool,
+        const QVariantMap &arguments,
+        std::function<void(const QString &, bool)> callback);
     /// A second single worker for long, order-independent probes (the context
     /// report tokenizes the next request and can run for minutes): queued behind
     /// an open on `m_io` it would stall every later chat switch (grouse#112).

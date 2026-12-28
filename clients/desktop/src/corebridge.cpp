@@ -226,6 +226,11 @@ bool CoreBridge::resolve()
     RESOLVE(grouse_advisor);
     RESOLVE(grouse_set_grouse_tools);
     RESOLVE(grouse_grouse_tools_enabled);
+    RESOLVE(grouse_set_projects_enabled);
+    RESOLVE(grouse_projects_enabled);
+    RESOLVE(grouse_project_sessions);
+    RESOLVE(grouse_unstable_project_tool_call);
+    RESOLVE(grouse_apply_project_instructions);
     RESOLVE(grouse_unstable_install_grouse_tools_stdio);
 #undef RESOLVE
 
@@ -245,7 +250,7 @@ bool CoreBridge::resolve()
     // ABI 30 adds grouse_unstable_providers_refresh{, _for} (grouse#93).
     // ABI 31 adds slash_command records; ABI 32 adds grouse_artifacts (the
     // artifacts shelf, grouse#123).
-    static constexpr unsigned kExpectedAbiVersion = 35;
+    static constexpr unsigned kExpectedAbiVersion = 38;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -259,7 +264,7 @@ bool CoreBridge::resolve()
     // left an otherwise accepted .so one NULL call away from a crash (the first
     // user of an unchecked Q_INVOKABLE). The size assertion makes a future
     // member without a REQUIRE line a build error instead of a runtime gap.
-    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 132,
+    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 137,
                   "AimsApi gained a symbol: add it to the resolve + REQUIRE lists");
     QStringList missing;
 #define REQUIRE(name) do { if (!a.name) missing << QStringLiteral(#name); } while (0)
@@ -302,6 +307,9 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_set_advisor); REQUIRE(grouse_advisor);
     REQUIRE(grouse_probe_active_runs);
     REQUIRE(grouse_set_grouse_tools); REQUIRE(grouse_grouse_tools_enabled);
+    REQUIRE(grouse_set_projects_enabled); REQUIRE(grouse_projects_enabled);
+    REQUIRE(grouse_project_sessions); REQUIRE(grouse_unstable_project_tool_call);
+    REQUIRE(grouse_apply_project_instructions);
     REQUIRE(grouse_unstable_install_grouse_tools_stdio);
 #undef REQUIRE
     if (!missing.isEmpty()) {

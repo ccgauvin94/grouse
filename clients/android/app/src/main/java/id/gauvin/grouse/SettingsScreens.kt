@@ -384,6 +384,12 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                 SettingsNavRow("Install grouse-tools", "stdio one-click or streamable HTTP") {
                     grouseToolsInstall = true
                 }
+                SettingsSwitchRow("Project memory and instructions", cm.projectsEnabled.value,
+                    enabled = cm.features.value && cm.grouseToolsEnabled.value) { on ->
+                    cm.setProjectsEnabled(on)
+                }
+                SettingCaption("Project-scoped memory and versioned instructions, independent of " +
+                    "working directories. Off preserves legacy Goose projects.")
                 // Sub-switch: the operator's assistant stack (assistant-state, threads).
                 SettingsSwitchRow("Assistant (My Day and threads)", cm.assistantEnabled.value,
                     enabled = cm.features.value && cm.grouseToolsEnabled.value) { on ->

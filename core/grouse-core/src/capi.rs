@@ -174,7 +174,13 @@ use crate::{
 /// `grouse_unstable_install_grouse_tools_stdio` — the versioned grouse-tools
 /// settings gate and one-click connected-server install. No listener slot
 /// changed; desktop declares all three, so an older `.so` is refused at load.
-pub const GROUSE_ABI_VERSION: u32 = 35;
+/// 36: `grouse_set_projects_enabled`, `grouse_projects_enabled`, and
+/// `grouse_apply_project_instructions` — the opt-in project memory/instructions
+/// gate and its per-session apply operation. No listener slot changed.
+/// 37: `grouse_project_sessions` — enumerate the local index for save-time fan-out.
+/// 38: `grouse_unstable_project_tool_call` — synchronous project tool calls for
+/// thin desktop clients running on the core worker.
+pub const GROUSE_ABI_VERSION: u32 = 38;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -1267,7 +1273,13 @@ pub extern "C" fn grouse_image_rescale(h: *mut c_void) -> i32 {
 #[no_mangle]
 pub extern "C" fn grouse_set_features(h: *mut c_void, enabled: i32) {
     catch_unwind(AssertUnwindSafe(|| {
-        handle(h).core.set_features(enabled != 0);
+        let handle = handle(h);
+        handle.core.set_features(enabled != 0);
+        handle.unstable.set_project_gates(
+            enabled != 0,
+            handle.core.grouse_tools_enabled(),
+            handle.core.projects_enabled(),
+        );
     }))
     .ok();
 }
@@ -1296,7 +1308,13 @@ pub extern "C" fn grouse_assistant_stack(h: *mut c_void) -> i32 {
 #[no_mangle]
 pub extern "C" fn grouse_set_grouse_tools(h: *mut c_void, enabled: i32) {
     catch_unwind(AssertUnwindSafe(|| {
-        handle(h).core.set_grouse_tools(enabled != 0);
+        let handle = handle(h);
+        handle.core.set_grouse_tools(enabled != 0);
+        handle.unstable.set_project_gates(
+            handle.core.features(),
+            enabled != 0,
+            handle.core.projects_enabled(),
+        );
     }))
     .ok();
 }
@@ -1304,6 +1322,81 @@ pub extern "C" fn grouse_set_grouse_tools(h: *mut c_void, enabled: i32) {
 #[no_mangle]
 pub extern "C" fn grouse_grouse_tools_enabled(h: *mut c_void) -> i32 {
     catch_unwind(AssertUnwindSafe(|| handle(h).core.grouse_tools_enabled() as i32)).unwrap_or(1)
+}
+
+/// Opt in to project memory and project instructions. Default OFF preserves
+/// the legacy Goose project behavior.
+#[no_mangle]
+pub extern "C" fn grouse_set_projects_enabled(h: *mut c_void, enabled: i32) {
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = handle(h);
+        handle.core.set_projects_enabled(enabled != 0);
+        handle.unstable.set_project_gates(
+            handle.core.features(),
+            handle.core.grouse_tools_enabled(),
+            enabled != 0,
+        );
+    }))
+    .ok();
+}
+
+#[no_mangle]
+pub extern "C" fn grouse_projects_enabled(h: *mut c_void) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| handle(h).core.projects_enabled() as i32)).unwrap_or(0)
+}
+
+/// Apply the current project instructions to one tag-only session. The local
+/// association index is required; this never starts a model turn.
+#[no_mangle]
+pub extern "C" fn grouse_apply_project_instructions(
+    h: *mut c_void,
+    sid: *const c_char,
+    project_id: *const c_char,
+) {
+    let (Some(sid), Some(project_id)) = (
+        (unsafe { c_param(sid) }).map(str::to_owned),
+        (unsafe { c_param(project_id) }).map(str::to_owned),
+    ) else {
+        return;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).core.apply_project_instructions(sid, project_id)
+    }))
+    .ok();
+}
+
+/// Session IDs in the local project index, as a JSON array of strings.
+#[no_mangle]
+pub extern "C" fn grouse_project_sessions(h: *mut c_void, project_id: *const c_char) -> *mut c_char {
+    let Some(project_id) = (unsafe { c_param(project_id) }).map(str::to_owned) else {
+        return std::ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        c_json(&handle(h).core.project_sessions(project_id))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Synchronous project tool call for desktop worker threads. The returned JSON
+/// envelope is `{ok, text}` or `{ok: false, error}`.
+#[no_mangle]
+pub extern "C" fn grouse_unstable_project_tool_call(
+    h: *mut c_void,
+    sid: *const c_char,
+    tool: *const c_char,
+    args_json: *const c_char,
+) -> *mut c_char {
+    let (Some(sid), Some(tool), Some(args_json)) = (
+        (unsafe { c_param(sid) }).map(str::to_owned),
+        (unsafe { c_param(tool) }).map(str::to_owned),
+        (unsafe { c_param(args_json) }).map(str::to_owned),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        c_str(&handle(h).unstable.project_tool_call_sync(sid, tool, args_json))
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// My Day (CONTRACT §3.3): the task lists come back on the `on_tasks` callback,
@@ -1979,7 +2072,17 @@ pub extern "C" fn grouse_unstable_context_report(h: *mut c_void, id: *const c_ch
 pub extern "C" fn grouse_unstable_session_project(h: *mut c_void, id: *const c_char, project_id: *const c_char) {
     let Some(id) = (unsafe { c_param(id) }).map(str::to_owned) else { return };
     let project_id = (unsafe { c_param(project_id) }).map(str::to_owned);
-    catch_unwind(AssertUnwindSafe(|| handle(h).unstable.session_project(id, project_id))).ok();
+    catch_unwind(AssertUnwindSafe(|| {
+        let handle = handle(h);
+        handle.unstable.session_project(id.clone(), project_id.clone());
+        handle
+            .core
+            .record_project_assignment(id.clone(), project_id.clone());
+        if let Some(project) = project_id.filter(|project| !project.trim().is_empty()) {
+            handle.core.apply_project_instructions(id, project);
+        }
+    }))
+    .ok();
 }
 
 #[no_mangle]

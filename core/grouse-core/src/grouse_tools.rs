@@ -23,6 +23,7 @@ pub(crate) enum ToolGroup {
     Attachments,
     Notify,
     State,
+    Projects,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ impl ToolGroup {
             Self::Attachments => "attachments",
             Self::Notify => "notify",
             Self::State => "assistantstate",
+            Self::Projects => "projects",
         }
     }
 
@@ -56,6 +58,7 @@ impl ToolGroup {
                 extension: "Assistant State",
                 key: "assistantstate",
             }),
+            Self::Projects => None,
         }
     }
 }
@@ -78,6 +81,10 @@ pub(crate) fn group_for_tool(tool: &str) -> Option<ToolGroup> {
         "notify" | "thread_note" | "compact_thread" | "tidy_sessions" | "purge_sessions"
         | "now" | "describe_image" => Some(ToolGroup::Notify),
         PREPARED_SEND_TOOL => Some(ToolGroup::State),
+        "project_memory_read" | "project_memory_update"
+        | "project_instructions_read" | "project_instructions_update" => {
+            Some(ToolGroup::Projects)
+        }
         _ if tool.starts_with("state_")
             || tool.starts_with("task_")
             || tool.starts_with("thread_") =>
@@ -170,6 +177,23 @@ mod tests {
             assert!(legacy_params(&canonical, group).is_none());
         }
         assert!(group_for_tool("nc_mail_send_message").is_none());
+    }
+
+    #[test]
+    fn project_tools_are_canonical_and_have_no_legacy_fallback() {
+        for tool in [
+            "project_memory_read",
+            "project_memory_update",
+            "project_instructions_read",
+            "project_instructions_update",
+        ] {
+            let group = group_for_tool(tool).unwrap();
+            assert_eq!(group, ToolGroup::Projects);
+            let canonical = params("w", group, tool, json!({"projectId": "alpha"}));
+            assert_eq!(canonical["extensionName"], "grouse-tools");
+            assert_eq!(canonical["name"], format!("grouse-tools__{tool}"));
+            assert!(legacy_params(&canonical, group).is_none());
+        }
     }
 
     #[test]

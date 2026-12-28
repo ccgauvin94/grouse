@@ -26,7 +26,7 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
-use crate::cache::CacheStore;
+use crate::cache::{CacheStore, ProjectAssignment};
 use crate::roam::{active_peer, RoamPeer};
 use crate::spine::ConnectSpec;
 use crate::transcript::TranscriptStore;
@@ -1486,6 +1486,9 @@ struct CoreInner {
     /// Off while `features` is on is a grouse client that does not use the operator's
     /// assistant — a stock-goose-plus-medical-records deployment, for instance.
     assistant: std::sync::atomic::AtomicBool,
+    /// Opt-in project memory/instructions. Default OFF so existing Goose projects
+    /// keep their legacy behavior until the client explicitly enables the new path.
+    projects: std::sync::atomic::AtomicBool,
     /// Every session's transcript store, keyed by display id, with the one
     /// display gate the UI follows. Both transports feed it.
     hub: Arc<crate::session::SessionHub>,
@@ -1495,6 +1498,8 @@ struct CoreInner {
     state: Mutex<CoreState>,
     /// The live main connection + its task (recreated per connect).
     conn: Mutex<Option<Arc<crate::spine::Conn>>>,
+    /// Project association waiting for the next `session/new` to become Ready.
+    pending_project: Mutex<Option<String>>,
     conn_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The roam peer registry (CONTRACT §6); chat routes to the last-opened
     /// session's owner.
@@ -1703,6 +1708,7 @@ impl Core {
                 features: std::sync::atomic::AtomicBool::new(true),
                 grouse_tools: std::sync::atomic::AtomicBool::new(true),
                 assistant: std::sync::atomic::AtomicBool::new(true),
+                projects: std::sync::atomic::AtomicBool::new(false),
                 hub,
                 cache: Arc::new(CacheStore::new(cache_dir)),
                 state: Mutex::new(CoreState {
@@ -1712,6 +1718,7 @@ impl Core {
                     ..Default::default()
                 }),
                 conn: Mutex::new(None),
+                pending_project: Mutex::new(None),
                 conn_task: Mutex::new(None),
                 peers: Mutex::new(Vec::new()),
                 active_peer_label,
@@ -2015,15 +2022,165 @@ impl Core {
         String::new()
     }
 
+    /// Session IDs in the local index for a project, for save-time fan-out.
+    pub fn project_sessions(&self, project_id: String) -> Vec<String> {
+        if !self.projects_enabled() || !self.features() || !self.grouse_tools_enabled() {
+            return Vec::new();
+        }
+        self.inner.cache.project_sessions(&project_id)
+    }
+
+    /// Apply the current Grouse-owned instructions to one tag-only project session.
+    /// The local association index is required so legacy Goose project injection is
+    /// never duplicated. The operation is best-effort and never starts a model turn.
+    pub fn apply_project_instructions(&self, session_id: String, project_id: String) {
+        if !self.projects_enabled() || !self.grouse_tools_wanted() {
+            self.note("project instructions refused — projects or grouse-tools is disabled");
+            return;
+        }
+        let associated = self
+            .inner
+            .cache
+            .project_assignment(&session_id)
+            .map(|assignment| assignment.project_id == project_id)
+            .unwrap_or(false);
+        if !associated {
+            self.note("project instructions refused — session is not in the local project index");
+            return;
+        }
+        let Some(owner) = self.owner_for(&session_id) else {
+            self.note("project instructions refused — no owning connection");
+            return;
+        };
+        let this = self.clone();
+        crate::roam::runtime().spawn(async move {
+            let endpoint = owner.label().unwrap_or_default();
+            let drop_hidden = |core: &Core| {
+                core.inner.file_sessions.lock().remove(&endpoint);
+                core.hidden_failed(&format!("file:{endpoint}"));
+            };
+            // Client-initiated tool calls require auto mode. Read through the
+            // same hidden host as attachments, never through the visible chat.
+            let hidden = match this.file_wire(&owner).await {
+                Ok(wire) => wire,
+                Err(error) => {
+                    drop_hidden(&this);
+                    eprintln!("grouse-core: project host failed: {error}");
+                    return;
+                }
+            };
+            let read = crate::grouse_tools::params(
+                &hidden,
+                crate::grouse_tools::ToolGroup::Projects,
+                "project_instructions_read",
+                json!({"projectId": project_id.clone()}),
+            );
+            let reply = match crate::session::request(
+                owner.as_ref(),
+                "_goose/unstable/tools/call",
+                read,
+            )
+            .await
+            {
+                Ok(reply) => reply,
+                Err(error) => {
+                    drop_hidden(&this);
+                    eprintln!("grouse-core: project instructions read failed: {error}");
+                    return;
+                }
+            };
+            if crate::tasks::is_error(&reply) {
+                drop_hidden(&this);
+                eprintln!(
+                    "grouse-core: project instructions read failed: {}",
+                    crate::tasks::content_text(&reply)
+                );
+                return;
+            }
+            let Some((content, version)) = crate::spine::Conn::project_instruction_update(&reply)
+            else {
+                drop_hidden(&this);
+                eprintln!("grouse-core: project instructions read returned no JSON payload");
+                return;
+            };
+            let set = json!({
+                "sessionId": session_id,
+                "mode": "append",
+                "key": "grouse.project-instructions",
+                "text": content,
+            });
+            if let Err(error) = crate::session::request(
+                owner.as_ref(),
+                "_goose/unstable/session/system-prompt/set",
+                set,
+            )
+            .await
+            {
+                eprintln!("grouse-core: project instructions apply failed: {error}");
+                return;
+            }
+            let _ = this.inner.cache.put_project_assignment(
+                &session_id,
+                ProjectAssignment {
+                    project_id,
+                    instruction_version: version.map(|version| version.to_string()),
+                },
+            );
+        });
+    }
+
     /// `session/new` with `_meta.client` + cwd; replaces the current wire.
     /// `recipe_id` starts a recipe session; `project_id` files the chat under a
-    /// project at creation (`_meta.projectId`, which stock goose persists to the
-    /// `project_id` column — the create-time bridge off `session/project/update`,
-    /// see grouse#5). When a Ready wire with the same host/port/key already
+    /// project at creation. Legacy clients use `_meta.projectId`; the opt-in
+    /// project-memory path uses the tag and applies its own instructions instead.
+    /// When a Ready wire with the same host/port/key already
     /// exists, reuse it live — no `old.shutdown()` race. Only falls back to a
     /// full reconnect when the wire is down or the server identity changed.
     pub fn new_session(&self, recipe_id: Option<String>, project_id: Option<String>) {
         self.new_session_with_mode(recipe_id, project_id, None);
+    }
+
+    pub(crate) fn record_project_assignment(
+        &self,
+        session_id: String,
+        project_id: Option<String>,
+    ) {
+        let project_id = project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|project| !project.is_empty());
+        if project_id.is_none()
+            || !self.projects_enabled()
+            || !self.features()
+            || !self.grouse_tools_enabled()
+        {
+            // A move made while the opt-in path is off must not leave a stale
+            // association that injects old instructions after it is re-enabled.
+            let _ = self.inner.cache.remove_project_assignment(&session_id);
+            return;
+        }
+        let project_id = project_id.expect("checked above");
+        let previous = self.inner.cache.project_assignment(&session_id);
+        let instruction_version = {
+            let conn = self.inner.conn.lock();
+            let active = conn.as_ref().and_then(|conn| conn.active_session_id());
+            if active.as_deref() == Some(session_id.as_str()) {
+                conn.as_ref()
+                    .and_then(|conn| conn.project_instruction_version())
+                    .map(|version| version.to_string())
+            } else {
+                previous
+                    .filter(|assignment| assignment.project_id == project_id)
+                    .and_then(|assignment| assignment.instruction_version)
+            }
+        };
+        let _ = self.inner.cache.put_project_assignment(
+            &session_id,
+            ProjectAssignment {
+                project_id: project_id.to_string(),
+                instruction_version,
+            },
+        );
     }
 
     /// A chat started in a mode (`dev`; `chat` is the default). The mode rides `_meta.tags` on
@@ -2060,6 +2217,7 @@ impl Core {
                         .await
                     {
                         Ok(session_id) => {
+                            this.record_project_assignment(session_id.clone(), pid.clone());
                             // Recorded here because a brand-new chat is missing from
                             // `session/list` until its first message lands, and the
                             // advisor asks about a turn, not a listing.
@@ -3217,6 +3375,7 @@ impl Core {
         // The live wire writes the tags on `session/new`, so it has to know too.
         if let Some(conn) = self.inner.conn.lock().clone() {
             conn.set_features(enabled);
+            conn.set_projects(self.projects_enabled() && enabled && self.grouse_tools_enabled());
         }
     }
 
@@ -3232,11 +3391,31 @@ impl Core {
             self.clear_grouse_tool_state();
         }
         self.note(format!("features: grouse-tools {}", if enabled { "ON" } else { "OFF" }));
+        if let Some(conn) = self.inner.conn.lock().clone() {
+            conn.set_projects(self.projects_enabled() && self.features() && enabled);
+        }
     }
 
     pub fn grouse_tools_enabled(&self) -> bool {
         self.inner
             .grouse_tools
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Enable the project memory/instructions path. Default OFF preserves legacy projects.
+    pub fn set_projects_enabled(&self, enabled: bool) {
+        self.inner
+            .projects
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        if let Some(conn) = self.inner.conn.lock().clone() {
+            conn.set_projects(enabled && self.features() && self.grouse_tools_enabled());
+        }
+        self.note(format!("features: projects {}", if enabled { "ON" } else { "OFF" }));
+    }
+
+    pub fn projects_enabled(&self) -> bool {
+        self.inner
+            .projects
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
