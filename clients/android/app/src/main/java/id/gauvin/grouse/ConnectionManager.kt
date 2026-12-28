@@ -1126,37 +1126,41 @@ class ConnectionManager private constructor(context: Context) {
             return
         }
         projectToolActive = call
-        try {
-            val arguments = Json.parseToJsonElement(call.arguments).jsonObject
-            val projectId = arguments.getValue("projectId").jsonPrimitive.content
-            val expectedVersion = arguments["expectedVersion"]?.jsonPrimitive?.longOrNull?.toULong()
-            when (call.tool) {
-                "project_memory_read" -> unstable.projectMemoryRead(
-                    call.sessionId,
-                    projectId,
-                    arguments.getValue("key").jsonPrimitive.content,
-                )
-                "project_memory_update" -> unstable.projectMemoryUpdate(
-                    call.sessionId,
-                    projectId,
-                    arguments.getValue("key").jsonPrimitive.content,
-                    arguments.getValue("value").jsonPrimitive.content,
-                    expectedVersion,
-                )
-                "project_instructions_read" -> unstable.projectInstructionsRead(
-                    call.sessionId,
-                    projectId,
-                )
-                "project_instructions_update" -> unstable.projectInstructionsUpdate(
-                    call.sessionId,
-                    projectId,
-                    arguments.getValue("content").jsonPrimitive.content,
-                    expectedVersion,
-                )
-                else -> finishProjectToolCall("unsupported project tool: ${call.tool}", true)
+        // The unstable shim's methods are synchronous RPCs. Callers include the
+        // Compose main thread, so always run the actual call on grouse-intents.
+        io {
+            try {
+                val arguments = Json.parseToJsonElement(call.arguments).jsonObject
+                val projectId = arguments.getValue("projectId").jsonPrimitive.content
+                val expectedVersion = arguments["expectedVersion"]?.jsonPrimitive?.longOrNull?.toULong()
+                when (call.tool) {
+                    "project_memory_read" -> unstable.projectMemoryRead(
+                        call.sessionId,
+                        projectId,
+                        arguments.getValue("key").jsonPrimitive.content,
+                    )
+                    "project_memory_update" -> unstable.projectMemoryUpdate(
+                        call.sessionId,
+                        projectId,
+                        arguments.getValue("key").jsonPrimitive.content,
+                        arguments.getValue("value").jsonPrimitive.content,
+                        expectedVersion,
+                    )
+                    "project_instructions_read" -> unstable.projectInstructionsRead(
+                        call.sessionId,
+                        projectId,
+                    )
+                    "project_instructions_update" -> unstable.projectInstructionsUpdate(
+                        call.sessionId,
+                        projectId,
+                        arguments.getValue("content").jsonPrimitive.content,
+                        expectedVersion,
+                    )
+                    else -> finishProjectToolCall("unsupported project tool: ${call.tool}", true)
+                }
+            } catch (error: Exception) {
+                finishProjectToolCall(error.message ?: "project tool call failed", true)
             }
-        } catch (error: Exception) {
-            finishProjectToolCall(error.message ?: "project tool call failed", true)
         }
     }
 
