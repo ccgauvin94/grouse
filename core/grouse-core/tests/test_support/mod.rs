@@ -4,9 +4,11 @@
 //! per test, the strict fake-goose protocol oracle, and the small macros that
 //! make a new regression a handful of lines.
 //!
-//! Only `spine.rs` includes this module. Nothing here mutates process-global
-//! state: `Core::new` is always handed the harness's own absolute cache dir.
-//! A listener addition changes `Ev`/`RecordingListener` here, not every test.
+//! Integration targets include this module. Every harness gets a private cache
+//! dir. Ordinary spine tests do not construct the independent unstable shim;
+//! that test has its own target because the shim resolves the process-global
+//! current connection. A listener addition changes `Ev`/`RecordingListener`
+//! here, not every test.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -139,10 +141,12 @@ pub(crate) enum UEv {
     Error(String, String),
 }
 
+#[allow(dead_code)] // used by the unstable_wire integration target
 struct UnstableRecorder {
     tx: Sender<UEv>,
 }
 
+#[allow(dead_code)]
 impl UnstableRecorder {
     fn new(tx: Sender<UEv>) -> Self {
         Self { tx }
@@ -194,6 +198,7 @@ impl GrouseUnstableListener for UnstableRecorder {
 }
 
 /// Wait for a shim event matching `pred`, skipping unrelated traffic.
+#[allow(dead_code)] // used by the unstable_wire integration target
 pub(crate) fn wait_for_unstable<F: Fn(&UEv) -> bool>(
     rx: &Receiver<UEv>,
     pred: F,
@@ -212,6 +217,7 @@ pub(crate) fn wait_for_unstable<F: Fn(&UEv) -> bool>(
 }
 
 /// A rich cache-seed item (the cache is the item list now).
+#[allow(dead_code)] // used by the spine integration target
 pub(crate) fn item(id: &str, kind: grouse_core::ItemKind, text: &str) -> grouse_core::Item {
     grouse_core::Item {
         created: 0,
@@ -274,13 +280,6 @@ pub(crate) fn wait_for_frames(server: &FakeServer, method: &str, count: usize, w
 
 static HARNESS_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// `spine::current_conn()` is process-global, and the unstable shim resolves it on
-/// EVERY call. Two wires connecting concurrently can therefore send an intent to
-/// the wrong fake server (which flags it as a protocol violation). Wire tests hold
-/// this for their whole lifetime — their own cache dir stays private, only the
-/// connection registry is shared.
-static WIRE_SEQUENCE: Mutex<()> = Mutex::new(());
-
 /// RAII cache directory. Removed on drop even when a test panics, so a failed
 /// wire test leaves no state behind for the next one.
 struct UniqueDir(PathBuf);
@@ -292,7 +291,6 @@ impl Drop for UniqueDir {
 }
 
 pub(crate) struct SpineHarness {
-    _wire_sequence: parking_lot::MutexGuard<'static, ()>,
     _dir: UniqueDir,
     /// Protocol-oracle findings from the fake server. Any entry fails the test
     /// at harness drop: a misspelled method/param can no longer be answered
@@ -306,6 +304,7 @@ impl SpineHarness {
         self._dir.0.join("grouse")
     }
 
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn cache_store(&self) -> grouse_core::cache::CacheStore {
         grouse_core::cache::CacheStore::new(self.cache_dir())
     }
@@ -328,6 +327,7 @@ impl SpineHarness {
     /// The unstable shim is constructed independently of `Core` (it resolves the live
     /// connection through the spine registry per call), so tests build it the same way
     /// the C ABI does, with their own recorder.
+    #[allow(dead_code)] // used by the unstable_wire integration target
     pub(crate) fn unstable(&self) -> (Arc<GrouseUnstable>, Receiver<UEv>) {
         let (tx, rx) = mpsc::channel();
         (GrouseUnstable::new(Box::new(UnstableRecorder::new(tx))), rx)
@@ -361,13 +361,11 @@ impl Drop for SpineHarness {
 }
 
 pub(crate) fn spine_harness() -> SpineHarness {
-    let wire_sequence = WIRE_SEQUENCE.lock();
     let seq = HARNESS_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("grouse-spine-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create private harness dir");
     SpineHarness {
-        _wire_sequence: wire_sequence,
         _dir: UniqueDir(dir),
         violations: Arc::new(Mutex::new(Vec::new())),
     }
@@ -393,6 +391,7 @@ pub(crate) fn server_config(port: u16) -> grouse_core::ServerConfig {
 
 /// One line to stand up a wire: recorder → Core with its own cache dir →
 /// fake server and port. Returns `(core, server, port, event_rx)`.
+#[allow(unused_macros)] // used by the spine integration target
 macro_rules! wire {
     ($h:expr) => {{
         let (ev_tx, ev_rx) = $h.listener();
@@ -401,6 +400,7 @@ macro_rules! wire {
         (core, server, port, ev_rx)
     }};
 }
+#[allow(unused_imports)] // used by the spine integration target
 pub(crate) use wire;
 
 // ---------------------------------------------------------------------------
@@ -563,6 +563,7 @@ impl FakeServer {
     }
 
     /// Make `_goose/unstable/config/read` report these keys as unset.
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn config_absent(&self, keys: &[&str]) {
         let mut absent = self.config_absent.lock();
         absent.extend(keys.iter().map(|key| key.to_string()));
@@ -584,11 +585,13 @@ impl FakeServer {
     }
 
     /// Close every live connection, so the core's reconnect path runs.
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn drop_connections(&self) {
         self.drop_now.notify_one();
     }
 
     /// Push a notification to the live connection, out of band.
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn push_notification(&self, value: Value) {
         if let Some(tx) = self.push.lock().as_ref() {
             let _ = tx.send(value);

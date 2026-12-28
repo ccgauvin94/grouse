@@ -55,4 +55,4 @@ jobs:
 
       - name: Clippy
         working-directory: core
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets --no-deps -- -D warnings
