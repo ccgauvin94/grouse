@@ -86,6 +86,7 @@ use responders::notify_listeners;
 #[allow(unused_imports)]
 pub(crate) use handshake::{
     handshake_timed_out, initialize_params, session_list_params, session_new_params,
+    session_new_params_with_project_mode,
 };
 pub(crate) use status::reconnect_delay_ms;
 pub(crate) use rpc::run_connection;
@@ -265,9 +266,17 @@ struct ConnInner {
     connection: Mutex<Option<ConnectionTo<Agent>>>,
     status: Mutex<ConnectionStatus>,
     session_id: Mutex<Option<String>>,
+    /// Instruction version applied to the current session by the tag-only path.
+    project_instruction_version: Mutex<Option<u64>>,
+    /// Hidden auto-mode host used to read project instructions during session/new.
+    project_tool_session: Mutex<Option<String>>,
+    /// Backoff after a failed project host, so a dead server cannot cause an agent mint loop.
+    project_tool_failed_at: Mutex<Option<std::time::Instant>>,
     /// The client's grouse-features switch, mirrored from the Core: `session/new` must not
     /// write `grouse.mode`/`grouse.project` tags for a plain goose client.
     features: AtomicBool,
+    /// Opt-in project memory/instructions path, mirrored from Core.
+    projects: AtomicBool,
     /// Fresh-cache opens suppress the replayed stream; cleared on ready.
     suppress_replay: AtomicBool,
     /// Stale-cache opens ask for a bounded TAIL and merge it into the painted
@@ -351,9 +360,13 @@ impl Conn {
                 connection: Mutex::new(None),
                 status: Mutex::new(ConnectionStatus::Disconnected),
                 session_id: Mutex::new(None),
+                project_instruction_version: Mutex::new(None),
+                project_tool_session: Mutex::new(None),
+                project_tool_failed_at: Mutex::new(None),
                 shutdown,
                 closing: AtomicBool::new(false),
                 features: AtomicBool::new(true),
+                projects: AtomicBool::new(false),
                 suppress_replay: AtomicBool::new(false),
                 merge_replay: AtomicBool::new(false),
                 ready: Mutex::new(Some(ready_tx)),
@@ -535,7 +548,7 @@ mod tests {
             initial_recipe_id: None,
             initial_project_id: None,
         };
-        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"), true);
+        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"), true, false);
         assert_eq!(
             p.pointer("/_meta/client").and_then(Value::as_str),
             Some("grouse-desktop")
@@ -550,9 +563,53 @@ mod tests {
         );
 
         // Absent/empty ids are omitted, never emitted as `""`.
-        let p = session_new_params(&cfg, None, Some(""), None, true);
+        let p = session_new_params(&cfg, None, Some(""), None, true, false);
         assert!(p.pointer("/_meta/recipeId").is_none());
         assert!(p.pointer("/_meta/projectId").is_none());
+    }
+
+    #[test]
+    fn project_mode_selects_tag_only_without_changing_plain_clients() {
+        let cfg = ServerConfig {
+            host: "h".into(),
+            port: 1,
+            secret_key: "k".into(),
+            use_tls: false,
+            accept_invalid_certs: false,
+            ca_cert_pem: None,
+            cwd: "/w".into(),
+            auto_connect: false,
+            client_id: "grouse-desktop".into(),
+            initial_recipe_id: None,
+            initial_project_id: None,
+        };
+        let tagged = session_new_params_with_project_mode(
+            &cfg,
+            None,
+            Some("proj-9"),
+            None,
+            true,
+            true,
+        );
+        assert!(tagged.pointer("/_meta/projectId").is_none());
+        assert_eq!(
+            tagged
+                .pointer("/_meta/tags/grouse.project")
+                .and_then(Value::as_str),
+            Some("proj-9")
+        );
+        let legacy = session_new_params_with_project_mode(
+            &cfg,
+            None,
+            Some("proj-9"),
+            None,
+            true,
+            false,
+        );
+        assert_eq!(
+            legacy.pointer("/_meta/projectId").and_then(Value::as_str),
+            Some("proj-9")
+        );
     }
 
     /// Ordering/freshness must track MESSAGE activity (_meta.lastMessageAt),

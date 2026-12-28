@@ -111,6 +111,31 @@ No Nextcloud credential is copied into grouse-tools. A transport loss after the 
 **check Sent before trying again**. It is not reported as a definite failure and never automatically
 retried. `GOOSE_WORKING_DIR` overrides the hidden session's default `/workspace`.
 
+## Projects
+
+These tools are project-scoped and do not use the session working directory. The canonical ACP
+names are `grouse-tools__project_memory_read`, `grouse-tools__project_memory_update`,
+`grouse-tools__project_instructions_read`, and `grouse-tools__project_instructions_update`.
+
+| tool | arguments | result |
+|---|---|---|
+| `project_memory_read` | `projectId`, `key` | `{projectId, key, found, value, version, updatedAt}` |
+| `project_memory_update` | `projectId`, `key`, `value`, optional `expectedVersion` | the updated memory record |
+| `project_instructions_read` | `projectId` | `{projectId, found, content, version, updatedAt}` |
+| `project_instructions_update` | `projectId`, `content`, optional `expectedVersion` | the updated instruction record |
+
+A missing row returns `found: false` with null value/version/timestamp fields. Updates are
+upserts; `expectedVersion` is optional compare-and-swap, with zero meaning "must not exist yet".
+A conflict returns an error containing the current version. Values and instruction content are
+limited to 64 KiB each. Project IDs and keys are validated, and every operation checks the
+server-side project gate and allowlist (empty denies all; `*` allows all).
+
+`GROUSE_PROJECTS_ENABLED=0` hides these tools and rejects direct calls.
+`GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project ID allowlist; empty fails closed, and
+`*` explicitly allows all projects for a single-user deployment. `GROUSE_PROJECT_DB` selects the
+shared SQLite database (the supplied HTTP Quadlet uses `/data/projects.db`). These are new
+capabilities with no legacy alternate.
+
 ## Namespace and legacy migration
 
 New calls carry `extensionName: "grouse-tools"` and `name: "grouse-tools__<tool>"` together. Only

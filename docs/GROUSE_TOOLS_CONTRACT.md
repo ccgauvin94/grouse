@@ -9,7 +9,7 @@ and `server/grouse-tools/`; this document states the rules those files must pres
 | Owner | Property |
 |---|---|
 | **Grouse clients and `grouse-core`** | ACP sessions and transcripts; native Android/desktop UI; client caches; settings and feature gates; the stdio install action and HTTP instructions; canonical tool-call construction and legacy fallback; the client release handshake. |
-| **`server/grouse-tools`** | The Grouse-owned MCP schema and tool names; stdio and Streamable-HTTP transports; attachment upload/download/store handling; notify and `ask_user`; the assistant-state proxy; prepared-send validation and execution; its Python wheel, container image, environment, and server tests. |
+| **`server/grouse-tools`** | The Grouse-owned MCP schema and tool names; stdio and Streamable-HTTP transports; attachment upload/download/store handling; notify and `ask_user`; project memory/instruction storage and tools; the assistant-state proxy; prepared-send validation and execution; its Python wheel, container image, environment, and server tests. |
 | **Backend services** | `assistant-state` owns its SQLite schema and board semantics. Nextcloud owns mail and its credentials. K_ir, calendar, home automation, and other integrations own their stores and auth. They are **not** folded into this package and are not renamed by it. |
 | **Goose** | The ACP server, session/extension configuration, model choice, inference, and the global extension catalog. Neither Grouse nor grouse-tools owns those. |
 
@@ -81,6 +81,7 @@ listed in `server/grouse-tools/docs/TOOLS.md`.
 | Clarification | `ask_user` (model-invoked, MCP form elicitation) |
 | My Day and threads | `state_items`, `task_list`, `state_sensitivity`, `state_sensitivity_preview`, `thread_timeline`, `state_verdict`, `state_snooze`, `state_answer`, `state_prepared`, `state_react`, `thread_sessions`, `thread_link`, `state_item_put` |
 | Prepared send | `state_prepared_send` |
+| Projects | `project_memory_read`, `project_memory_update`, `project_instructions_read`, `project_instructions_update` (no legacy alternate) |
 
 `attachment_share` is recognized by its suffix when it arrives as a model tool call; the client
 then uses canonical `attachment_read` to fetch bytes. `ask_user` and `notify` are model-invoked,
@@ -88,14 +89,17 @@ not deterministic client calls.
 
 ## 5. Settings gates
 
-There are three distinct switches:
+There are four distinct switches:
 
 1. **Grouse features** — the master boundary between a plain Goose client and Grouse.
 2. **Grouse tools** — the versioned MCP contract: file transfer, push, My Day/threads, and
    client-initiated contract calls.
 3. **Assistant** — the My Day/threads product surface, which also requires switches 1 and 2.
+4. **Project memory and instructions** — the additional project-ID-scoped store and its
+   instruction injection, which also requires switches 1 and 2. It defaults OFF so existing
+   Goose projects keep their legacy behavior.
 
-All default ON for upgrade compatibility. Turning Grouse tools OFF:
+The first three default ON for upgrade compatibility. Turning Grouse tools OFF:
 
 - refuses client-initiated contract calls and file upload/download with an explicit error;
 - never sends a message while silently dropping its attachments;
@@ -106,6 +110,24 @@ This is a **client-local gate**. It does not uninstall the extension, edit Goose
 or disable model-invoked tools for other clients or scheduled recipes. Those are controlled in
 Goose's global/per-session Tools settings. Generic ACP elicitation and recipe-parameter forms are
 not disabled by this switch.
+
+### Project capabilities
+
+Project memory and instructions are an additional capability group, not a replacement for Goose's
+global memory. They use explicit project IDs rather than working directories. The server exposes
+`GROUSE_PROJECTS_ENABLED` as a feature gate and `GROUSE_PROJECTS_ALLOWLIST` as a server-side
+authorization boundary; an empty allowlist fails closed, while `*` explicitly opts into the
+single-user allow-all deployment.
+
+The native Android and desktop **Project memory and instructions** settings provide the client
+gate (default OFF) and are pushed to both Core and the unstable tool caller. When enabled, new
+project chats use tag-only association (`grouse.project` without legacy `projectId`), and a
+persistent local `project-index.json` records association and applied instruction versions for
+chats already associated by Grouse. Saving instructions fans out to the sessions in that index.
+The keyed prompt extra identifies the project chat and includes its display name, project ID, and
+instructions; project memory is not auto-loaded by this append. Pre-existing legacy Goose-project
+chats stay on Goose's legacy instruction path; enabling the new setting does not implicitly clear
+or migrate their `projectId`. These tools have no legacy fallback.
 
 ## 6. Installation
 

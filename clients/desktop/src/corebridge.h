@@ -274,6 +274,14 @@ public:
         /// ABI 35: the versioned grouse-tools settings gate.
         void (*grouse_set_grouse_tools)(void *h, int on);
         int (*grouse_grouse_tools_enabled)(void *h);
+        /// ABI 36: the opt-in project memory/instructions gate.
+        void (*grouse_set_projects_enabled)(void *h, int on);
+        int (*grouse_projects_enabled)(void *h);
+        /// ABI 37: local project index for save-time fan-out.
+        char *(*grouse_project_sessions)(void *h, const char *project_id);
+        /// ABI 38: synchronous project tool call for desktop workers.
+        char *(*grouse_unstable_project_tool_call)(void *h, const char *sid, const char *tool, const char *args_json);
+        void (*grouse_apply_project_instructions)(void *h, const char *sid, const char *project_id);
         void (*grouse_unstable_install_grouse_tools_stdio)(void *h);
     };
 

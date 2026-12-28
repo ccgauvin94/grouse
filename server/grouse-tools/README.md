@@ -70,6 +70,8 @@ capability. Option descriptions are folded into titles because Goose's typed sch
   allowlists the one mail action and its arguments, and executes it through Goose's existing ACP
   connection. No Nextcloud credential is copied here. An ambiguous outcome means **check Sent**,
   never an automatic retry.
+- **Projects:** project-scoped memory and instruction read/update tools with versioned storage,
+  independent of working directories. Global Goose memory remains a separate layer.
 
 See [`docs/TOOLS.md`](docs/TOOLS.md) for the complete client-required inventory and argument shapes.
 
@@ -86,6 +88,10 @@ See [`.env.example`](.env.example). In short:
   tools are not advertised; local tools still work.
 - **Prepared send:** the state operation plus ACP secret must both be present. `GOOSE_WORKING_DIR`
   overrides the hidden session's default `/workspace`.
+- **Projects:** `GROUSE_PROJECT_DB` selects the shared SQLite database and `GROUSE_PROJECTS_ENABLED`
+  controls the server feature gate. `GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project-ID
+  allowlist: empty denies every project, while `*` explicitly allows all for a single-user
+  deployment. The supplied HTTP Quadlet uses `/data/projects.db`.
 
 The one-click install supplies the conventional `ASSISTANT_STATE_URL=http://assistant-state:8765`
 and names the two secret keys above. Edit that URL for a different backend layout.

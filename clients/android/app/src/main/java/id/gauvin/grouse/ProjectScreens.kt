@@ -121,6 +121,9 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
     var instr by rememberSaveable { mutableStateOf<String?>(null) }
     var instrBusy by remember { mutableStateOf(false) }
     var instrNote by remember { mutableStateOf<String?>(null) }
+    var memory by rememberSaveable { mutableStateOf<String?>(null) }
+    var memoryBusy by remember { mutableStateOf(false) }
+    var memoryNote by remember { mutableStateOf<String?>(null) }
     // Collapsed by default: the chats are what this screen is for, and the
     // instructions are long reference text. Survives rotation/navigation so the
     // screen doesn't re-collapse under a reader who just opened it.
@@ -169,7 +172,35 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
     // and this screen disagreed — most visibly on the assistant project.
     val proj = cm.projects.value.firstOrNull { it.name.equals(project, true) }
     val projectId = proj?.id
-    val instrText = instr ?: proj?.content.orEmpty()
+    LaunchedEffect(projectId, cm.projectsEnabled.value) {
+        instr = null
+        memory = null
+        instrNote = null
+        memoryNote = null
+        if (cm.projectsEnabled.value && projectId != null) {
+            instrBusy = true
+            memoryBusy = true
+            cm.loadProjectInstructionsForEditor(projectId) { error ->
+                instrBusy = false
+                if (error != null) instrNote = error
+            }
+            cm.loadProjectMemoryForEditor(projectId, "notes") { error ->
+                memoryBusy = false
+                if (error != null) memoryNote = error
+            }
+        } else {
+            instrBusy = false
+            memoryBusy = false
+        }
+    }
+    val instrText = instr
+        ?: if (cm.projectsEnabled.value) {
+            projectId?.let { cm.projectInstructions[it] }.orEmpty()
+        } else {
+            proj?.content.orEmpty()
+        }
+    val memoryText = memory
+        ?: projectId?.let { id -> cm.projectMemory[cm.projectMemoryKey(id, "notes")] }.orEmpty()
     val chats = ConnectionManager.projectChats(cm.sessions.value, projectId)
     Scaffold(topBar = {
         TopAppBar(
@@ -232,8 +263,13 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                         )
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(enabled = instrBusy || (proj != null && proj.path.isNotEmpty() &&
-                                        instrText != proj.content),
+                            TextButton(enabled = !instrBusy && proj != null && (
+                                if (cm.projectsEnabled.value) {
+                                    instrText != projectId?.let { cm.projectInstructions[it] }.orEmpty()
+                                } else {
+                                    proj.path.isNotEmpty() && instrText != proj.content
+                                }
+                            ),
                                 onClick = {
                                     if (proj == null) return@TextButton
                                     instrBusy = true
@@ -250,6 +286,49 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             }
                             instrNote?.let {
+                                Spacer(Modifier.width(10.dp))
+                                Text(it, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    }
+                }
+            }
+            if (cm.projectsEnabled.value && projectId != null) item {
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("Memory", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = memoryText,
+                            onValueChange = { memory = it; memoryNote = null },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
+                            label = { Text("Project memory") },
+                            maxLines = 8,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                enabled = !memoryBusy && memoryText !=
+                                    projectId.let { id -> cm.projectMemory[cm.projectMemoryKey(id, "notes")] }.orEmpty(),
+                                onClick = {
+                                    memoryBusy = true
+                                    cm.updateProjectMemoryForEditor(
+                                        projectId,
+                                        "notes",
+                                        memoryText,
+                                    ) { error ->
+                                        memoryBusy = false
+                                        if (error == null) memory = null
+                                        memoryNote = error ?: savedMsg
+                                    }
+                                },
+                            ) { Text(stringResource(R.string.save)) }
+                            if (memoryBusy) {
+                                Spacer(Modifier.width(10.dp))
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            }
+                            memoryNote?.let {
                                 Spacer(Modifier.width(10.dp))
                                 Text(it, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.outline)

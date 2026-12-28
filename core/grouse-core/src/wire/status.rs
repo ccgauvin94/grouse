@@ -100,6 +100,11 @@ impl Conn {
         self.inner.session_id.lock().clone()
     }
 
+    /// Version of the project instructions applied to this session, if known.
+    pub(crate) fn project_instruction_version(&self) -> Option<u64> {
+        *self.inner.project_instruction_version.lock()
+    }
+
     /// Bind the chat-event gate to `session_id` NOW rather than when the load
     /// that confirms it lands.
     ///
@@ -134,6 +139,14 @@ impl Conn {
 
     pub(crate) fn features(&self) -> bool {
         self.inner.features.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_projects(&self, on: bool) {
+        self.inner.projects.store(on, Ordering::Relaxed);
+    }
+
+    pub(crate) fn projects(&self) -> bool {
+        self.inner.projects.load(Ordering::Relaxed)
     }
 
     pub(crate) fn set_suppress_replay(&self, suppress: bool) {

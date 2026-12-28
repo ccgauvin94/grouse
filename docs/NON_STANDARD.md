@@ -67,7 +67,12 @@ a misspelt param is silently dropped, never rejected.
   degrades to a plain tool chip.
 - **session/new**: `_meta.client` (types the session as `User`, so Desktop/CLI list it),
   `_meta.projectId` (persisted at creation), `_meta.recipeId`, `_meta.hidden`, and
-  `_meta.tags {grouse.project, grouse.mode}`.
+  `_meta.tags {grouse.project, grouse.mode}`. With the native project-memory setting enabled,
+  the project-chat path writes only the `grouse.project` tag and omits `projectId`, avoiding
+  Goose's legacy project-instruction injection; `project-index.json` holds the association and
+  applied-version fallback for chats already associated by Grouse. Pre-existing legacy-project
+  chats are not implicitly migrated. Internal assistant/thread sessions retain the legacy
+  `projectId` path.
 - **session/load**: `_meta.replayTail`; and we read `_meta.replaySkipped` off the reply.
 - **session/list**: `_meta.types` and `_meta.tags` as filters; per row we read `_meta.projectId`,
   `.lastMessageAt`, `.lastMessageSnippet`, `.messageCount`, `.model`, `.hasRecipe`, `.archivedAt`,

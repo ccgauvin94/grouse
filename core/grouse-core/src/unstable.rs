@@ -12,7 +12,11 @@
 //! Android-only methods `recipes/save`, `schedules/delete`, `session/working-dir/update` and
 //! `tools/call` are part of the CONTRACT surface and are implemented here with Android's params.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use parking_lot::Mutex;
 
 use serde_json::{json, Value};
 
@@ -31,6 +35,13 @@ pub struct GrouseUnstable {
     _requests: spine::ServerRequestListenerGuard,
     /// Deregisters the custom-notification listener when this object goes away.
     _notifications: spine::NotificationListenerGuard,
+    /// Hidden auto-mode sessions used for deterministic project tool calls, keyed by
+    /// endpoint label (empty for the main wire).
+    project_sessions: Mutex<HashMap<String, String>>,
+    /// Failed project host sessions cool down before another Goose agent is minted.
+    project_backoff: Mutex<HashMap<String, std::time::Instant>>,
+    /// Client-side project feature gate, mirrored from Core by each client.
+    projects_enabled: AtomicBool,
 }
 
 #[uniffi::export]
@@ -55,7 +66,14 @@ impl GrouseUnstable {
                 Self::dispatch_notification(&*listener, method, params);
             })
         });
-        Arc::new(Self { listener, _requests, _notifications })
+        Arc::new(Self {
+            listener,
+            _requests,
+            _notifications,
+            project_sessions: Mutex::new(HashMap::new()),
+            project_backoff: Mutex::new(HashMap::new()),
+            projects_enabled: AtomicBool::new(false),
+        })
     }
 
     // -----------------------------------------------------------------------
@@ -169,6 +187,71 @@ impl GrouseUnstable {
     // -----------------------------------------------------------------------
     // Tools & extensions
     // -----------------------------------------------------------------------
+
+    /// Enable the project memory/instructions path for direct GrouseUnstable calls.
+    pub fn set_projects_enabled(&self, enabled: bool) {
+        self.projects_enabled.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Set the effective project gate from the client's three switches. The
+    /// low-level `set_projects_enabled` remains for tests and direct core users;
+    /// clients use this combined form so a disabled master/tools switch cannot
+    /// be bypassed by a stale project flag.
+    pub fn set_project_gates(&self, features: bool, grouse_tools: bool, projects: bool) {
+        self.projects_enabled.store(
+            features && grouse_tools && projects,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    pub fn projects_enabled(&self) -> bool {
+        self.projects_enabled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn project_memory_read(&self, session_id: String, project_id: String, key: String) {
+        self.project_tool_call(
+            session_id,
+            "project_memory_read".to_string(),
+            json!({"projectId": project_id, "key": key}),
+        );
+    }
+
+    pub fn project_memory_update(
+        &self,
+        session_id: String,
+        project_id: String,
+        key: String,
+        value: String,
+        expected_version: Option<u64>,
+    ) {
+        let mut arguments = json!({"projectId": project_id, "key": key, "value": value});
+        if let Some(version) = expected_version {
+            arguments["expectedVersion"] = json!(version);
+        }
+        self.project_tool_call(session_id, "project_memory_update".to_string(), arguments);
+    }
+
+    pub fn project_instructions_read(&self, session_id: String, project_id: String) {
+        self.project_tool_call(
+            session_id,
+            "project_instructions_read".to_string(),
+            json!({"projectId": project_id}),
+        );
+    }
+
+    pub fn project_instructions_update(
+        &self,
+        session_id: String,
+        project_id: String,
+        content: String,
+        expected_version: Option<u64>,
+    ) {
+        let mut arguments = json!({"projectId": project_id, "content": content});
+        if let Some(version) = expected_version {
+            arguments["expectedVersion"] = json!(version);
+        }
+        self.project_tool_call(session_id, "project_instructions_update".to_string(), arguments);
+    }
 
     /// List the session's active tools (`extension__tool` names); surfaces as `on_tools`.
     pub fn list_tools(&self, session_id: String) {
@@ -907,6 +990,129 @@ impl GrouseUnstable {
 }
 
 impl GrouseUnstable {
+    fn project_owner_label(&self, session_id: &str) -> String {
+        session_id
+            .strip_prefix("roam:")
+            .and_then(|rest| rest.split(':').next())
+            .unwrap_or("")
+            .to_string()
+    }
+
+    fn project_fail(&self, label: &str) {
+        self.project_sessions.lock().remove(label);
+        self.project_backoff
+            .lock()
+            .insert(label.to_string(), std::time::Instant::now());
+    }
+
+    fn project_ready(&self, label: &str) -> bool {
+        let mut backoff = self.project_backoff.lock();
+        match backoff.get(label).copied() {
+            Some(at) if at.elapsed() < crate::HIDDEN_RETRY_AFTER => false,
+            Some(_) => {
+                backoff.remove(label);
+                true
+            }
+            None => true,
+        }
+    }
+
+    /// Get or create the hidden auto-mode session used for deterministic project calls.
+    fn project_wire(&self, conn: &dyn RpcConn, label: &str) -> Result<String, String> {
+        if let Some(wire) = self.project_sessions.lock().get(label).cloned() {
+            return Ok(wire);
+        }
+        if !self.project_ready(label) {
+            return Err("the project host session failed moments ago; retrying shortly".to_string());
+        }
+        let reply = conn
+            .rpc("session/new", crate::tasks::new_session_params("/"))
+            .map_err(|error| {
+                self.project_fail(label);
+                error.to_string()
+            })?;
+        let wire = reply
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                self.project_fail(label);
+                "session/new returned no session id".to_string()
+            })?;
+        if let Err(error) = conn.rpc(
+            "session/set_mode",
+            crate::tasks::set_mode_params(&wire, "auto"),
+        ) {
+            self.project_fail(label);
+            return Err(error.to_string());
+        }
+        self.project_sessions
+            .lock()
+            .insert(label.to_string(), wire.clone());
+        Ok(wire)
+    }
+
+    fn project_tool_call_inner(
+        &self,
+        session_id: String,
+        tool: String,
+        arguments: Value,
+    ) -> Result<(String, bool), String> {
+        if !self.projects_enabled() {
+            return Err("project tools are disabled".to_string());
+        }
+        let conn = self.route(&session_id).ok_or_else(|| "not connected".to_string())?;
+        let label = self.project_owner_label(&session_id);
+        let wire = self.project_wire(&*conn, &label)?;
+        let params = crate::grouse_tools::params(
+            &wire,
+            crate::grouse_tools::ToolGroup::Projects,
+            &tool,
+            arguments,
+        );
+        match conn.rpc("_goose/unstable/tools/call", params) {
+            Ok(reply) => {
+                let (text, is_error, _) = parse_tool_call_reply(&reply);
+                // A tool-level error is a valid RPC response (for example a CAS
+                // conflict or an authorization denial). Keep the hidden host;
+                // only transport failures below evict it and start backoff.
+                Ok((text, is_error))
+            }
+            Err(error) => {
+                self.project_fail(&label);
+                Err(error.to_string())
+            }
+        }
+    }
+
+    fn project_tool_call(&self, session_id: String, tool: String, arguments: Value) {
+        match self.project_tool_call_inner(session_id, tool, arguments) {
+            Ok((text, is_error)) => self.listener.on_tool_result(text, is_error),
+            Err(text) => self.listener.on_tool_result(text, true),
+        }
+    }
+
+    /// Synchronous variant for thin desktop clients running on the core worker.
+    /// The JSON envelope keeps transport errors distinct from tool errors.
+    pub fn project_tool_call_sync(
+        &self,
+        session_id: String,
+        tool: String,
+        arguments_json: String,
+    ) -> String {
+        let arguments = match serde_json::from_str::<Value>(&arguments_json) {
+            Ok(arguments) => arguments,
+            Err(error) => {
+                return json!({"ok": false, "error": format!("invalid arguments JSON: {error}")})
+                    .to_string();
+            }
+        };
+        match self.project_tool_call_inner(session_id, tool, arguments) {
+            Ok((text, is_error)) => json!({"ok": !is_error, "text": text}).to_string(),
+            Err(error) => json!({"ok": false, "error": error}).to_string(),
+        }
+    }
+
     /// Display chat id for an elicitation request: `elicitation/create` carries its
     /// ACP session scope as a top-level `sessionId` (raw on both wires), so a roam
     /// peer's id needs this client's `roam:<label>:` namespace prefix to be openable.
@@ -2758,6 +2964,113 @@ mod tests {
         assert!(text.is_empty());
         assert!(!is_error);
         assert_eq!(payload, None);
+    }
+
+    #[test]
+    fn project_tools_use_hidden_auto_sessions_and_canonical_names() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![
+            Ok(json!({"sessionId": "hidden-1"})),
+            Ok(Value::Null),
+            Ok(json!({
+                "content": [{"type": "text", "text": "{\"found\":true,\"content\":\"x\",\"version\":2}"}]
+            })),
+        ]);
+        let (g, _rec) = harness(stub.clone());
+        g.set_projects_enabled(true);
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+
+        assert_calls(
+            &stub,
+            &[
+                ("session/new", crate::tasks::new_session_params("/")),
+                ("session/set_mode", crate::tasks::set_mode_params("hidden-1", "auto")),
+                (
+                    "_goose/unstable/tools/call",
+                    crate::grouse_tools::params(
+                        "hidden-1",
+                        crate::grouse_tools::ToolGroup::Projects,
+                        "project_instructions_read",
+                        json!({"projectId": "alpha"}),
+                    ),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn project_gate_requires_the_master_and_grouse_tools_switches() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        let (g, rec) = harness(stub.clone());
+        g.set_project_gates(false, true, true);
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+        g.set_project_gates(true, false, true);
+        g.project_memory_read("s1".to_string(), "alpha".to_string(), "notes".to_string());
+        assert_eq!(
+            rec.events(),
+            vec![
+                Ev::ToolResult("project tools are disabled".to_string(), true),
+                Ev::ToolResult("project tools are disabled".to_string(), true),
+            ]
+        );
+        assert_calls(&stub, &[]);
+    }
+
+    #[test]
+    fn project_tool_error_keeps_hidden_session_for_next_call() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![
+            Ok(json!({"sessionId": "hidden-1"})),
+            Ok(Value::Null),
+            Ok(json!({
+                "content": [{"type": "text", "text": "version conflict"}],
+                "isError": true
+            })),
+            Ok(json!({
+                "content": [{"type": "text", "text": r#"{"found":true,"content":"x","version":2}"#}]
+            })),
+        ]);
+        let (g, rec) = harness(stub.clone());
+        g.set_project_gates(true, true, true);
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+
+        let events = rec.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[0], Ev::ToolResult(_, true)));
+        assert!(matches!(&events[1], Ev::ToolResult(_, false)));
+        let calls = stub.calls();
+        assert_eq!(calls.len(), 4, "the second call must reuse hidden-1");
+        assert_eq!(calls[2].0, "_goose/unstable/tools/call");
+        assert_eq!(calls[3].0, "_goose/unstable/tools/call");
+        assert_eq!(calls[2].1["sessionId"], json!("hidden-1"));
+        assert_eq!(calls[3].1["sessionId"], json!("hidden-1"));
+    }
+
+    #[test]
+    fn project_host_failure_evicts_the_session_and_backs_off() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![
+            Ok(json!({"sessionId": "hidden-1"})),
+            Ok(Value::Null),
+            Err(err()),
+        ]);
+        let (g, rec) = harness(stub.clone());
+        g.set_project_gates(true, true, true);
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+
+        let events = rec.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[1],
+            Ev::ToolResult(text, true) if text.contains("retrying shortly")
+        ));
+        assert_eq!(stub.calls().len(), 3, "the retry must not mint another agent");
     }
 
     #[test]

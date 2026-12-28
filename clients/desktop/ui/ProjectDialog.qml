@@ -3,11 +3,10 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-// Shows and edits a project's instructions — the projects/<name>.md source
-// content goose feeds to sessions filed under the project (plus its root
-// working dir, a `root:` line inside that content). Opened by clicking a
-// project header in the sidebar. Saves whole-source via sources/update; the
-// core re-lists projects on the reply, so the labels here refresh on their own.
+// Shows and edits a project's instructions. Legacy mode edits the
+// projects/<name>.md source through sources/update; project-memory mode uses
+// the Grouse-owned project_instructions tools and fans the saved text out to
+// associated chats. Opened by clicking a project header in the sidebar.
 Controls.Dialog {
     id: dialog
     title: qsTr("Project")
@@ -19,13 +18,15 @@ Controls.Dialog {
 
     property string projectId
     property string origContent: ""
+    property string memoryOrigContent: ""
     property bool discardRequested: false
 
     readonly property bool dirty: instructionsArea.text !== dialog.origContent
+    readonly property bool memoryDirty: memoryArea.text !== dialog.memoryOrigContent
 
     onOpened: dialog.discardRequested = false
     onClosed: {
-        if (dialog.dirty && !dialog.discardRequested)
+        if ((dialog.dirty || dialog.memoryDirty) && !dialog.discardRequested)
             discardDialog.open()
     }
 
@@ -35,13 +36,32 @@ Controls.Dialog {
     Connections {
         target: Mgr
         function onProjectsChanged() {
-            if (!dialog.visible) return
+            if (!dialog.visible || Mgr.projectMemoryEnabled) return
             const p = dialog.proj()
             if (!p) return
             const c = p.content || ""
             if (instructionsArea.text === dialog.origContent)
                 instructionsArea.text = c
             dialog.origContent = c
+        }
+        function onProjectInstructionsChanged() {
+            if (!dialog.visible) return
+            const content = Mgr.projectInstructions[dialog.projectId] || ""
+            // A save answers with the text already in the editor. Advance the
+            // baseline then; a different concurrent update must not overwrite a draft.
+            if (instructionsArea.text !== dialog.origContent
+                    && instructionsArea.text !== content) return
+            instructionsArea.text = content
+            dialog.origContent = content
+        }
+        function onProjectMemoryChanged() {
+            if (!dialog.visible) return
+            const key = dialog.projectId + "/notes"
+            const content = Mgr.projectMemory[key] || ""
+            if (memoryArea.text !== dialog.memoryOrigContent
+                    && memoryArea.text !== content) return
+            memoryArea.text = content
+            dialog.memoryOrigContent = content
         }
     }
 
@@ -52,8 +72,19 @@ Controls.Dialog {
         // user types, so a reopened dialog must re-assign explicitly
         // (the SkillsDialog lesson).
         const p = dialog.proj()
-        dialog.origContent = p ? (p.content || "") : ""
-        instructionsArea.text = dialog.origContent
+        if (Mgr.projectMemoryEnabled) {
+            dialog.origContent = Mgr.projectInstructions[id] || ""
+            instructionsArea.text = dialog.origContent
+            dialog.memoryOrigContent = Mgr.projectMemory[id + "/notes"] || ""
+            memoryArea.text = dialog.memoryOrigContent
+            Mgr.readProjectInstructionsForEditor(id)
+            Mgr.readProjectMemoryForEditor(id, "notes")
+        } else {
+            dialog.origContent = p ? (p.content || "") : ""
+            instructionsArea.text = dialog.origContent
+            dialog.memoryOrigContent = ""
+            memoryArea.text = ""
+        }
         dialog.open()
     }
     function proj() {
@@ -78,7 +109,7 @@ Controls.Dialog {
             Layout.fillHeight: true
             Controls.TextArea {
                 id: instructionsArea
-                readOnly: dialog.proj() ? !dialog.proj().writable : true
+                readOnly: !Mgr.projectMemoryEnabled && (dialog.proj() ? !dialog.proj().writable : true)
                 wrapMode: Text.WrapAnywhere
                 placeholderText: qsTr("(no instructions written yet)")
             }
@@ -87,6 +118,34 @@ Controls.Dialog {
             text: qsTr("These notes are given to every chat filed under this project.")
             color: Kirigami.Theme.disabledTextColor
             font.pointSize: Kirigami.Theme.defaultFont.pointSize * 0.85
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+        }
+        Controls.Label {
+            text: qsTr("Memory")
+            font.weight: Font.DemiBold
+            visible: Mgr.projectMemoryEnabled
+        }
+        Controls.ScrollView {
+            visible: Mgr.projectMemoryEnabled
+            Layout.fillWidth: true
+            Layout.preferredHeight: 120
+            Controls.TextArea {
+                id: memoryArea
+                wrapMode: Text.WrapAnywhere
+                placeholderText: qsTr("(no project memory yet)")
+            }
+        }
+        Controls.Button {
+            text: qsTr("Save memory")
+            visible: Mgr.projectMemoryEnabled
+            enabled: dialog.memoryDirty
+            onClicked: Mgr.updateProjectMemoryForEditor(dialog.projectId, "notes", memoryArea.text)
+        }
+        Controls.Label {
+            text: Mgr.projectToolError
+            visible: Mgr.projectToolError.length > 0
+            color: Kirigami.Theme.negativeTextColor
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
@@ -109,9 +168,14 @@ Controls.Dialog {
             Controls.Button {
                 text: qsTr("Save")
                 icon.name: "document-save"
-                enabled: dialog.proj() && dialog.proj().writable
-                         && instructionsArea.text !== dialog.origContent
+                enabled: Mgr.projectMemoryEnabled
+                         ? dialog.projectId.length > 0 && dialog.dirty
+                         : dialog.proj() && dialog.proj().writable && dialog.dirty
                 onClicked: {
+                    if (Mgr.projectMemoryEnabled) {
+                        Mgr.updateProjectInstructions(dialog.projectId, instructionsArea.text)
+                        return
+                    }
                     const p = dialog.proj()
                     if (!p) return
                     Mgr.saveProject(p.path, p.name, p.description || "", instructionsArea.text)
@@ -142,7 +206,7 @@ Controls.Dialog {
             onRejected: dialog.open()
             contentItem: Controls.Label {
                 wrapMode: Text.Wrap
-                text: qsTr("Your edits to this project's instructions have not been saved.")
+                text: qsTr("Your edits to this project have not been saved.")
             }
         }
     }

@@ -212,6 +212,13 @@ internal fun lockPermits(unlocked: Boolean, intent: AgentIntent): Boolean = unlo
  */
 /** How many of a chat's advisor reviews are kept for the dialog. A dev chat can review
  *  every turn; the newest twenty are what anyone would read back. */
+private data class ProjectToolCall(
+    val sessionId: String,
+    val tool: String,
+    val arguments: String,
+    val onResult: (String, Boolean) -> Unit,
+)
+
 class ConnectionManager private constructor(context: Context) {
     val store = SecureStore(context)
     private val appContext = context.applicationContext
@@ -791,6 +798,10 @@ class ConnectionManager private constructor(context: Context) {
             }
         }
     }, appContext.filesDir.absolutePath)
+    private val projectToolQueue = java.util.concurrent.ConcurrentLinkedQueue<ProjectToolCall>()
+    private val projectToolBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var projectToolActive: ProjectToolCall? = null
+
     private val unstable = GrouseUnstable(object : GrouseUnstableListener {
         override fun onExport(data: String) { main.post { exportData.value = data } }
         // The owner + request id travel with the payload: (peer/wire, id, form). Keeping them
@@ -855,9 +866,11 @@ class ConnectionManager private constructor(context: Context) {
             val parsed = ContextReport.parse(report)
             main.post { acceptContextReport(request, parsed) }
         }
-        // The core emits this only in response to a direct tools_call; the app issues none
-        // since fetchProjectInfo was removed (the server requires Auto mode for those).
-        override fun onToolResult(text: String, isError: Boolean) { }
+        // Project editor calls are serialized below and run on hidden auto sessions.
+        // No model turn is involved; other direct tool callers do not share this queue.
+        override fun onToolResult(text: String, isError: Boolean) {
+            finishProjectToolCall(text, isError)
+        }
         override fun onDictationConfig(providers: String) {
             main.post { this@ConnectionManager.dictationProviders.value = providers }
         }
@@ -943,6 +956,11 @@ class ConnectionManager private constructor(context: Context) {
     // Seeded from the persisted sources/list so the drawer shows projects
     // immediately on cold start; the live fetch replaces it when it lands.
     val projects = mutableStateOf<List<ProjectInfo>>(parseProjects(store.projectsCache))
+    /** Grouse-owned project instruction content and versions, loaded through the new tools. */
+    val projectInstructions = mutableStateMapOf<String, String>()
+    val projectInstructionVersions = mutableStateMapOf<String, Long>()
+    val projectMemory = mutableStateMapOf<String, String>()
+    val projectMemoryVersions = mutableStateMapOf<String, Long>()
 
     /** The server's cron table, and the recipe library the jobs run from. Both are server state
      *  with no local mirror -- every mutation re-lists rather than patching, because paused and
@@ -1101,11 +1119,247 @@ class ConnectionManager private constructor(context: Context) {
             }
         }
     }
-    /** Replace a project's instructions (its projects/<name>.md content). Same
-     *  whole-source sources/update as skills; the core re-lists projects on the
-     *  reply, so [projects] reseeds the editor. Shares the pendingSkillError
-     *  slot with the skill save: it captures the same sources/update failure. */
+    private fun drainProjectToolQueue() {
+        if (!projectToolBusy.compareAndSet(false, true)) return
+        val call = projectToolQueue.poll() ?: run {
+            projectToolBusy.set(false)
+            return
+        }
+        projectToolActive = call
+        // The unstable shim's methods are synchronous RPCs. Callers include the
+        // Compose main thread, so always run the actual call on grouse-intents.
+        io {
+            try {
+                val arguments = Json.parseToJsonElement(call.arguments).jsonObject
+                val projectId = arguments.getValue("projectId").jsonPrimitive.content
+                val expectedVersion = arguments["expectedVersion"]?.jsonPrimitive?.longOrNull?.toULong()
+                when (call.tool) {
+                    "project_memory_read" -> unstable.projectMemoryRead(
+                        call.sessionId,
+                        projectId,
+                        arguments.getValue("key").jsonPrimitive.content,
+                    )
+                    "project_memory_update" -> unstable.projectMemoryUpdate(
+                        call.sessionId,
+                        projectId,
+                        arguments.getValue("key").jsonPrimitive.content,
+                        arguments.getValue("value").jsonPrimitive.content,
+                        expectedVersion,
+                    )
+                    "project_instructions_read" -> unstable.projectInstructionsRead(
+                        call.sessionId,
+                        projectId,
+                    )
+                    "project_instructions_update" -> unstable.projectInstructionsUpdate(
+                        call.sessionId,
+                        projectId,
+                        arguments.getValue("content").jsonPrimitive.content,
+                        expectedVersion,
+                    )
+                    else -> finishProjectToolCall("unsupported project tool: ${call.tool}", true)
+                }
+            } catch (error: Exception) {
+                finishProjectToolCall(error.message ?: "project tool call failed", true)
+            }
+        }
+    }
+
+    private fun finishProjectToolCall(text: String, isError: Boolean) {
+        val call = projectToolActive ?: run {
+            projectToolBusy.set(false)
+            return
+        }
+        projectToolActive = null
+        main.post { call.onResult(text, isError) }
+        projectToolBusy.set(false)
+        drainProjectToolQueue()
+    }
+
+    private fun projectToolCallForSession(
+        sessionId: String,
+        tool: String,
+        arguments: JsonObject,
+        onResult: (String, Boolean) -> Unit,
+    ) {
+        if (!features.value || !grouseToolsEnabled.value || !projectsEnabled.value) {
+            onResult("project tools are disabled", true)
+            return
+        }
+        if (!live) {
+            onResult("not connected", true)
+            return
+        }
+        projectToolQueue.add(
+            ProjectToolCall(sessionId, tool, arguments.toString(), onResult)
+        )
+        drainProjectToolQueue()
+    }
+
+    private fun projectToolCallForActiveSession(
+        tool: String,
+        arguments: JsonObject,
+        onResult: (String, Boolean) -> Unit,
+    ) {
+        val sessionId = core.activeSessionId() ?: "project"
+        projectToolCallForSession(sessionId, tool, arguments, onResult)
+    }
+
+    fun readProjectMemory(projectId: String, key: String, onResult: (String, Boolean) -> Unit) {
+        projectToolCallForActiveSession(
+            "project_memory_read",
+            JsonObject(mapOf("projectId" to JsonPrimitive(projectId), "key" to JsonPrimitive(key))),
+            onResult,
+        )
+    }
+
+    fun updateProjectMemory(
+        projectId: String,
+        key: String,
+        value: String,
+        expectedVersion: Long? = null,
+        onResult: (String, Boolean) -> Unit,
+    ) {
+        val arguments = mutableMapOf<String, JsonPrimitive>(
+            "projectId" to JsonPrimitive(projectId),
+            "key" to JsonPrimitive(key),
+            "value" to JsonPrimitive(value),
+        )
+        expectedVersion?.let { arguments["expectedVersion"] = JsonPrimitive(it) }
+        projectToolCallForActiveSession(
+            "project_memory_update",
+            JsonObject(arguments),
+            onResult,
+        )
+    }
+
+    fun readProjectInstructions(projectId: String, onResult: (String, Boolean) -> Unit) {
+        projectToolCallForActiveSession(
+            "project_instructions_read",
+            JsonObject(mapOf("projectId" to JsonPrimitive(projectId))),
+            onResult,
+        )
+    }
+
+    fun updateProjectInstructions(
+        projectId: String,
+        content: String,
+        expectedVersion: Long? = null,
+        onResult: (String, Boolean) -> Unit,
+    ) {
+        val arguments = mutableMapOf<String, JsonPrimitive>(
+            "projectId" to JsonPrimitive(projectId),
+            "content" to JsonPrimitive(content),
+        )
+        expectedVersion?.let { arguments["expectedVersion"] = JsonPrimitive(it) }
+        projectToolCallForActiveSession(
+            "project_instructions_update",
+            JsonObject(arguments),
+            onResult,
+        )
+    }
+
+    fun projectMemoryKey(projectId: String, key: String) = "$projectId/$key"
+
+    fun loadProjectMemoryForEditor(
+        projectId: String,
+        key: String,
+        onResult: (String?) -> Unit,
+    ) {
+        val mapKey = projectMemoryKey(projectId, key)
+        readProjectMemory(projectId, key) { text, isError ->
+            if (isError) {
+                onResult(text)
+                return@readProjectMemory
+            }
+            val payload = Json.parseToJsonElement(text).jsonObject
+            val found = payload["found"]?.jsonPrimitive?.booleanOrNull == true
+            if (found) {
+                projectMemory[mapKey] = payload["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                payload["version"]?.jsonPrimitive?.longOrNull?.let { version ->
+                    projectMemoryVersions[mapKey] = version
+                }
+            } else {
+                projectMemory.remove(mapKey)
+                projectMemoryVersions.remove(mapKey)
+            }
+            onResult(null)
+        }
+    }
+
+    fun updateProjectMemoryForEditor(
+        projectId: String,
+        key: String,
+        value: String,
+        onResult: (String?) -> Unit,
+    ) {
+        val mapKey = projectMemoryKey(projectId, key)
+        updateProjectMemory(
+            projectId,
+            key,
+            value,
+            projectMemoryVersions[mapKey],
+        ) { text, isError ->
+            if (isError) {
+                onResult(text)
+                return@updateProjectMemory
+            }
+            val payload = Json.parseToJsonElement(text).jsonObject
+            payload["version"]?.jsonPrimitive?.longOrNull?.let { version ->
+                projectMemoryVersions[mapKey] = version
+            }
+            projectMemory[mapKey] = value
+            onResult(null)
+        }
+    }
+
+    fun loadProjectInstructionsForEditor(projectId: String, onResult: (String?) -> Unit) {
+        readProjectInstructions(projectId) { text, isError ->
+            if (isError) {
+                onResult(text)
+                return@readProjectInstructions
+            }
+            val payload = Json.parseToJsonElement(text).jsonObject
+            val found = payload["found"]?.jsonPrimitive?.booleanOrNull == true
+            if (found) {
+                projectInstructions[projectId] =
+                    payload["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                payload["version"]?.jsonPrimitive?.longOrNull?.let { version ->
+                    projectInstructionVersions[projectId] = version
+                }
+            } else {
+                projectInstructions.remove(projectId)
+                projectInstructionVersions.remove(projectId)
+            }
+            onResult(null)
+        }
+    }
+
+    /** Replace a project's instructions. Legacy mode uses whole-source
+     *  sources/update; project-memory mode uses the versioned project tool and
+     *  fans the saved text out to associated chats. */
     fun saveProjectInstructions(p: ProjectInfo, content: String, onResult: (String?) -> Unit = {}) {
+        if (projectsEnabled.value) {
+            updateProjectInstructions(
+                p.id,
+                content,
+                projectInstructionVersions[p.id],
+            ) { text, isError ->
+                if (isError) {
+                    onResult(text)
+                    return@updateProjectInstructions
+                }
+                val payload = Json.parseToJsonElement(text).jsonObject
+                payload["version"]?.jsonPrimitive?.longOrNull?.let { version ->
+                    projectInstructionVersions[p.id] = version
+                }
+                projectInstructions[p.id] = content
+                core.projectSessions(p.id).forEach { sessionId ->
+                    core.applyProjectInstructions(sessionId, p.id)
+                }
+                onResult(null)
+            }
+            return
+        }
         pendingSkillError = null
         io {
             unstable.sourcesUpdate("project", p.path, p.name, p.description, content)
@@ -1134,9 +1388,9 @@ class ConnectionManager private constructor(context: Context) {
 
     /** Start a chat already filed under [projectId].
      *
-     *  The project id rides `session/new` `_meta.projectId` (stamped by the core), so the
-     *  server persists membership at creation — no second `session/project/update`. The core
-     *  decides the new session's cwd (the connect-time cwd). */
+     *  With project memory enabled the core sends only the `grouse.project` tag and
+     *  applies the Grouse-owned instructions separately; legacy clients retain
+     *  `_meta.projectId`. The core decides the new session's cwd. */
     fun newChatInProject(projectId: String, cwd: String? = null) {
         newSession(cwd = cwd ?: store.workingDir, kind = SessionKind.CHAT, projectId = projectId)
     }
@@ -1145,7 +1399,13 @@ class ConnectionManager private constructor(context: Context) {
     @Volatile private var pendingCreateError: String? = null
 
     fun fileSession(sessionId: String, projectId: String?) {
-        io { unstable.sessionProject(sessionId, projectId) }
+        io {
+            unstable.sessionProject(sessionId, projectId)
+            core.recordProjectAssignment(sessionId, projectId)
+            projectId?.takeIf { it.isNotBlank() }?.let { project ->
+                core.applyProjectInstructions(sessionId, project)
+            }
+        }
         sessions.value = sessions.value.map {
             if (it.sessionId == sessionId) it.copy(projectId = projectId) else it
         }
@@ -2890,6 +3150,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         store.features = on
         features.value = on
         core.setFeatures(on)
+        syncProjectGates()
     }
 
     /** Sub-switch under [features]: the versioned grouse-tools MCP contract. */
@@ -2898,7 +3159,20 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         store.grouseTools = on
         grouseToolsEnabled.value = on
         core.setGrouseTools(on)
+        syncProjectGates()
         if (!on) Push.disable(appContext)
+    }
+
+    /** Opt in to project memory and versioned project instructions. */
+    val projectsEnabled = mutableStateOf(store.projectsEnabled)
+    private fun syncProjectGates() {
+        unstable.setProjectGates(store.features, store.grouseTools, store.projectsEnabled)
+    }
+    fun setProjectsEnabled(on: Boolean) {
+        store.projectsEnabled = on
+        projectsEnabled.value = on
+        core.setProjectsEnabled(on)
+        syncProjectGates()
     }
 
     /** Install the same release's stdio server on the CONNECTED Goose server. */
@@ -5563,6 +5837,13 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             if (resume != null) beginOpenWait() else endOpenWait()
         }
         replayProgress.value = 0
+        // Set the gates before a cold connect: its initial session/new is built
+        // during the handshake, before the post-connect synchronization below.
+        core.setFeatures(store.features)
+        core.setGrouseTools(store.grouseTools)
+        core.setProjectsEnabled(store.projectsEnabled)
+        syncProjectGates()
+        core.setAssistantStack(store.assistantEnabled)
         // A fresh config (first connect of the process, or host/port/key/cwd changed) needs a
         // real `connect()` — the core's new/open intents reuse the LAST config only. connect()
         // is the one blocking core intent (bounded ≤15s), so it runs on a worker thread.
@@ -5602,6 +5883,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 // both levels every time a wire comes up.
                 core.setFeatures(store.features)
                 core.setGrouseTools(store.grouseTools)
+                core.setProjectsEnabled(store.projectsEnabled)
+                syncProjectGates()
                 core.setAssistantStack(store.assistantEnabled)
                 // connect() returned: either Ready arrived (fine) or the bounded wait timed
                 // out / the handshake failed (the core emits no error status for the

@@ -148,6 +148,132 @@ impl Conn {
         }
     }
 
+    /// Extract the text and version to apply from a project_instructions_read
+    /// tool reply. Missing instructions clear the stable extra; errors and
+    /// malformed replies return None so the caller leaves the previous value
+    /// untouched.
+    pub(crate) fn project_instruction_update(reply: &Value) -> Option<(String, Option<u64>)> {
+        let (_, is_error, payload) = crate::unstable::parse_tool_call_reply(reply);
+        if is_error {
+            return None;
+        }
+        let payload = payload?;
+        let found = payload
+            .get("found")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let version = payload.get("version").and_then(Value::as_u64);
+        if !found {
+            return Some((String::new(), None));
+        }
+        Some((
+            payload
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            version,
+        ))
+    }
+
+    fn project_tool_fail(&self) {
+        *self.inner.project_tool_session.lock() = None;
+        *self.inner.project_tool_failed_at.lock() = Some(std::time::Instant::now());
+    }
+
+    /// Read project instructions on a hidden auto-mode host. The visible chat
+    /// may be in approve mode, where goose rejects client-initiated tool calls.
+    async fn project_tool_wire(&self) -> Result<String, String> {
+        if let Some(wire) = self.inner.project_tool_session.lock().clone() {
+            return Ok(wire);
+        }
+        let failed_at = *self.inner.project_tool_failed_at.lock();
+        if failed_at.is_some_and(|at| at.elapsed() < crate::HIDDEN_RETRY_AFTER) {
+            return Err("the project host session failed moments ago; retrying shortly".to_string());
+        }
+        *self.inner.project_tool_failed_at.lock() = None;
+        let reply = self
+            .rpc_async("session/new", crate::tasks::new_session_params("/"))
+            .await
+            .map_err(|error| {
+                self.project_tool_fail();
+                error.to_string()
+            })?;
+        let wire = reply
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| {
+                self.project_tool_fail();
+                "session/new returned no session id".to_string()
+            })?;
+        if let Err(error) = self
+            .rpc_async(
+                "session/set_mode",
+                crate::tasks::set_mode_params(&wire, "auto"),
+            )
+            .await
+        {
+            self.project_tool_fail();
+            return Err(error.to_string());
+        }
+        *self.inner.project_tool_session.lock() = Some(wire.clone());
+        Ok(wire)
+    }
+
+    /// Best-effort project-instruction synchronization for the tag-only path.
+    /// Failure to read or apply instructions must never prevent session creation.
+    async fn apply_project_instructions(&self, session_id: &str, project_id: &str) {
+        let hidden = match self.project_tool_wire().await {
+            Ok(wire) => wire,
+            Err(error) => {
+                eprintln!("grouse-core: project host failed: {error}");
+                return;
+            }
+        };
+        let read = crate::grouse_tools::params(
+            &hidden,
+            crate::grouse_tools::ToolGroup::Projects,
+            "project_instructions_read",
+            json!({"projectId": project_id}),
+        );
+        let reply = match self.rpc_async("_goose/unstable/tools/call", read).await {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.project_tool_fail();
+                eprintln!("grouse-core: project instructions read failed: {error}");
+                return;
+            }
+        };
+        if crate::tasks::is_error(&reply) {
+            // Authorization and version conflicts are tool results, not host
+            // failures. Keep the hidden session for the next call.
+            eprintln!(
+                "grouse-core: project instructions read failed: {}",
+                crate::tasks::content_text(&reply)
+            );
+            return;
+        }
+        let Some((content, version)) = Self::project_instruction_update(&reply) else {
+            eprintln!("grouse-core: project instructions read returned no JSON payload");
+            return;
+        };
+        let prompt = crate::session::project_prompt_text(self, project_id, &content).await;
+        let set = json!({
+            "sessionId": session_id,
+            "mode": "append",
+            "key": "grouse.project-instructions",
+            "text": prompt,
+        });
+        match self
+            .rpc_async("_goose/unstable/session/system-prompt/set", set)
+            .await
+        {
+            Ok(_) => *self.inner.project_instruction_version.lock() = version,
+            Err(error) => eprintln!("grouse-core: project instructions apply failed: {error}"),
+        }
+    }
+
     pub(crate) async fn start_new_session(
         &self,
         recipe_id: Option<String>,
@@ -161,6 +287,7 @@ impl Conn {
             project_id.as_deref(),
             mode.as_deref(),
             self.features(),
+            self.projects(),
         );
         let reply: Value = self
             .rpc_async("session/new", params)
@@ -176,6 +303,11 @@ impl Conn {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        if self.projects() && self.features() {
+            if let Some(project) = project_id.as_deref() {
+                self.apply_project_instructions(&session_id, project).await;
+            }
+        }
         // A cold `connect()` may create a throwaway session while the UI still
         // shows the last chat's cached paint; keep that paint. With nothing
         // painted (a first launch), or for an explicit new chat, show it.
@@ -207,6 +339,7 @@ impl Conn {
             project_id.as_deref(),
             mode.as_deref(),
             self.features(),
+            self.projects(),
         );
         let reply: Value = self.rpc_async("session/new", params).await?;
         let session_id = reply
@@ -214,6 +347,11 @@ impl Conn {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        if self.projects() && self.features() {
+            if let Some(project) = project_id.as_deref() {
+                self.apply_project_instructions(&session_id, project).await;
+            }
+        }
         self.bind_new_session(&session_id);
         self.emit_config(&reply);
         Ok(session_id)
@@ -233,8 +371,17 @@ impl Conn {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
-        let mut params =
-            session_new_params(&self.inner.config, None, project_id, None, self.features());
+        // Internal assistant/thread chats still use Goose's legacy project
+        // instructions (the assistant persona). The opt-in tag-only path is for
+        // user-created project chats, not these detached internal sessions.
+        let mut params = session_new_params(
+            &self.inner.config,
+            None,
+            project_id,
+            None,
+            self.features(),
+            false,
+        );
         // Organising tags (`grouse.role`, `grouse.item`, `grouse.area`): goose stores
         // them at creation only, so a chat that should be findable by them has to carry
         // them from its first call.
@@ -351,13 +498,24 @@ impl Conn {
 /// `projectId` files the chat under a project *at creation* — stock goose
 /// persists it to the `project_id` column, which is the create-time bridge off
 /// the doomed `session/project/update` mutation (see grouse#5).
-pub(crate) fn session_new_params(
+pub(crate) fn session_new_params_with_project_mode(
     config: &ServerConfig,
     recipe_id: Option<&str>,
     project_id: Option<&str>,
     mode: Option<&str>,
     features: bool,
+    tag_only: bool,
 ) -> Value {
+    if tag_only && features {
+        return crate::session::session_new_params_tag_only(
+            &config.client_id,
+            &config.cwd,
+            recipe_id,
+            project_id,
+            mode,
+            features,
+        );
+    }
     crate::session::session_new_params(
         &config.client_id,
         &config.cwd,
@@ -365,6 +523,24 @@ pub(crate) fn session_new_params(
         project_id,
         mode,
         features,
+    )
+}
+
+pub(crate) fn session_new_params(
+    config: &ServerConfig,
+    recipe_id: Option<&str>,
+    project_id: Option<&str>,
+    mode: Option<&str>,
+    features: bool,
+    projects_enabled: bool,
+) -> Value {
+    session_new_params_with_project_mode(
+        config,
+        recipe_id,
+        project_id,
+        mode,
+        features,
+        projects_enabled,
     )
 }
 
@@ -392,5 +568,37 @@ pub(crate) fn initialize_params() -> Value {
 /// The `session/list` params: list user + ACP sessions (desktop listSessions).
 pub(crate) fn session_list_params(cursor: Option<&str>, tags: &[(String, String)]) -> Value {
     crate::session::session_list_params(cursor, tags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_instruction_text_handles_found_missing_and_errors() {
+        let found = json!({
+            "content": [{"type": "text", "text": "{\"found\":true,\"content\":\"Be precise\",\"version\":3}"}]
+        });
+        assert_eq!(
+            Conn::project_instruction_update(&found),
+            Some(("Be precise".to_string(), Some(3)))
+        );
+
+        let missing = json!({
+            "content": [{"type": "text", "text": "{\"found\":false}"}]
+        });
+        assert_eq!(Conn::project_instruction_update(&missing), Some((String::new(), None)));
+
+        let error = json!({
+            "isError": true,
+            "content": [{"type": "text", "text": "unknown tool"}]
+        });
+        assert_eq!(Conn::project_instruction_update(&error), None);
+
+        let malformed = json!({
+            "content": [{"type": "text", "text": "not json"}]
+        });
+        assert_eq!(Conn::project_instruction_update(&malformed), None);
+    }
 }
 
