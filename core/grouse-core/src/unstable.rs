@@ -1073,9 +1073,9 @@ impl GrouseUnstable {
         match conn.rpc("_goose/unstable/tools/call", params) {
             Ok(reply) => {
                 let (text, is_error, _) = parse_tool_call_reply(&reply);
-                if is_error {
-                    self.project_fail(&label);
-                }
+                // A tool-level error is a valid RPC response (for example a CAS
+                // conflict or an authorization denial). Keep the hidden host;
+                // only transport failures below evict it and start backoff.
                 Ok((text, is_error))
             }
             Err(error) => {
@@ -3016,6 +3016,38 @@ mod tests {
             ]
         );
         assert_calls(&stub, &[]);
+    }
+
+    #[test]
+    fn project_tool_error_keeps_hidden_session_for_next_call() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![
+            Ok(json!({"sessionId": "hidden-1"})),
+            Ok(Value::Null),
+            Ok(json!({
+                "content": [{"type": "text", "text": "version conflict"}],
+                "isError": true
+            })),
+            Ok(json!({
+                "content": [{"type": "text", "text": r#"{"found":true,"content":"x","version":2}"#}]
+            })),
+        ]);
+        let (g, rec) = harness(stub.clone());
+        g.set_project_gates(true, true, true);
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+        g.project_instructions_read("s1".to_string(), "alpha".to_string());
+
+        let events = rec.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[0], Ev::ToolResult(_, true)));
+        assert!(matches!(&events[1], Ev::ToolResult(_, false)));
+        let calls = stub.calls();
+        assert_eq!(calls.len(), 4, "the second call must reuse hidden-1");
+        assert_eq!(calls[2].0, "_goose/unstable/tools/call");
+        assert_eq!(calls[3].0, "_goose/unstable/tools/call");
+        assert_eq!(calls[2].1["sessionId"], json!("hidden-1"));
+        assert_eq!(calls[3].1["sessionId"], json!("hidden-1"));
     }
 
     #[test]

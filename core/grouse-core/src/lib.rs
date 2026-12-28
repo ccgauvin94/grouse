@@ -2064,7 +2064,7 @@ impl Core {
             let hidden = match this.file_wire(&owner).await {
                 Ok(wire) => wire,
                 Err(error) => {
-                    drop_hidden(&this);
+                    // file_wire already records creation failures and backoff.
                     eprintln!("grouse-core: project host failed: {error}");
                     return;
                 }
@@ -2090,7 +2090,8 @@ impl Core {
                 }
             };
             if crate::tasks::is_error(&reply) {
-                drop_hidden(&this);
+                // Expected tool failures (CAS conflicts and denied projects)
+                // must not evict the shared hidden host or start its backoff.
                 eprintln!(
                     "grouse-core: project instructions read failed: {}",
                     crate::tasks::content_text(&reply)
@@ -2099,7 +2100,6 @@ impl Core {
             }
             let Some((content, version)) = crate::spine::Conn::project_instruction_update(&reply)
             else {
-                drop_hidden(&this);
                 eprintln!("grouse-core: project instructions read returned no JSON payload");
                 return;
             };

@@ -246,7 +246,8 @@ impl Conn {
             }
         };
         if crate::tasks::is_error(&reply) {
-            self.project_tool_fail();
+            // Authorization and version conflicts are tool results, not host
+            // failures. Keep the hidden session for the next call.
             eprintln!(
                 "grouse-core: project instructions read failed: {}",
                 crate::tasks::content_text(&reply)
@@ -254,7 +255,6 @@ impl Conn {
             return;
         }
         let Some((content, version)) = Self::project_instruction_update(&reply) else {
-            self.project_tool_fail();
             eprintln!("grouse-core: project instructions read returned no JSON payload");
             return;
         };
