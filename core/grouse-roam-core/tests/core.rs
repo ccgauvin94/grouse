@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! JVM-independent unit tests for the core. The dial-path test needs no host:
-//! a card pointing at a dead relay exercises the full bind→dial→handshake
-//! plumbing and must fail cleanly.
+//! JVM-independent identity and card tests. The dead-relay dial test lives in
+//! `src/lib.rs`, where it can use a short test-only timeout without changing the
+//! production bound.
 //!
 //! The full end-to-end (core ↔ `goose serve --roam`) needs a built goose and a
 //! relay; see `tests/e2e.rs` (ignored) for the shape.
 
-use grouse_roam_core::{
-    card_fingerprint, identity_generate, identity_public_key, roam_connect,
-};
+use grouse_roam_core::{card_fingerprint, identity_generate, identity_public_key};
 use base64::Engine;
 
 #[test]
@@ -46,26 +44,4 @@ fn card_round_trip_and_fingerprint() {
     // Garbage cards are rejected, not misread.
     assert!(card_fingerprint("junk").is_err());
     assert!(card_fingerprint("").is_err());
-}
-
-#[test]
-fn connect_to_dead_relay_fails_cleanly() {
-    let secret = identity_generate();
-    let key = iroh::SecretKey::generate();
-    // A relay that nothing is listening on: the dial must error, not hang or panic.
-    let card = goose_roaming::ConnectionCard::new(
-        iroh::EndpointId::from(key.public()),
-        vec!["https://127.0.0.1:9".to_string()],
-    )
-    .encode()
-    .unwrap();
-    let err = match roam_connect(&secret, &card, Some("test".into())) {
-        Err(e) => e,
-        Ok(_) => panic!("expected a dial failure"),
-    };
-    let msg = err.to_string();
-    assert!(
-        msg.contains("connect") || msg.contains("relay") || msg.contains("transport"),
-        "unexpected error: {msg}"
-    );
 }
