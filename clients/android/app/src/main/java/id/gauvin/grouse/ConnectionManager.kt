@@ -489,9 +489,9 @@ class ConnectionManager private constructor(context: Context) {
         turnInFlightSession = sessionId?.takeIf { inFlight.contains(it) }
         turnInFlight = turnInFlightSession != null
         busy.value = turnInFlight
-        // `compacting` is a transient hint for the chat on screen; a switch
-        // clears it and the server's status re-arms it if still relevant.
-        compacting.value = false
+        // `compacting` is a transient hint for the chat on screen; per-session tracking
+        // survives the switch so run-end can still invalidate the chat that was compacting.
+        compacting.value = sessionId?.let { compactingSessions.contains(it) } == true
         compactionStatus.value = ""
         // A different chat's rows are on screen (this list is rebuilt on open), and a
         // stale id could only ever match a row of the chat we just left.
@@ -499,6 +499,14 @@ class ConnectionManager private constructor(context: Context) {
         // The chip and the queue cards describe THIS chat's queue, and the queue is
         // per-chat. Use the session being opened (currentSession is still the old one here).
         publishQueue(sessionId)
+        // Reset context routing for the DESTINATION, not whichever chat the core has bound
+        // yet. This paints its cache and recomputes its own pending/loading state on a switch.
+        val reportSession = contextReportSession.value
+        contextReportSession.value = sessionId
+        contextReport.value = contextReportForDestination(
+            sessionId, reportSession, contextReport.value, reportCache,
+        )
+        contextReportLoading.value = sessionId?.let { contextReportGate.awaiting(it) } == true
     }
 
     /** A new main wire cannot deliver the old MAIN turns' RunEnded: drop those,
@@ -513,7 +521,6 @@ class ConnectionManager private constructor(context: Context) {
         // Re-derive what the on-screen chat still owns: a roam chat keeps its
         // turn across a main-wire reconnect; a dropped main chat goes idle.
         resetTurnRouting(currentSession.value)
-        compacting.value = false
         compactionStatus.value = ""
         streamingRowId.value = null
     }
@@ -802,7 +809,10 @@ class ConnectionManager private constructor(context: Context) {
             val label = owner.label.ifBlank { owner.kind }
             main.post { this@ConnectionManager.onElicitation(label, requestId, schema, sessionId) }
         }
-        override fun onCompactionStatus(message: String) { main.post { this@ConnectionManager.onCompactionStatus(message) } }
+        override fun onCompactionStatus(message: String) {
+            val sessionId = core.activeSessionId()
+            main.post { this@ConnectionManager.onCompactionStatus(sessionId, message) }
+        }
         // Context-window usage over the unstable channel (usage_update): roam only
         // transports these notifications, so this is what keeps the context bar live
         // on a roam peer. The core already gates to the displayed session.
@@ -841,19 +851,9 @@ class ConnectionManager private constructor(context: Context) {
             // The core owns resync now (probe → in-place replay); the app never probes.
         }
         override fun onContextReport(sessionId: String, report: String) {
-            val parsed = ContextReport.parse(report) ?: return
-            // Cache regardless: the answer is expensive to compute and is worth having when
-            // the user comes back to this chat.
-            main.post { reportCache[sessionId] = parsed }
-            // Only the chat on screen: a tap belongs to one donut, and a peer's answer must
-            // never paint over it.
-            if (sessionId != core.activeSessionId()) return
-            main.post {
-                reportRequest = null
-                contextReportLoading.value = false
-                contextReportSession.value = sessionId
-                contextReport.value = parsed
-            }
+            val request = contextReportGate.complete(sessionId) ?: return
+            val parsed = ContextReport.parse(report)
+            main.post { acceptContextReport(request, parsed) }
         }
         // The core emits this only in response to a direct tools_call; the app issues none
         // since fetchProjectInfo was removed (the server requires Auto mode for those).
@@ -973,35 +973,72 @@ class ConnectionManager private constructor(context: Context) {
         if (contextReportSession.value != id) {
             contextReport.value = null
             contextReportSession.value = id
+            contextReportLoading.value = false
         }
         // Paint what we already know first: on a long chat the answer takes seconds, and
         // blanking the panel to re-measure the same thing reads as a failure.
         reportCache[id]?.let { contextReport.value = it }
-        if (!force && reportCache.containsKey(id)) return
-        reportRequest = id
-        contextReportLoading.value = true
+        if (!force && reportCache.containsKey(id)) {
+            updateContextReportLoading(id)
+            return
+        }
+        val request = contextReportGate.begin(id)
+        updateContextReportLoading(id)
         // A server older than goose 1.58 never answers at all, so stop claiming to measure.
-        main.postDelayed({ if (reportRequest == id) contextReportLoading.value = false }, 8000)
-        io { runCatching { unstable.contextReport(id) } }
+        // The request stays queued: its eventual reply is still generation-checked.
+        main.postDelayed({
+            contextReportGate.timeout(request)
+            updateContextReportLoading(id)
+        }, 8000)
+        io {
+            runCatching { unstable.contextReport(id) }
+            // A quiet/failed RPC has no callback to retire its queue entry.
+            if (contextReportGate.abandon(request)) main.post { updateContextReportLoading(id) }
+        }
+    }
+
+    /** Paint only a reply from the current conversation generation. The second generation
+     *  check happens HERE, on the main thread: compaction may have landed after the RPC
+     *  callback but before this composition. */
+    private fun acceptContextReport(request: ContextReportRequest, parsed: ContextReport?) {
+        val id = request.sessionId
+        val fresh = contextReportGate.isFresh(request)
+        if (fresh && parsed != null) reportCache[id] = parsed
+        if (id != currentSession.value) return
+        contextReportLoading.value = contextReportGate.awaiting(id)
+        if (!fresh || parsed == null) {
+            // Never replace a newer report that is already cached with an older reply.
+            if (contextReportSession.value == id && reportCache[id] == null)
+                contextReport.value = null
+            return
+        }
+        contextReportSession.value = id
+        contextReport.value = parsed
+    }
+
+    private fun updateContextReportLoading(sessionId: String) {
+        if (sessionId == currentSession.value)
+            contextReportLoading.value = contextReportGate.awaiting(sessionId)
     }
 
     /** A compaction rewrote the conversation, so every context reading of it is now wrong.
-     *
-     *  `reportCache` exists so re-opening the panel is instant — which is exactly why the
-     *  panel went on saying "429k" under a donut that had dropped to "7k": the donut reads the
-     *  provider's own `usage_update` (which does refresh after a compact) while the breakdown
-     *  was a cached measurement of the transcript that no longer exists. So drop the cached
-     *  copy, and if the panel is showing this chat re-measure it: the numbers on screen are
-     *  the ones lying, and a silent stale panel is worse than a spinner.
-     */
+     *  Invalidate even while a report is loading: the old RPC may finish, but its reply is
+     *  stale and a fresh request is already queued behind it on `grouse-intents`. */
     private fun forgetContextReport(sessionId: String?) {
         val id = sessionId ?: return
+        // Invalidate unconditionally, but only pay for a new tokenization when this chat's
+        // report UI/cache was actually in use or a request was already outstanding.
+        val refresh = shouldRefreshContextReport(
+            sessionId = id,
+            activeSessionId = currentSession.value,
+            hasVisibleReport = contextReportSession.value == id && contextReport.value != null,
+            hasCache = reportCache.containsKey(id),
+            hasPending = contextReportGate.hasPending(id),
+        )
+        contextReportGate.invalidate(id)
         reportCache.remove(id)
-        if (contextReportSession.value == id && contextReport.value != null &&
-            !contextReportLoading.value) {
-            contextReport.value = null
-            requestContextReport(force = true)
-        }
+        if (contextReportSession.value == id) contextReport.value = null
+        if (refresh) requestContextReport(force = true)
     }
 
     fun runScheduleNow(id: String) { io { unstable.schedulesRunNow(id) } }
@@ -1142,7 +1179,7 @@ class ConnectionManager private constructor(context: Context) {
     // conversation, so re-opening the panel shows the previous one instantly; only a
     // deliberate refresh asks again.
     private val reportCache = mutableMapOf<String, ContextReport>()
-    private var reportRequest: String? = null
+    private val contextReportGate = ContextReportGate()
 
     /** Forget the context-window reading when the chat on screen changes.
      *
@@ -1161,6 +1198,9 @@ class ConnectionManager private constructor(context: Context) {
     // compacting the conversation...") so the UI can repeat it verbatim; empty when idle.
     val compacting = mutableStateOf(false)
     val compactionStatus = mutableStateOf("")
+    // Per-session tracking survives a chat switch; the single Boolean above is only the
+    // displayed chat's rendering of this set.
+    private val compactingSessions = CompactionSessionTracker()
 
     /**
      * The row CURRENTLY receiving text chunks — the only bubble that may render as plain
@@ -3808,6 +3848,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     fun compact() {
         if (!permitted(AgentIntent.SEND)) return
         busy.value = true
+        compactingSessions.start(currentSession.value)
         compacting.value = true   // client-initiated: don't wait for the server's own status echo
         compactionStatus.value = "Compacting…"
         sendPromptBlocks("/compact", emptyList(), expect = currentSession.value)
@@ -4726,17 +4767,14 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // before the drain below: the reverted rows are candidates for the next turn.
         confirmSteers(sessionId)
         revertSteers(sessionId)
+        // Per-session tracking lets a compaction that finished after a chat switch invalidate
+        // that chat too. The status path removes the marker first, so this is a backstop only.
+        val wasCompacting = compactingSessions.finish(sessionId)
+        if (wasCompacting) forgetContextReport(sessionId)
         val shown = sessionId == currentSession.value
         if (shown) {
-            val wasCompacting = compacting.value
             compacting.value = false
             compactionStatus.value = ""
-            // A compaction that never announced its completion (a reworded goose, or a run
-            // stopped mid-compact) still rewrote the transcript: recognise it by the fact that
-            // we were compacting when the turn ended. The status hook above clears
-            // `compacting`, so whichever path sees it first is the one that spends the
-            // re-measure; the other sees `false` and does nothing.
-            if (wasCompacting) forgetContextReport(sessionId)
             // The turn is over: a filler still waiting has nothing left to cover.
             main.removeCallbacks(thinkingFiller)
             turnInFlight = false
@@ -5275,7 +5313,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         if (provider == currentProvider && provider.isNotBlank()) liveModelsFetchedFor = provider
     }
 
-    private fun onCompactionStatus(message: String) {
+    private fun onCompactionStatus(sessionId: String?, message: String) {
+        // The callback captured the owner before posting; re-check it here so a queued status
+        // from chat A cannot arm, clear, or invalidate chat B after a switch.
+        if (sessionId != core.activeSessionId()) return
         // The core gates these to the DISPLAYED session (the unstable dispatch
         // drops notifications whose sessionId is not what is on screen), so a
         // scheduled run compacting in the background can no longer light the
@@ -5290,10 +5331,11 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         val done = m.contains("complete") || m.contains("error") ||
             m.contains("failed") || m.contains("cleared")
         if (arming && !done) {
+            compactingSessions.start(sessionId)
             compacting.value = true
             compactionStatus.value = message
         } else if (done) {
-            val wasCompacting = compacting.value
+            val wasCompacting = compactingSessions.finish(sessionId)
             compacting.value = false
             compactionStatus.value = ""
             // The transcript was rewritten under the panel: its cached measurement describes
@@ -5301,7 +5343,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             // usage_update; the breakdown does not, and kept showing the pre-compaction
             // numbers). Guarded on `wasCompacting` so an unrelated "… failed" line cannot
             // spend a tokenization.
-            if (wasCompacting) forgetContextReport(core.activeSessionId())
+            if (wasCompacting) forgetContextReport(sessionId)
         }
     }
 
