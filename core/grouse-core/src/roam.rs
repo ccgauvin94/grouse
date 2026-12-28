@@ -269,6 +269,15 @@ impl RoamPeer {
         self.inner.lock().server_capabilities.clone()
     }
 
+    /// Start a new dial/initialize attempt. Capabilities belong to one
+    /// connection, so a failed dial or handshake must never leave the previous
+    /// peer's capabilities available to capability-gated code.
+    fn begin_attempt(&self) {
+        let mut inner = self.inner.lock();
+        inner.ever_ready = false;
+        inner.server_capabilities = None;
+    }
+
     /// Re-dial budget: the main connection's shape (500ms·2^n, 15s cap — see
     /// [`crate::Core`]'s `schedule_reconnect`), but where main gives up after
     /// 6 tries, a peer keeps trying far longer. A roam host is a laptop that
@@ -1151,6 +1160,34 @@ pub(crate) mod tests {
             "the dead run id must be cleared for the app: {events:?}"
         );
         assert!(peer.inner.lock().active_run.is_none());
+    }
+
+    #[test]
+    fn capabilities_are_cleared_between_roam_connections() {
+        let (peer, _cmd_rx) = offline_peer(
+            "laptop",
+            test_listener(),
+            gate(Arc::new(AtomicBool::new(true))),
+        );
+        let capabilities = crate::session::ServerCapabilities {
+            protocol_version: 1,
+            session_list: true,
+            ..Default::default()
+        };
+
+        // A new dial attempt starts with no capabilities, even if the dial or
+        // initialize fails before a fresh InitializeResponse can be stored.
+        peer.inner.lock().server_capabilities = Some(capabilities.clone());
+        peer.begin_attempt();
+        assert_eq!(peer.server_capabilities(), None);
+
+        // Teardown is the other boundary: no disconnected peer may expose the
+        // capabilities of the connection that just ended.
+        peer.inner.lock().server_capabilities = Some(capabilities);
+        peer.connection_ended(Err(
+            agent_client_protocol::Error::internal_error().data("roam stream ended"),
+        ));
+        assert_eq!(peer.server_capabilities(), None);
     }
 
     #[test]

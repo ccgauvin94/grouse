@@ -130,8 +130,9 @@ impl RoamPeer {
         card: &str,
         label: &str,
     ) -> Outcome {
-        // Fresh readiness bookkeeping per link.
-        self.inner.lock().ever_ready = false;
+        // Fresh readiness and capability bookkeeping per link. In particular,
+        // do not let a failed dial/initialize reuse the previous peer's caps.
+        self.begin_attempt();
         // 0. Pin check BEFORE every dial, including supervisor redials. First
         // use enrolls; a changed card is terminal with an explicit status.
         if let Err(error) = verify_card_pin(&self.cache, &self.label, card) {
@@ -430,6 +431,7 @@ impl RoamPeer {
         self.save_open_transcript();
         let mut inner = self.inner.lock();
         inner.conn = None;
+        inner.server_capabilities = None;
         // A permission prompt answered after the link is gone has no wire to
         // reply on, and its responder used to sit in this map across every
         // re-dial. Drop them all with the connection.
