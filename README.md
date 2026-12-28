@@ -68,7 +68,7 @@ Rust core:
 
 ```sh
 cargo test --manifest-path core/Cargo.toml
-cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path core/Cargo.toml --all-targets --no-deps -- -D warnings
 ```
 
 A devcontainer is available (`scripts/dev-env.sh`); see `CONTRIBUTING.md`.
