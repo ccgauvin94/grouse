@@ -105,6 +105,13 @@ impl Conn {
         *self.inner.project_instruction_version.lock()
     }
 
+    /// Capabilities negotiated with this connection's server, if known.
+    pub(crate) fn server_capabilities(
+        &self,
+    ) -> Option<crate::session::ServerCapabilities> {
+        self.inner.server_capabilities.lock().clone()
+    }
+
     /// Bind the chat-event gate to `session_id` NOW rather than when the load
     /// that confirms it lands.
     ///

@@ -293,7 +293,11 @@ impl RoamPeer {
         )
         .await;
         match init {
-            Ok(Ok(_reply)) => {}
+            Ok(Ok(reply)) => {
+                let capabilities = crate::session::ServerCapabilities::from_typed(&reply);
+                self.inner.lock().server_capabilities = Some(capabilities.clone());
+                debug_assert_eq!(self.server_capabilities(), Some(capabilities));
+            }
             Ok(Err(error)) => {
                 eprintln!(
                     "grouse-core: roam peer '{}' initialize: {error}",

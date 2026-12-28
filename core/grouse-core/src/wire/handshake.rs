@@ -20,7 +20,7 @@ impl Conn {
         // recipeParameterRequests). `rpc_async` applies the shared 30s control
         // timeout; without it a server that answers pings but not initialize
         // left `connect()` parked for the full 15s ready bound with no reason.
-        let _init: Value = self
+        let init: Value = self
             .rpc_async("initialize", initialize_params())
             .await
             .map_err(|error| {
@@ -29,6 +29,9 @@ impl Conn {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
+        let capabilities = crate::session::ServerCapabilities::from_value(&init);
+        *self.inner.server_capabilities.lock() = Some(capabilities.clone());
+        debug_assert_eq!(self.server_capabilities(), Some(capabilities));
 
         let spec = self.inner.spec.lock().take();
         // Labelled so an advisory (non-timeout) load failure can skip the

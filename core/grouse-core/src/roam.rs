@@ -215,6 +215,8 @@ struct PeerInner {
     active_run: Option<String>,
     /// The SDK connection handle, set once `initialize` succeeds.
     conn: Option<agent_client_protocol::ConnectionTo<Agent>>,
+    /// Capabilities negotiated with this peer, if initialize succeeded.
+    server_capabilities: Option<crate::session::ServerCapabilities>,
     /// Optional override for the open-success notification (the core host's
     /// central emitter). `None` emits `CoreListener::on_session_opened`
     /// directly from the bind, like every other peer-scoped event here.
@@ -249,6 +251,7 @@ impl PeerInner {
             session_cwds: HashMap::new(),
             active_run: None,
             conn: None,
+            server_capabilities: None,
             on_session_opened: None,
             pending_permission: HashMap::new(),
             stream: None,
@@ -259,6 +262,13 @@ impl PeerInner {
 }
 
 impl RoamPeer {
+    /// Capabilities negotiated with this peer, if known.
+    pub(crate) fn server_capabilities(
+        &self,
+    ) -> Option<crate::session::ServerCapabilities> {
+        self.inner.lock().server_capabilities.clone()
+    }
+
     /// Re-dial budget: the main connection's shape (500ms·2^n, 15s cap — see
     /// [`crate::Core`]'s `schedule_reconnect`), but where main gives up after
     /// 6 tries, a peer keeps trying far longer. A roam host is a laptop that

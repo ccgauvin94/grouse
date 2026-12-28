@@ -264,6 +264,8 @@ struct ConnInner {
     spec: Mutex<Option<ConnectSpec>>,
     /// The live SDK connection handle, set by the handshake.
     connection: Mutex<Option<ConnectionTo<Agent>>>,
+    /// Capabilities negotiated with this server, if initialize succeeded.
+    server_capabilities: Mutex<Option<crate::session::ServerCapabilities>>,
     status: Mutex<ConnectionStatus>,
     session_id: Mutex<Option<String>>,
     /// Instruction version applied to the current session by the tag-only path.
@@ -358,6 +360,7 @@ impl Conn {
                 config,
                 spec: Mutex::new(Some(spec)),
                 connection: Mutex::new(None),
+                server_capabilities: Mutex::new(None),
                 status: Mutex::new(ConnectionStatus::Disconnected),
                 session_id: Mutex::new(None),
                 project_instruction_version: Mutex::new(None),

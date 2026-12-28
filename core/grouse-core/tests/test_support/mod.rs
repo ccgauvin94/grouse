@@ -438,6 +438,8 @@ pub(crate) struct FakeServer {
     /// observe the core sending a SECOND chat's prompt while the first turn is
     /// still in flight (per-session concurrency).
     pub(crate) hold_prompts: Arc<std::sync::atomic::AtomicBool>,
+    /// Serve only standard ACP, without Goose unstable methods or metadata.
+    pub(crate) plain_acp: Arc<std::sync::atomic::AtomicBool>,
     /// When set, `session/prompt` emits a run-end `session_info_update` (no
     /// activeRunId) before answering — the server's own post-turn touch that
     /// must not be mistaken for a remote change.
@@ -512,6 +514,7 @@ impl FakeServer {
             secret_header: Arc::new(Mutex::new(None)),
             notify: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             hold_prompts: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            plain_acp: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             post_turn_touch: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             drop_now: Arc::new(tokio::sync::Notify::new()),
             replay_alt_id: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -572,6 +575,12 @@ impl FakeServer {
             .filter(|frame| frame.get("method").and_then(Value::as_str) == Some(method))
             .cloned()
             .collect()
+    }
+
+    #[allow(dead_code)] // used by the plain_acp integration target
+    pub(crate) fn set_plain_acp(&self, enabled: bool) {
+        self.plain_acp
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Close every live connection, so the core's reconnect path runs.
@@ -674,6 +683,19 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
         // Notifications (no id): record and never reply.
         let Some(id) = id else { continue };
 
+        let plain_acp = server
+            .plain_acp
+            .load(std::sync::atomic::Ordering::SeqCst);
+        if plain_acp && method.starts_with("_goose/") {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32601, "message": "method not found"}
+            });
+            let _ = tx.send(WsMessage::Text(reply.to_string().into())).await;
+            continue;
+        }
+
         // Strict oracle: record the finding and leave the request UNANSWERED.
         // A detached server task cannot fail the test by panicking, so the
         // harness asserts the violation list at drop.
@@ -692,6 +714,16 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 }
                 json!({ "protocolVersion": 1 })
             }
+            "session/list" if plain_acp => {
+                json!({
+                    "sessions": [{
+                        "sessionId": "sess-e2e",
+                        "title": "E2E Chat",
+                        "updatedAt": "2026-08-12T00:00:00.000Z",
+                        "cwd": "/tmp"
+                    }]
+                })
+            }
             "session/list" if server.fresh_session_row.load(std::sync::atomic::Ordering::SeqCst) => {
                 json!({
                     "sessions": [{
@@ -706,6 +738,9 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     }]
                 })
             }
+            "session/new" if plain_acp => {
+                json!({ "sessionId": "sess-e2e", "configOptions": [] })
+            }
             // The core's hidden summarizer session (issue #13) asks with
             // `_meta.hidden`; give it an id of its own so its turn is
             // distinguishable from a chat's.
@@ -713,7 +748,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 json!({ "sessionId": "sess-sum", "configOptions": [] })
             }
             "session/new" => {
-                if server.notify.load(std::sync::atomic::Ordering::SeqCst) {
+                if !plain_acp && server.notify.load(std::sync::atomic::Ordering::SeqCst) {
                     // session/new params carry no sessionId; the fake's reply
                     // is fixed to sess-e2e, so the notifications use that.
                     let session = "sess-e2e";
@@ -809,12 +844,20 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     // only the trailing `_meta.replayTail` messages are replayed,
                     // and the count it withheld comes back as
                     // `_meta.replaySkipped` (verified against a live serve).
-                    let tail = params
-                        .get("_meta")
-                        .and_then(|meta| meta.get("replayTail"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as usize;
-                    let skip = history.saturating_sub(tail);
+                    let tail = if plain_acp {
+                        history
+                    } else {
+                        params
+                            .get("_meta")
+                            .and_then(|meta| meta.get("replayTail"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize
+                    };
+                    let skip = if plain_acp {
+                        0
+                    } else {
+                        history.saturating_sub(tail)
+                    };
                     for i in skip..history {
                         let frame = json!({
                             "jsonrpc": "2.0",
@@ -836,7 +879,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                             { "id": "provider", "name": "Provider", "currentValue": "openai" }
                         ]
                     });
-                    if skip > 0 {
+                    if skip > 0 && !plain_acp {
                         reply["_meta"] = json!({ "replaySkipped": skip });
                     }
                     reply
