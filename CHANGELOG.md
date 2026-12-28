@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+### Fixed — context reports stay on the post-compaction generation (gh#184)
+
+- **Android:** context-report requests now carry unique identities and conversation generations.
+  Compaction invalidates cached and in-flight reports, late replies cannot be cached or painted,
+  and the generation is checked again on the main thread. Per-session tracking covers compaction
+  that finishes in the background or after a chat switch; destination cache/loading state is reset
+  explicitly on a switch. Fresh tokenization is requested only when the report UI/cache was in use
+  or a request was already outstanding.
+
 ### Removed
 
 - **Composer Presets (gh#167):** the duplicate recipe-list entry points are gone from
