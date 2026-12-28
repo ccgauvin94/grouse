@@ -258,11 +258,12 @@ impl Conn {
             eprintln!("grouse-core: project instructions read returned no JSON payload");
             return;
         };
+        let prompt = crate::session::project_prompt_text(self, project_id, &content).await;
         let set = json!({
             "sessionId": session_id,
             "mode": "append",
             "key": "grouse.project-instructions",
-            "text": content,
+            "text": prompt,
         });
         match self
             .rpc_async("_goose/unstable/session/system-prompt/set", set)

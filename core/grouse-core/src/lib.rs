@@ -2103,11 +2103,17 @@ impl Core {
                 eprintln!("grouse-core: project instructions read returned no JSON payload");
                 return;
             };
+            let prompt = crate::session::project_prompt_text(
+                owner.as_ref(),
+                &project_id,
+                &content,
+            )
+            .await;
             let set = json!({
                 "sessionId": session_id,
                 "mode": "append",
                 "key": "grouse.project-instructions",
-                "text": content,
+                "text": prompt,
             });
             if let Err(error) = crate::session::request(
                 owner.as_ref(),

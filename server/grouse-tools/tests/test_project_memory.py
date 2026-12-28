@@ -136,6 +136,17 @@ class ProjectMemory(unittest.TestCase):
             "B",
         )
 
+    def test_source_path_project_ids_are_supported(self):
+        project_id = "projects/alpha.md"
+        created = project_memory.update_memory(
+            {"projectId": project_id, "key": "note", "value": "path works"}
+        )
+        self.assertEqual(created["version"], 1)
+        self.assertEqual(
+            project_memory.read_memory({"projectId": project_id, "key": "note"})["value"],
+            "path works",
+        )
+
     def test_validation_is_closed_and_bounded(self):
         with self.assertRaises(project_memory.ProjectError):
             project_memory.read_memory({"projectId": "../secret", "key": "x"})

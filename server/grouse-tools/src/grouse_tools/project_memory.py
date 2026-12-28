@@ -14,7 +14,6 @@ fails closed unless an allowlist (or the explicit single-user ``*``) is configur
 from __future__ import annotations
 
 import os
-import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -22,14 +21,13 @@ from pathlib import Path
 from typing import Any
 
 MAX_VALUE_BYTES = 64 * 1024
-_PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _MEMORY = "memory"
 _INSTRUCTIONS = "instructions"
 _INSTRUCTIONS_KEY = ""
 
 _PROJECT_PROPERTY = {
     "type": "string",
-    "description": "Project ID. Project IDs are case-sensitive and may contain letters, digits, dot, underscore, and hyphen.",
+    "description": "Project ID or Goose source path. Project IDs are case-sensitive; source paths may contain slashes.",
 }
 _KEY_PROPERTY = {
     "type": "string",
@@ -150,8 +148,14 @@ def _arguments(arguments: Any, allowed: set[str], required: set[str]) -> dict[st
 def _project_id(value: Any) -> str:
     if not available():
         raise ProjectError("project tools are disabled")
-    if not isinstance(value, str) or not _PROJECT_RE.fullmatch(value) or value in {".", ".."}:
-        raise ProjectError("projectId must be a valid project ID")
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > 128
+        or any(part in {".", ".."} for part in value.split("/"))
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        raise ProjectError("projectId must be a valid project ID or source path")
     configured = os.environ.get("GROUSE_PROJECTS_ALLOWLIST", "").strip()
     allowlist = {
         item.strip()

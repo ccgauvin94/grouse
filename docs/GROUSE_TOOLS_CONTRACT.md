@@ -124,8 +124,10 @@ gate (default OFF) and are pushed to both Core and the unstable tool caller. Whe
 project chats use tag-only association (`grouse.project` without legacy `projectId`), and a
 persistent local `project-index.json` records association and applied instruction versions for
 chats already associated by Grouse. Saving instructions fans out to the sessions in that index.
-Pre-existing legacy Goose-project chats stay on Goose's legacy instruction path; enabling the new
-setting does not implicitly clear or migrate their `projectId`. These tools have no legacy fallback.
+The keyed prompt extra identifies the project chat and includes its display name, project ID, and
+instructions; project memory is not auto-loaded by this append. Pre-existing legacy Goose-project
+chats stay on Goose's legacy instruction path; enabling the new setting does not implicitly clear
+or migrate their `projectId`. These tools have no legacy fallback.
 
 ## 6. Installation
 

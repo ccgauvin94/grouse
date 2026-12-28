@@ -907,8 +907,10 @@ Separate `GrouseUnstable` interface, clearly marked for retirement. Methods
   failed calls evict that host and back off before minting another Goose agent. The combined
   `set_project_gates(features, grouse_tools, projects)` keeps all three client switches in force.
   Instruction injection uses keyed `append`; reusing `grouse.project-instructions` replaces the
-  prior value and empty text removes it. Goose rebuilds the prompt at the next reply, so no
-  session reload is needed.
+  prior value and empty text removes it. The extra contains `# Grouse project chat: <name>`, the
+  project ID, and the instruction text. The display name comes from `sources/list`, with the ID as
+  a fallback. Project memory is not auto-loaded by this append. Goose rebuilds the prompt at the
+  next reply, so no session reload is needed.
 
 Server→client requests (both stable and unstable), answered by the CORE, with
 the UI prompted only where a human decision is needed:

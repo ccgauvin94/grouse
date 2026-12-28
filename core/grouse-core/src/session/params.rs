@@ -293,6 +293,73 @@ pub(crate) fn project_from_meta(meta: Option<&Map<String, Value>>) -> Option<Str
     column.or(tag).map(str::to_string)
 }
 
+/// Resolve a project's display name from `sources/list`. The project ID is the
+/// fallback when the source is absent or the lookup fails.
+fn project_name_from_sources(reply: &Value, project_id: &str) -> String {
+    let Some(sources) = reply.get("sources").and_then(Value::as_array) else {
+        return project_id.to_string();
+    };
+    for source in sources {
+        let path = source.get("path").and_then(Value::as_str).unwrap_or("");
+        let slug = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        let slug = slug.strip_suffix(".md").unwrap_or(slug);
+        let matches = source
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id == project_id)
+            || path == project_id
+            || slug == project_id
+            || source
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name == project_id);
+        if matches {
+            if let Some(name) = source
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
+                return name.to_string();
+            }
+        }
+    }
+    project_id.to_string()
+}
+
+fn format_project_prompt(project_id: &str, project_name: &str, instructions: &str) -> String {
+    let mut text = format!("# Grouse project chat: {project_name}\n\nProject ID: {project_id}");
+    if !instructions.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(instructions);
+    }
+    text
+}
+
+/// Build the keyed project prompt extra. Looking up the display name is
+/// best-effort: an older server or a failed sources/list must not suppress the
+/// project instructions or prevent session creation.
+pub(crate) async fn project_prompt_text(
+    owner: &dyn ChatEndpoint,
+    project_id: &str,
+    instructions: &str,
+) -> String {
+    let project_name = match tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        request(
+            owner,
+            "_goose/unstable/sources/list",
+            json!({"type": "project"}),
+        ),
+    )
+    .await
+    {
+        Ok(Ok(reply)) => project_name_from_sources(&reply, project_id),
+        _ => project_id.to_string(),
+    };
+    format_project_prompt(project_id, &project_name, instructions)
+}
+
 /// `session/load`. `mcpServers` is REQUIRED by goose's deserializer. A
 /// `replay_tail` bounds the replay (0 = server-defined minimum); callers pass
 /// it only when the cached transcript provably covers the session's state.
@@ -440,6 +507,88 @@ pub(crate) async fn request(
             .await
             .map_err(|_| AcpError::internal_error().data(format!("{method} timed out")))?,
         None => fut.await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_prompt_contains_project_identity_name_and_instructions() {
+        let prompt = format_project_prompt("alpha", "Alpha Project", "Be precise.");
+        assert_eq!(
+            prompt,
+            "# Grouse project chat: Alpha Project\n\nProject ID: alpha\n\nBe precise."
+        );
+        assert_eq!(
+            format_project_prompt("alpha", "Alpha Project", ""),
+            "# Grouse project chat: Alpha Project\n\nProject ID: alpha"
+        );
+    }
+
+    #[test]
+    fn project_name_lookup_matches_source_slug_and_falls_back_to_id() {
+        let reply = json!({
+            "sources": [
+                {"path": "projects/alpha.md", "name": "Alpha Project"},
+                {"path": "projects/beta.md", "name": "Beta Project"}
+            ]
+        });
+        assert_eq!(project_name_from_sources(&reply, "alpha"), "Alpha Project");
+        assert_eq!(project_name_from_sources(&reply, "beta"), "Beta Project");
+        assert_eq!(
+            project_name_from_sources(&reply, "projects/alpha.md"),
+            "Alpha Project"
+        );
+        assert_eq!(project_name_from_sources(&reply, "missing"), "missing");
+        assert_eq!(project_name_from_sources(&json!({}), "alpha"), "alpha");
+    }
+
+    struct ProjectEndpoint;
+
+    impl ChatEndpoint for ProjectEndpoint {
+        fn request(
+            &self,
+            method: &str,
+            _params: Value,
+        ) -> futures::future::BoxFuture<'static, Result<Value, AcpError>> {
+            assert_eq!(method, "_goose/unstable/sources/list");
+            Box::pin(async {
+                Ok(json!({
+                    "sources": [{"path": "projects/alpha.md", "name": "Alpha Project"}]
+                }))
+            })
+        }
+
+        fn notify(&self, _method: &str, _params: Value) -> Result<(), AcpError> {
+            Ok(())
+        }
+
+        fn wire_id(&self, display: &str) -> String {
+            display.to_string()
+        }
+
+        fn accepts_prompt(&self) -> bool {
+            true
+        }
+
+        fn label(&self) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn project_prompt_text_uses_the_source_display_name() {
+        let prompt = crate::roam::runtime().block_on(project_prompt_text(
+            &ProjectEndpoint,
+            "alpha",
+            "Be precise.",
+        ));
+        assert_eq!(
+            prompt,
+            "# Grouse project chat: Alpha Project\n\nProject ID: alpha\n\nBe precise."
+        );
     }
 }
 
