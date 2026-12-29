@@ -134,6 +134,27 @@ pub(crate) fn legacy_key(group: ToolGroup) -> Option<&'static str> {
     group.legacy().map(|legacy| legacy.key)
 }
 
+/// Select the canonical extension from a session/config extension-list reply.
+///
+/// The reply contains complete `GooseExtension` objects, not just names. Keeping
+/// the object intact lets a hidden session reproduce the chat's canonical MCP
+/// endpoint without inheriting unrelated global extensions.
+pub(crate) fn canonical_extension(entries: &[Value]) -> Option<Value> {
+    entries.iter().find_map(|entry| {
+        let key = entry
+            .get("extensionKey")
+            .or_else(|| entry.get("configKey"))
+            .and_then(Value::as_str);
+        let extension = entry.get("extension")?;
+        let named = extension
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| extension.pointer("/server/name").and_then(Value::as_str));
+        (key == Some(EXTENSION_KEY) || (key.is_none() && named == Some(EXTENSION)))
+            .then(|| extension.clone())
+    })
+}
+
 /// Only an explicit unknown-tool answer permits a fallback. Timeouts, permission
 /// failures, session failures, and ambiguous transport outcomes are never retried.
 pub(crate) fn is_unknown_tool(reply: &Result<Value, AcpError>) -> bool {
@@ -194,6 +215,21 @@ mod tests {
             assert_eq!(canonical["name"], format!("grouse-tools__{tool}"));
             assert!(legacy_params(&canonical, group).is_none());
         }
+    }
+
+    #[test]
+    fn canonical_extension_selection_ignores_legacy_and_other_extensions() {
+        let canonical = json!({
+            "type": "mcp",
+            "server": {"type": "http", "name": "grouse-tools", "uri": "http://127.0.0.1:8770/mcp"}
+        });
+        let entries = vec![
+            json!({"extensionKey": "attachments", "extension": {"type": "mcp", "server": {"name": "Attachments"}}}),
+            json!({"extensionKey": "ask_user", "extension": {"type": "mcp", "server": {"name": "Ask User"}}}),
+            json!({"extensionKey": "grouse-tools", "extension": canonical.clone()}),
+        ];
+        assert_eq!(canonical_extension(&entries), Some(canonical));
+        assert_eq!(canonical_extension(&entries[..2]), None);
     }
 
     #[test]

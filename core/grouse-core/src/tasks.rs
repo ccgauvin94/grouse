@@ -719,6 +719,20 @@ pub(crate) fn set_mode_params(wire: &str, mode: &str) -> Value {
     json!({ "sessionId": wire, "modeId": mode })
 }
 
+/// `session/new` params for the deterministic file host.
+///
+/// Unlike the My Day host, this session must not inherit every globally enabled
+/// extension: the visible chat may have legacy `Attachments` disabled while
+/// canonical `grouse-tools` is enabled. Passing the chat's canonical extension
+/// object makes the hidden session's tool namespace match that chat exactly.
+pub(crate) fn file_session_params(cwd: &str, extension: Value) -> Value {
+    json!({
+        "cwd": if cwd.is_empty() { "/" } else { cwd },
+        "mcpServers": [],
+        "_meta": { "hidden": true, "enabledExtensions": [extension] },
+    })
+}
+
 /// The concatenated text blocks of a `GooseToolCallResponse`.
 ///
 /// assistant-state answers every tool as one `text` block holding JSON, so this
@@ -1138,6 +1152,19 @@ mod tests {
         // An empty cwd must not reach the server: it rejects a relative path.
         assert_eq!(new_session_params("")["cwd"], "/");
         assert_eq!(set_mode_params("s1", "auto")["modeId"], "auto");
+    }
+
+    #[test]
+    fn file_host_session_pins_the_canonical_extension() {
+        let extension = json!({
+            "type": "mcp",
+            "server": {"type": "http", "name": "grouse-tools", "uri": "http://127.0.0.1:8770/mcp"}
+        });
+        let p = file_session_params("/w", extension.clone());
+        assert_eq!(p["_meta"]["hidden"], true);
+        assert_eq!(p["_meta"]["enabledExtensions"], json!([extension]));
+        assert_eq!(p["mcpServers"], json!([]));
+        assert_eq!(p["cwd"], "/w");
     }
 
     #[test]

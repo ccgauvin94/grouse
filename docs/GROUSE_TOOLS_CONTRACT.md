@@ -87,6 +87,11 @@ listed in `server/grouse-tools/docs/TOOLS.md`.
 then uses canonical `attachment_read` to fetch bytes. `ask_user` and `notify` are model-invoked,
 not deterministic client calls.
 
+Hidden deterministic file-download sessions are created with `_meta.enabledExtensions` containing
+the chat's canonical `grouse-tools` extension object. They must not inherit the server's global
+legacy `Attachments` defaults: the visible chat's extension lease, not the global catalog, defines
+the download session's tool namespace and path namespace.
+
 ## 5. Settings gates
 
 There are four distinct switches:

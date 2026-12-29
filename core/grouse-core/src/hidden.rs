@@ -161,13 +161,38 @@ impl Core {
     /// refuses app tool calls in every other mode. Nothing is ever prompted on
     /// it — it exists to host deterministic tool calls, so its context stays
     /// empty — which is why trading its mode away costs nothing.
+    /// The canonical extension object for a file host, taken from the chat's
+    /// own lease rather than the server's global defaults.
+    async fn file_extension(
+        owner: &dyn crate::session::ChatEndpoint,
+        target: &str,
+    ) -> Result<Value, String> {
+        let wire = owner.wire_id(target);
+        let reply = crate::session::request(
+            owner,
+            "_goose/unstable/session/extensions/list",
+            json!({ "sessionId": wire }),
+        )
+        .await
+        .map_err(|error| format!("cannot read chat extensions for file download: {error}"))?;
+        let entries = reply
+            .get("extensions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "chat extension list returned no extensions".to_string())?;
+        crate::grouse_tools::canonical_extension(entries).ok_or_else(|| {
+            "canonical grouse-tools extension is not enabled for this chat".to_string()
+        })
+    }
+
     /// The hidden session a file fetch runs on for `owner`'s endpoint.
     ///
-    /// Built exactly like the My Day task session (`_meta.hidden` + mode auto),
-    /// because goose refuses a client-initiated `tools/call` on any session whose
-    /// mode is not auto — with a message that reads like a permissions problem
-    /// ("app tool calls require auto mode"). A download is not part of the
-    /// conversation, so it must not borrow the conversation's mode.
+    /// Like the My Day task session, this is hidden and in auto mode because
+    /// goose refuses a client-initiated `tools/call` on any session whose mode
+    /// is not auto — with a message that reads like a permissions problem
+    /// ("app tool calls require auto mode"). Its extension set is pinned to the
+    /// chat's canonical `grouse-tools` extension instead of inheriting the
+    /// server's global defaults. A download is not part of the conversation, so
+    /// it must not borrow the conversation's mode.
     pub(crate) async fn file_wire(
         &self,
         owner: &Arc<dyn crate::session::ChatEndpoint>,
@@ -205,10 +230,18 @@ impl Core {
         if !self.hidden_ready(&purpose) {
             return Err("the file host session failed moments ago; retrying shortly".to_string());
         }
+        let extension = match Self::file_extension(owner.as_ref(), target).await {
+            Ok(extension) => extension,
+            Err(error) => {
+                self.inner.file_sessions.lock().remove(&key);
+                self.hidden_failed(&purpose);
+                return Err(error);
+            }
+        };
         let reply = match crate::session::request(
             owner.as_ref(),
             "session/new",
-            crate::tasks::new_session_params(&cwd),
+            crate::tasks::file_session_params(&cwd, extension),
         )
         .await
         {
@@ -2092,6 +2125,16 @@ rules, cwd={cwd}",
 mod tests {
     use super::*;
 
+    fn canonical_extension_entry() -> Value {
+        json!({
+            "extensionKey": "grouse-tools",
+            "extension": {
+                "type": "mcp",
+                "server": {"type": "http", "name": "grouse-tools", "uri": "http://127.0.0.1:8770/mcp"}
+            }
+        })
+    }
+
     #[test]
     fn a_plain_endpoint_cannot_create_a_file_host_session() {
         struct PlainEndpoint;
@@ -2159,6 +2202,9 @@ mod tests {
                 params: Value,
             ) -> futures::future::BoxFuture<'static, Result<Value, crate::spine::AcpError>> {
                 self.requests.lock().push((method.to_string(), params.clone()));
+                if method == "_goose/unstable/session/extensions/list" {
+                    return Box::pin(async { Ok(json!({"extensions": [canonical_extension_entry()]})) });
+                }
                 if method == "session/new" {
                     let id = match params.get("cwd").and_then(Value::as_str) {
                         Some("/target") => "hidden-target",
@@ -2241,6 +2287,12 @@ mod tests {
             .1
             .clone();
         assert_eq!(new.get("cwd").and_then(Value::as_str), Some("/target"));
+        assert_eq!(
+            new.pointer("/_meta/enabledExtensions/0/server/name")
+                .and_then(Value::as_str),
+            Some("grouse-tools")
+        );
+        assert!(!new.to_string().contains("Attachments"));
         let hosts = core.inner.file_sessions.lock();
         assert_eq!(
             hosts.get(&active_key).map(|(wire, _)| wire.as_str()),
@@ -2281,6 +2333,9 @@ mod tests {
                 params: Value,
             ) -> futures::future::BoxFuture<'static, Result<Value, crate::spine::AcpError>> {
                 self.requests.lock().push((method.to_string(), params.clone()));
+                if method == "_goose/unstable/session/extensions/list" {
+                    return Box::pin(async { Ok(json!({"extensions": [canonical_extension_entry()]})) });
+                }
                 if method == "session/new" {
                     let id = match params.get("cwd").and_then(Value::as_str) {
                         Some("/a") => "hidden-a",
@@ -2357,6 +2412,17 @@ mod tests {
         assert_eq!((a.as_str(), b.as_str()), ("hidden-a", "hidden-b"));
 
         let requests = endpoint.requests.lock();
+        let new = requests
+            .iter()
+            .find(|(method, _)| method == "session/new")
+            .expect("session/new request")
+            .1
+            .clone();
+        assert_eq!(
+            new.pointer("/_meta/enabledExtensions/0/server/name")
+                .and_then(Value::as_str),
+            Some("grouse-tools")
+        );
         let cwds: Vec<&str> = requests
             .iter()
             .filter(|(method, _)| method == "session/new")
