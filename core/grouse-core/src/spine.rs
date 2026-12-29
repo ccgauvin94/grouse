@@ -522,6 +522,11 @@ mod tests {
             );
         }
 
+        assert!(
+            respond_permission("shared-permission", PermissionOutcome::Cancelled, None).is_err(),
+            "an unscoped answer must not guess between Core owners"
+        );
+        assert!(seen.lock().is_empty());
         assert!(respond_permission("shared-permission", PermissionOutcome::Cancelled, Some(101)).is_ok());
         assert_eq!(*seen.lock(), vec!["a:shared-permission".to_string()]);
         assert!(respond_permission("shared-permission", PermissionOutcome::Cancelled, Some(202)).is_ok());
