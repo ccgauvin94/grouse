@@ -273,6 +273,16 @@ void Manager::runOnCore(std::function<void()> work)
     m_chat.runOnCore(work);
 }
 
+void Manager::runUnstableOnCore(const QString &sessionId, std::function<void()> work)
+{
+    if (!gooseSupportedForSession(sessionId))
+        return;
+    runOnCore([this, sessionId, work] {
+        if (gooseSupportedForSession(sessionId))
+            work();
+    });
+}
+
 void Manager::runOnProbe(std::function<void()> work)
 {
     if (!m_probes) {
@@ -485,12 +495,14 @@ void Manager::syncGrouseToolsToCore()
 
 void Manager::installGrouseToolsStdio()
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable()
         || !m_bridge->api().grouse_unstable_install_grouse_tools_stdio)
         return;
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h] { api.grouse_unstable_install_grouse_tools_stdio(h); });
+    runUnstableOnCore(QString(), [api, h] { api.grouse_unstable_install_grouse_tools_stdio(h); });
 }
 
 void Manager::syncProjectsToCore()
@@ -969,6 +981,49 @@ bool Manager::wireUpForCurrentChat() const
 {
     return m_chat.wireUpForCurrentChat();
 }
+QVariantMap Manager::endpointCapabilities() const
+{
+    return m_chat.endpointCapabilities().toVariantMap();
+}
+QJsonObject Manager::capabilitiesForSession(const QString &sessionId) const
+{
+    if (!m_bridge || !m_bridge->isAvailable())
+        return {};
+    const CoreBridge::AimsApi api = m_bridge->api();
+    if (!api.grouse_capabilities)
+        return {};
+    const QByteArray sid = sessionId.toUtf8();
+    char *raw = api.grouse_capabilities(m_bridge->handle(), sid.constData());
+    if (!raw)
+        return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(m_bridge->takeString(raw).toUtf8());
+    return doc.isObject() ? doc.object() : QJsonObject();
+}
+bool Manager::gooseSupportedForSession(const QString &sessionId) const
+{
+    return capabilitiesForSession(sessionId).value(QStringLiteral("goose_support")).toBool();
+}
+bool Manager::gooseSupportedForPeer(const QString &peer) const
+{
+    const QString label = peer.trimmed();
+    if (label.isEmpty())
+        return mainGooseSupported();
+    // Core::capabilities resolves a known peer from this prefix even when it has
+    // no session bound. This uses the existing ABI and never opens a session.
+    return gooseSupportedForSession(QStringLiteral("roam:%1:").arg(label));
+}
+bool Manager::gooseSupportedForCurrentChat() const
+{
+    if (!m_currentSessionId.isEmpty())
+        return gooseSupportedForSession(m_currentSessionId);
+    if (!m_activePeerLabel.isEmpty())
+        return gooseSupportedForPeer(m_activePeerLabel);
+    return mainGooseSupported();
+}
+bool Manager::mainGooseSupported() const
+{
+    return gooseSupportedForSession(QString());
+}
 void Manager::releaseTurnForLostWire(const QString &lostSessionId)
 {
     m_chat.releaseTurnForLostWire(lostSessionId);
@@ -1048,6 +1103,8 @@ void Manager::compactConversation()
 }
 void Manager::exportSessionTo(const QString &sessionId, const QString &filePath)
 {
+    if (!gooseSupportedForSession(sessionId))
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || filePath.isEmpty())
         return;
     m_pendingExportPath = filePath;
@@ -1056,13 +1113,15 @@ void Manager::exportSessionTo(const QString &sessionId, const QString &filePath)
     void *h = m_bridge->handle();
     // session/export is a synchronous RPC; export can be large, so keep it off
     // the UI thread (grouse#112 audit).
-    runOnCore([api, h, sid] {
+    runUnstableOnCore(sessionId, [api, h, sid] {
         api.grouse_unstable_export_session(h, sid.constData());
     });
 }
 
 void Manager::unarchiveSession(const QString &sessionId)
 {
+    if (!gooseSupportedForSession(sessionId))
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray sid = sessionId.toUtf8();
@@ -1129,7 +1188,7 @@ void Manager::refreshSessions()
         QJsonArray ids;
         for (const QVariant &value : m_sessions) {
             const QString id = value.toMap().value("sessionId").toString();
-            if (!id.isEmpty())
+            if (!id.isEmpty() && gooseSupportedForSession(id))
                 ids.append(id);
             if (ids.size() >= 12)
                 break;
@@ -1137,8 +1196,19 @@ void Manager::refreshSessions()
         if (!ids.isEmpty()) {
             const QByteArray payload = QJsonDocument(ids).toJson(QJsonDocument::Compact);
             void *h = m_bridge->handle();
-            runOnCore([api, h, payload] {
-                api.grouse_probe_active_runs(h, payload.constData());
+            runOnCore([this, api, h, payload] {
+                // Re-check on the worker: a peer may have reconnected or changed
+                // identity after the sidebar snapshot was built.
+                QJsonArray supported;
+                for (const auto &value : QJsonDocument::fromJson(payload).array()) {
+                    const QString id = value.toString();
+                    if (gooseSupportedForSession(id))
+                        supported.append(id);
+                }
+                if (supported.isEmpty())
+                    return;
+                const QByteArray filtered = QJsonDocument(supported).toJson(QJsonDocument::Compact);
+                api.grouse_probe_active_runs(h, filtered.constData());
             });
         }
     }
@@ -1146,18 +1216,22 @@ void Manager::refreshSessions()
 
 void Manager::refreshProjects()
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     const QByteArray type = QByteArrayLiteral("project");
-    runOnCore([api, h, type] {
+    runUnstableOnCore(QString(), [api, h, type] {
         api.grouse_unstable_sources_list(h, type.constData());
     });
 }
 
 void Manager::createProject(const QString &name)
 {
+    if (!mainGooseSupported())
+        return;
     QString n = name.trimmed();
     if (n.isEmpty() || n.size() > 64)
         return;
@@ -1172,7 +1246,7 @@ void Manager::createProject(const QString &name)
     const QByteArray empty = QByteArray();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, type, nm, empty] {
+    runUnstableOnCore(QString(), [api, h, type, nm, empty] {
         api.grouse_unstable_sources_create(h, type.constData(), nm.constData(),
                                            empty.constData(), empty.constData());
     });
@@ -1180,6 +1254,8 @@ void Manager::createProject(const QString &name)
 
 void Manager::deleteProject(const QString &nameOrPath)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     QString path;
@@ -1195,7 +1271,7 @@ void Manager::deleteProject(const QString &nameOrPath)
         const QByteArray p = path.toUtf8();
         const CoreBridge::AimsApi api = m_bridge->api();
         void *h = m_bridge->handle();
-        runOnCore([api, h, type, p] {
+        runUnstableOnCore(QString(), [api, h, type, p] {
             api.grouse_unstable_sources_delete(h, type.constData(), p.constData());
         });
     }
@@ -1203,6 +1279,8 @@ void Manager::deleteProject(const QString &nameOrPath)
 
 void Manager::moveSessionToProject(const QString &sessionId, const QString &projectId)
 {
+    if (!gooseSupportedForSession(sessionId))
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray sid = sessionId.toUtf8();
@@ -1210,7 +1288,7 @@ void Manager::moveSessionToProject(const QString &sessionId, const QString &proj
     const bool clear = projectId.isEmpty();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([this, api, h, sid, pid, clear] {
+    runUnstableOnCore(sessionId, [this, api, h, sid, pid, clear] {
         api.grouse_unstable_session_project(h, sid.constData(),
                                             clear ? nullptr : pid.constData());
         // The C call is synchronous (block_on), so the server has committed the move
@@ -1225,12 +1303,16 @@ void Manager::moveSessionToProject(const QString &sessionId, const QString &proj
 
 void Manager::newChatInProject(const QString &projectId)
 {
+    if (!projectId.isEmpty() && !mainGooseSupported())
+        return;
     m_pendingProjectFiling = projectId;
     newChat();
 }
 
 void Manager::applyProjectInstructions(const QString &sessionId, const QString &projectId)
 {
+    if (!gooseSupportedForSession(sessionId))
+        return;
     if (!m_bridge || !m_bridge->isAvailable()
         || !m_bridge->api().grouse_apply_project_instructions)
         return;
@@ -1238,7 +1320,7 @@ void Manager::applyProjectInstructions(const QString &sessionId, const QString &
     const QByteArray pid = projectId.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, sid, pid] {
+    runUnstableOnCore(sessionId, [api, h, sid, pid] {
         api.grouse_apply_project_instructions(h, sid.constData(), pid.constData());
     });
 }
@@ -1252,22 +1334,23 @@ void Manager::callProjectTool(
     const QVariantMap &arguments,
     std::function<void(const QString &, bool)> callback)
 {
-    if (!m_bridge || !m_bridge->isAvailable()
+    const QString sessionId = currentSessionId().isEmpty()
+        ? QStringLiteral("project") : currentSessionId();
+    if (!gooseSupportedForSession(sessionId)
+        || !m_bridge || !m_bridge->isAvailable()
         || !m_bridge->api().grouse_unstable_project_tool_call) {
-        m_projectToolError = QStringLiteral("project tools are unavailable");
+        m_projectToolError = QStringLiteral("project tools require a Goose-compatible endpoint");
         emit projectToolErrorChanged();
         callback(m_projectToolError, true);
         return;
     }
-    const QString sessionId = currentSessionId().isEmpty()
-        ? QStringLiteral("project") : currentSessionId();
     const QByteArray sid = sessionId.toUtf8();
     const QByteArray toolName = tool.toUtf8();
     const QByteArray args = QJsonDocument(
         QJsonObject::fromVariantMap(arguments)).toJson(QJsonDocument::Compact);
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([this, api, h, sid, toolName, args, callback] {
+    runUnstableOnCore(sessionId, [this, api, h, sid, toolName, args, callback] {
         char *raw = api.grouse_unstable_project_tool_call(
             h, sid.constData(), toolName.constData(), args.constData());
         const QString result = m_bridge->takeString(raw);
@@ -1435,6 +1518,10 @@ void Manager::openThreadChat(const QString &label)
         return;
     }
     if (m_bridge && m_bridge->isAvailable() && m_bridge->api().grouse_open_thread) {
+        if (!mainGooseSupported()) {
+            setStatus(QStringLiteral("thread creation requires a Goose-compatible endpoint"));
+            return;
+        }
         const QByteArray l = trimmed.toUtf8();
         m_bridge->api().grouse_open_thread(m_bridge->handle(), l.constData());
     }
@@ -1515,9 +1602,18 @@ void Manager::setDraft(const QString &text)
 
 void Manager::discussItem(const QString &id, const QString &title, const QString &thread)
 {
+    if (!id.isEmpty() && !mainGooseSupported()) {
+        closeMyDay();
+        setDraft(QString());
+        return;
+    }
     // Its own ISSUE chat, opened with the item's context by the core; the composer stays
     // empty because the chat already knows which item it is about.
     if (m_bridge && m_bridge->isAvailable() && m_bridge->api().grouse_open_issue && !id.isEmpty()) {
+        if (!mainGooseSupported()) {
+            setStatus(QStringLiteral("issue chat creation requires a Goose-compatible endpoint"));
+            return;
+        }
         const QByteArray i = id.toUtf8();
         closeMyDay();
         m_bridge->api().grouse_open_issue(m_bridge->handle(), i.constData());
@@ -1564,6 +1660,8 @@ void Manager::runScheduleNow(const QString &scheduleId)
 }
 void Manager::renameSession(const QString &sessionId, const QString &title)
 {
+    if (!gooseSupportedForSession(sessionId))
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray sid = sessionId.toUtf8();
@@ -1573,6 +1671,8 @@ void Manager::renameSession(const QString &sessionId, const QString &title)
 
 void Manager::archiveSession(const QString &sessionId)
 {
+    if (!gooseSupportedForSession(sessionId))
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray sid = sessionId.toUtf8();
@@ -1596,6 +1696,8 @@ void Manager::deleteSession(const QString &sessionId)
         emit landingChanged();
         emit messagesChanged();
         emit currentSessionChanged();
+        m_chat.refreshEndpointCapabilities();
+        emit endpointCapabilitiesChanged();
     emit pinnedAppsChanged();
         emit toolsChanged();
     }
@@ -1615,6 +1717,8 @@ void Manager::saveSkill(const QString &path, const QString &name,
 void Manager::saveProject(const QString &path, const QString &name,
                           const QString &description, const QString &content)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || path.isEmpty())
         return;
     const QByteArray type = QByteArrayLiteral("project");
@@ -1624,7 +1728,7 @@ void Manager::saveProject(const QString &path, const QString &name,
     const QByteArray c = content.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, type, p, nm, d, c] {
+    runUnstableOnCore(QString(), [api, h, type, p, nm, d, c] {
         api.grouse_unstable_sources_update(h, type.constData(), p.constData(),
                                            nm.constData(), d.constData(), c.constData());
     });
@@ -1636,7 +1740,7 @@ void Manager::deleteSkill(const QString &path)
 }
 void Manager::publishPushEndpoint(const QString &url)
 {
-    if (url.isEmpty())
+    if (!mainGooseSupported() || url.isEmpty())
         return;
     // One key per client so two devices never overwrite each other, and no Grouse
     // code reads it back: this exists solely so an operator's own sender can find
@@ -2113,6 +2217,10 @@ void Manager::coreOnRoamPeerStatus(const QString &label, const QString &status)
     const bool down = status == QStringLiteral("disconnected") || status.startsWith(QStringLiteral("error:"));
     // A peer joining or leaving changes which wire owns its display ids.
     invalidatePeerCache();
+    if (label == m_activePeerLabel) {
+        m_chat.refreshEndpointCapabilities();
+        emit endpointCapabilitiesChanged();
+    }
     m_roamModel->setPeerStatus(label, status, !down);
     emit wireUpChanged();
     // A settled dial failure is terminal: the turn it owned ended with it.
@@ -2285,7 +2393,7 @@ void Manager::requestContextReport()
     // The lazy path (panel open / context expand): once this chat has a report, or
     // one is already being measured, do not ask the server to tokenize again.
     const QString sid = activeSessionId();
-    if (sid.isEmpty())
+    if (sid.isEmpty() || !gooseSupportedForSession(sid))
         return;
     if (m_contextReportSession == sid
         && (m_contextReportPending || !m_contextReport.isEmpty()
@@ -2300,7 +2408,7 @@ void Manager::refreshContextReport()
     // this chat is already on its way (another queued tokenizer pass would only
     // wait behind it on the single core worker).
     const QString sid = activeSessionId();
-    if (sid.isEmpty())
+    if (sid.isEmpty() || !gooseSupportedForSession(sid))
         return;
     if (m_contextReportPending && m_contextReportSession == sid)
         return;
@@ -2309,6 +2417,8 @@ void Manager::refreshContextReport()
 
 void Manager::startContextReport(const QString &sessionId)
 {
+    if (!gooseSupportedForSession(sessionId))
+        return;
     if (!m_bridge || !m_bridge->isAvailable()
         || !m_bridge->api().grouse_unstable_context_report) {
         return;
@@ -2334,7 +2444,8 @@ void Manager::startContextReport(const QString &sessionId)
     // worker — not the UI thread, and not the core queue an open/chat switch
     // waits behind (grouse#112).
     runOnProbe([this, api, h, id, request] {
-        api.grouse_unstable_context_report(h, id.constData());
+        if (gooseSupportedForSession(QString::fromUtf8(id)))
+            api.grouse_unstable_context_report(h, id.constData());
         // The call returns on both success (the core already posted the report
         // event) and failure (an older server answers method-not-found and the
         // core is quiet by design). Post the matching completion so pending
@@ -2481,6 +2592,12 @@ void Manager::refreshActivityNow()
 
 void Manager::refreshTasks()
 {
+    if (!mainGooseSupported()) {
+        m_tasksLoading = false;
+        m_tasksError = QStringLiteral("My Day requires a Goose-compatible endpoint");
+        emit tasksChanged();
+        return;
+    }
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_tasks_refresh) {
         m_tasksLoading = false;
         m_tasksError = QStringLiteral("My Day: the core has no task surface");
@@ -2557,6 +2674,8 @@ void Manager::wakeTask(const QString &id)
 
 void Manager::closeTask(const QString &id, const QString &state, const QString &resolution)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_task_close)
         return;
     const QByteArray i = id.toUtf8();
@@ -2568,6 +2687,8 @@ void Manager::closeTask(const QString &id, const QString &state, const QString &
 
 void Manager::snoozeTask(const QString &id, const QString &until, const QString &reason)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_task_snooze)
         return;
     const QByteArray i = id.toUtf8();
@@ -2579,6 +2700,8 @@ void Manager::snoozeTask(const QString &id, const QString &until, const QString 
 
 void Manager::reactTask(const QString &id, const QString &reaction)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_task_react)
         return;
     const QByteArray i = id.toUtf8();
@@ -2588,6 +2711,8 @@ void Manager::reactTask(const QString &id, const QString &reaction)
 
 void Manager::answerDecision(const QString &id, const QString &option)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_decision_answer
         || id.isEmpty() || option.isEmpty())
         return;
@@ -2595,7 +2720,7 @@ void Manager::answerDecision(const QString &id, const QString &option)
     const QByteArray o = option.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, i, o] {
+    runUnstableOnCore(QString(), [api, h, i, o] {
         api.grouse_decision_answer(h, i.constData(), o.constData());
     });
 }
@@ -2603,6 +2728,8 @@ void Manager::answerDecision(const QString &id, const QString &option)
 void Manager::sendPrepared(const QString &id, const QString &hash, const QString &to,
                            const QString &cc)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_prepared_send
         || id.isEmpty() || hash.isEmpty())
         return;
@@ -2613,13 +2740,15 @@ void Manager::sendPrepared(const QString &id, const QString &hash, const QString
     const QByteArray k = cc.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, i, c, t, k] {
+    runUnstableOnCore(QString(), [api, h, i, c, t, k] {
         api.grouse_prepared_send(h, i.constData(), c.constData(), t.constData(), k.constData());
     });
 }
 
 void Manager::decidePrepared(const QString &id, const QString &hash, const QString &verdict)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_prepared_decide
         || id.isEmpty() || hash.isEmpty() || verdict.isEmpty())
         return;
@@ -2628,7 +2757,7 @@ void Manager::decidePrepared(const QString &id, const QString &hash, const QStri
     const QByteArray v = verdict.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, i, c, v] {
+    runUnstableOnCore(QString(), [api, h, i, c, v] {
         api.grouse_prepared_decide(h, i.constData(), c.constData(), v.constData());
     });
 }
@@ -2641,6 +2770,10 @@ void Manager::fetchFile(const QString &sessionId, const QString &path,
                         const QString &name, const QString &mime,
                         const QString &sha256)
 {
+    const bool supported = sessionId.isEmpty()
+        ? gooseSupportedForCurrentChat() : gooseSupportedForSession(sessionId);
+    if (!supported)
+        return;
     m_transcript.fetchFile(sessionId, path, name, mime, sha256);
 }
 QVariantList Manager::artifacts()
@@ -2673,6 +2806,8 @@ QVariantList Manager::artifacts()
 void Manager::newIssue(const QString &text)
 {
     const QString t = text.trimmed();
+    if (!mainGooseSupported())
+        return;
     if (t.isEmpty() || !m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_new_issue)
         return;
     m_pendingIssuePrompt = t;
@@ -2926,6 +3061,13 @@ void Manager::answerFormFor(const QString &requestId, const QVariantMap &values,
     const bool accepted = action == QLatin1String("accept");
     const QByteArray rid = form.value("wireRequestId").toString().toUtf8();
     if (form.value("recipeParams").toBool()) {
+        const QString owner = form.value("owner").toString();
+        const bool supported = owner.isEmpty()
+            ? mainGooseSupported()
+            : gooseSupportedForPeer(owner.startsWith(QLatin1String("roam:"))
+                                        ? owner.mid(5) : owner);
+        if (!supported)
+            return;
         // recipe/request-params takes {action:"submit"|"cancel", values:{k:string}}:
         // every value is a STRING there (the server type is HashMap<String,String>)
         // and there is no decline — a refusal is a cancel.
@@ -3195,20 +3337,22 @@ QVariantList Manager::peerProviderInventory(const QString &peer) const
 
 void Manager::refreshPeerProviders(const QString &peer)
 {
-    if (peer.trimmed().isEmpty() || !m_bridge || !m_bridge->isAvailable()
+    if (peer.trimmed().isEmpty() || !gooseSupportedForPeer(peer)
+        || !m_bridge || !m_bridge->isAvailable()
         || !m_bridge->api().grouse_unstable_providers_refresh_for)
         return;
     const QByteArray label = peer.trimmed().toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, label] {
+    runUnstableOnCore(QStringLiteral("roam:%1:").arg(peer.trimmed()), [api, h, label] {
         api.grouse_unstable_providers_refresh_for(h, label.constData());
     });
 }
 
 void Manager::readPeerConfig(const QString &peer, const QString &key, bool isSecret)
 {
-    if (peer.trimmed().isEmpty() || key.isEmpty() || !m_bridge || !m_bridge->isAvailable())
+    if (peer.trimmed().isEmpty() || key.isEmpty() || !gooseSupportedForPeer(peer)
+        || !m_bridge || !m_bridge->isAvailable())
         return;
     // Arm BEFORE the call: a reply cannot then land unattributed, and an offline
     // endpoint answers on_error (which clears the marker) instead of a value.
@@ -3218,7 +3362,7 @@ void Manager::readPeerConfig(const QString &peer, const QString &key, bool isSec
     const QByteArray k = key.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, label, k, isSecret] {
+    runUnstableOnCore(QStringLiteral("roam:%1:").arg(peer.trimmed()), [api, h, label, k, isSecret] {
         api.grouse_unstable_config_read_for(h, label.constData(), k.constData(),
                                             isSecret ? 1 : 0);
     });
@@ -3227,7 +3371,8 @@ void Manager::readPeerConfig(const QString &peer, const QString &key, bool isSec
 void Manager::setPeerConfig(const QString &peer, const QString &key, const QString &value,
                             bool isSecret)
 {
-    if (peer.trimmed().isEmpty() || key.isEmpty() || !m_bridge || !m_bridge->isAvailable())
+    if (peer.trimmed().isEmpty() || key.isEmpty() || !gooseSupportedForPeer(peer)
+        || !m_bridge || !m_bridge->isAvailable())
         return;
     // Optimistic, like the global row: the write is confirmed by a re-read.
     m_peerConfig[peer.trimmed()][key] = value;
@@ -3237,7 +3382,7 @@ void Manager::setPeerConfig(const QString &peer, const QString &key, const QStri
     const QByteArray v = value.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, label, k, v, isSecret] {
+    runUnstableOnCore(QStringLiteral("roam:%1:").arg(peer.trimmed()), [api, h, label, k, v, isSecret] {
         api.grouse_unstable_config_upsert_for(h, label.constData(), k.constData(),
                                               v.constData(), isSecret ? 1 : 0);
     });
@@ -3245,7 +3390,8 @@ void Manager::setPeerConfig(const QString &peer, const QString &key, const QStri
 
 void Manager::removePeerConfig(const QString &peer, const QString &key, bool isSecret)
 {
-    if (peer.trimmed().isEmpty() || key.isEmpty() || !m_bridge || !m_bridge->isAvailable())
+    if (peer.trimmed().isEmpty() || key.isEmpty() || !gooseSupportedForPeer(peer)
+        || !m_bridge || !m_bridge->isAvailable())
         return;
     m_peerConfig[peer.trimmed()].remove(key);
     emit peerConfigChanged();
@@ -3253,7 +3399,7 @@ void Manager::removePeerConfig(const QString &peer, const QString &key, bool isS
     const QByteArray k = key.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    runOnCore([api, h, label, k, isSecret] {
+    runUnstableOnCore(QStringLiteral("roam:%1:").arg(peer.trimmed()), [api, h, label, k, isSecret] {
         api.grouse_unstable_config_remove_for(h, label.constData(), k.constData(),
                                               isSecret ? 1 : 0);
     });
@@ -3537,7 +3683,8 @@ void Manager::pinApp(const QString &appKey, const QString &slot)
     emit pinnedAppsChanged();
     // The docked pane is a live view; make sure its template is on hand (a pin
     // restored on a cold start has no transcript row that fetched it).
-    if (!m_appHtml.contains(appKey) && m_bridge && m_bridge->isAvailable()) {
+    if (!m_appHtml.contains(appKey) && gooseSupportedForCurrentChat()
+        && m_bridge && m_bridge->isAvailable()) {
         const int sep = appKey.indexOf(QLatin1Char('|'));
         if (sep > 0) {
             const QByteArray sid = m_currentSessionId.toUtf8();

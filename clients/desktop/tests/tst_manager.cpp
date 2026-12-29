@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QDir>
 #include <QUrl>
+#include <QFile>
 
 #include "corebridge.h"
 #include "manager.h"
@@ -75,6 +76,7 @@ private slots:
     void providerInventoryEmptyClearsAndMalformedKeeps();
     void aNewChatAdoptsTheIdTheCoreAssigned();
     void aTurnEndClearsTheLatchItWasArmedWith();
+    void roamCwdPromptNeverSuggestsMainDirectory();
 };
 
 /**
@@ -1326,6 +1328,16 @@ void TstManager::aTurnEndClearsTheLatchItWasArmedWith()
     QCOMPARE(mgr.prompting(), true);
     mgr.coreOnRunEnded(QStringLiteral("sess-new-2"), QStringLiteral("end_turn"));
     QCOMPARE(mgr.prompting(), false);
+}
+
+void TstManager::roamCwdPromptNeverSuggestsMainDirectory()
+{
+    QFile file(QStringLiteral(GROUSE_UI_DIR) + QStringLiteral("/main.qml"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString qml = QString::fromUtf8(file.readAll());
+    QVERIFY(!qml.contains(QStringLiteral("roamNewChatDialog.suggestedCwd = Mgr.workingDir")));
+    QVERIFY(!qml.contains(QStringLiteral("blank entry falls back to the config working dir")));
+    QVERIFY(qml.contains(QStringLiteral("roamNewChatDialog.suggestedCwd = \"\"")));
 }
 
 QTEST_MAIN(TstManager)

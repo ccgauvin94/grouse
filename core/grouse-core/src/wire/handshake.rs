@@ -8,7 +8,11 @@
 use super::*;
 
 impl Conn {
-    pub(crate) async fn handshake(&self, cx: ConnectionTo<Agent>) -> Result<(), AcpError> {
+    pub(crate) async fn handshake(
+        &self,
+        cx: ConnectionTo<Agent>,
+        enrich_goose: bool,
+    ) -> Result<(), AcpError> {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
@@ -20,8 +24,8 @@ impl Conn {
         // recipeParameterRequests). `rpc_async` applies the shared 30s control
         // timeout; without it a server that answers pings but not initialize
         // left `connect()` parked for the full 15s ready bound with no reason.
-        let _init: Value = self
-            .rpc_async("initialize", initialize_params())
+        let init: Value = self
+            .rpc_async("initialize", initialize_params_for(enrich_goose))
             .await
             .map_err(|error| {
                 AcpError::internal_error().data(format!("initialize failed: {error}"))
@@ -29,6 +33,30 @@ impl Conn {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
+        let mut capabilities = crate::session::ServerCapabilities::from_value(&init);
+        *self.inner.server_capabilities.lock() = Some(capabilities.clone());
+        if capabilities.goose_support.is_none() {
+            // Identity alone is not permission to call every unstable method.
+            // Verify a read-only method once per endpoint before enabling the
+            // Goose enrichment layer; plain endpoints skip this probe entirely.
+            let supported = crate::session::probe_goose_support(&cx).await;
+            capabilities.goose_support = Some(supported);
+            *self.inner.server_capabilities.lock() = Some(capabilities.clone());
+        }
+        // The second initialize may have reached a different endpoint. Never
+        // continue in the old mode: standard discovery needs one enriched
+        // retry after a successful probe, while an enriched attempt that sees
+        // a plain identity or fails its probe must fall back to standard ACP.
+        if let Some(target) =
+            crate::session::goose_enrichment_retry_target(&capabilities, enrich_goose)
+        {
+            // Keep the capability snapshot visible only until run_connection
+            // invalidates it; no Goose-gated work may observe this retry as
+            // verified. The target is part of the marker so retries are bounded
+            // and cannot oscillate between modes.
+            return Err(crate::session::goose_enrichment_retry_for(target));
+        }
+        debug_assert_eq!(self.server_capabilities(), Some(capabilities));
 
         let spec = self.inner.spec.lock().take();
         // Labelled so an advisory (non-timeout) load failure can skip the
@@ -104,6 +132,7 @@ impl Conn {
                 if self.is_closing() {
                     return Err(Self::cancelled_error());
                 }
+                self.mark_plain_relist();
                 self.bind_session(&session_id);
                 self.emit_config(&reply);
                 if persist_stamp {
@@ -184,6 +213,10 @@ impl Conn {
     /// Read project instructions on a hidden auto-mode host. The visible chat
     /// may be in approve mode, where goose rejects client-initiated tool calls.
     async fn project_tool_wire(&self) -> Result<String, String> {
+        if !self.supports_goose() {
+            *self.inner.project_tool_session.lock() = None;
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+        }
         if let Some(wire) = self.inner.project_tool_session.lock().clone() {
             return Ok(wire);
         }
@@ -224,6 +257,9 @@ impl Conn {
     /// Best-effort project-instruction synchronization for the tag-only path.
     /// Failure to read or apply instructions must never prevent session creation.
     async fn apply_project_instructions(&self, session_id: &str, project_id: &str) {
+        if !self.supports_goose() || project_id.trim().is_empty() {
+            return;
+        }
         let hidden = match self.project_tool_wire().await {
             Ok(wire) => wire,
             Err(error) => {
@@ -281,6 +317,17 @@ impl Conn {
         mode: Option<String>,
         display: bool,
     ) -> Result<(), AcpError> {
+        // Presence, not non-emptiness, selects the Goose-only path. An empty
+        // project id must not fall through to project instruction injection on
+        // a plain endpoint after session/new has already created state.
+        let goose_only = recipe_id.as_deref().is_some_and(|id| !id.is_empty())
+            || project_id.is_some()
+            || mode.as_deref().is_some_and(|mode| !mode.is_empty() && mode != "chat");
+        if goose_only && !self.supports_goose() {
+            return Err(AcpError::method_not_found()
+                .data("recipe, project, and dev-mode sessions require Goose"));
+        }
+        let project_id = project_id.filter(|id| !id.trim().is_empty());
         let params = session_new_params(
             &self.inner.config,
             recipe_id.as_deref(),
@@ -288,6 +335,7 @@ impl Conn {
             mode.as_deref(),
             self.features(),
             self.projects(),
+            self.supports_goose(),
         );
         let reply: Value = self
             .rpc_async("session/new", params)
@@ -333,6 +381,14 @@ impl Conn {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
+        let goose_only = recipe_id.as_deref().is_some_and(|id| !id.is_empty())
+            || project_id.is_some()
+            || mode.as_deref().is_some_and(|mode| !mode.is_empty() && mode != "chat");
+        if goose_only && !self.supports_goose() {
+            return Err(AcpError::method_not_found()
+                .data("recipe, project, and dev-mode sessions require Goose"));
+        }
+        let project_id = project_id.filter(|id| !id.trim().is_empty());
         let params = session_new_params(
             &self.inner.config,
             recipe_id.as_deref(),
@@ -340,6 +396,7 @@ impl Conn {
             mode.as_deref(),
             self.features(),
             self.projects(),
+            self.supports_goose(),
         );
         let reply: Value = self.rpc_async("session/new", params).await?;
         let session_id = reply
@@ -371,6 +428,10 @@ impl Conn {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
+        if !self.supports_goose() {
+            return Err(AcpError::method_not_found()
+                .data("thread sessions require a Goose-compatible endpoint"));
+        }
         // Internal assistant/thread chats still use Goose's legacy project
         // instructions (the assistant persona). The opt-in tag-only path is for
         // user-created project chats, not these detached internal sessions.
@@ -381,11 +442,12 @@ impl Conn {
             None,
             self.features(),
             false,
+            self.supports_goose(),
         );
         // Organising tags (`grouse.role`, `grouse.item`, `grouse.area`): goose stores
         // them at creation only, so a chat that should be findable by them has to carry
         // them from its first call.
-        if self.features() && !tags.is_empty() {
+        if self.features() && self.supports_goose() && !tags.is_empty() {
             crate::session::add_tags(&mut params, tags);
         }
         let reply: Value = self.rpc_async("session/new", params).await?;
@@ -484,6 +546,7 @@ impl Conn {
             // nothing, until a retry or a new chat binds one.
             *self.inner.session_id.lock() = None;
         })?;
+        self.mark_plain_relist();
         self.bind_session(&session_id);
         self.emit_config(&reply);
         if persist_stamp {
@@ -505,8 +568,9 @@ pub(crate) fn session_new_params_with_project_mode(
     mode: Option<&str>,
     features: bool,
     tag_only: bool,
+    goose_support: bool,
 ) -> Value {
-    if tag_only && features {
+    if tag_only && features && goose_support {
         return crate::session::session_new_params_tag_only(
             &config.client_id,
             &config.cwd,
@@ -514,6 +578,7 @@ pub(crate) fn session_new_params_with_project_mode(
             project_id,
             mode,
             features,
+            goose_support,
         );
     }
     crate::session::session_new_params(
@@ -523,6 +588,7 @@ pub(crate) fn session_new_params_with_project_mode(
         project_id,
         mode,
         features,
+        goose_support,
     )
 }
 
@@ -533,6 +599,7 @@ pub(crate) fn session_new_params(
     mode: Option<&str>,
     features: bool,
     projects_enabled: bool,
+    goose_support: bool,
 ) -> Value {
     session_new_params_with_project_mode(
         config,
@@ -541,6 +608,7 @@ pub(crate) fn session_new_params(
         mode,
         features,
         projects_enabled,
+        goose_support,
     )
 }
 
@@ -561,13 +629,25 @@ pub(crate) fn handshake_timed_out(error: &AcpError) -> bool {
 /// never hydrates a tool's `_meta.ui.resourceUri` into the trusted
 /// `_meta.goose.mcpApp` on the tool_call update, and every MCP App (the
 /// autovisualiser charts included) silently degrades to a plain tool chip.
-pub(crate) fn initialize_params() -> Value {
-    crate::session::initialize_params()
+pub(crate) fn initialize_params_for(enrich_goose: bool) -> Value {
+    crate::session::initialize_params_for(enrich_goose)
 }
 
 /// The `session/list` params: list user + ACP sessions (desktop listSessions).
 pub(crate) fn session_list_params(cursor: Option<&str>, tags: &[(String, String)]) -> Value {
     crate::session::session_list_params(cursor, tags)
+}
+
+pub(crate) fn session_list_params_for_endpoint(
+    cursor: Option<&str>,
+    tags: &[(String, String)],
+    goose: bool,
+) -> Value {
+    if goose {
+        session_list_params(cursor, tags)
+    } else {
+        crate::session::session_list_params_for_endpoint(cursor, tags, false)
+    }
 }
 
 #[cfg(test)]

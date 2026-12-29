@@ -192,16 +192,19 @@ fun LandingScreen(
             }
             // A dev session: same chat, with the dev mode tag written at creation. It is
             // what the `</>` marker in the drawer denotes and what gates plan mode.
-            item {
-                OutlinedButton(onClick = { onNewChat("dev") },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                    Icon(painterResource(R.drawable.ic_dev_mode), contentDescription = null,
-                        modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("New dev chat")
+            if (cm.mainCapabilities?.gooseSupport == true) {
+                item {
+                    OutlinedButton(onClick = { onNewChat("dev") },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                        Icon(painterResource(R.drawable.ic_dev_mode), contentDescription = null,
+                            modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("New dev chat")
+                    }
                 }
             }
-            if (cm.features.value && cm.grouseToolsEnabled.value && cm.assistantEnabled.value) {
+            if (cm.mainCapabilities?.gooseSupport == true && cm.features.value &&
+                cm.grouseToolsEnabled.value && cm.assistantEnabled.value) {
                 item {
                     OutlinedButton(onClick = onOpenAssistant, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                         Icon(Icons.Filled.Psychology, contentDescription = null)
@@ -210,34 +213,36 @@ fun LandingScreen(
                     }
                 }
             }
-            if (recent.isNotEmpty()) {
-                item {
-                    Text(stringResource(R.string.recent), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 10.dp))
-                }
-                items(recent, key = { it.sessionId }) { s ->
-                    Surface(
-                        onClick = { onOpenSession(s.sessionId) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                            Text(s.title.ifBlank { "Untitled chat" },
-                                style = MaterialTheme.typography.bodyLarge, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text(relativeTime(s.updatedAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline)
+            if (cm.mainCapabilities?.sessionList == true) {
+                if (recent.isNotEmpty()) {
+                    item {
+                        Text(stringResource(R.string.recent), style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 10.dp))
+                    }
+                    items(recent, key = { it.sessionId }) { s ->
+                        Surface(
+                            onClick = { onOpenSession(s.sessionId) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                Text(s.title.ifBlank { "Untitled chat" },
+                                    style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(relativeTime(s.updatedAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline)
+                            }
                         }
                     }
-                }
-            } else {
-                item {
-                    Text(stringResource(R.string.no_chats_yet),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline)
+                } else {
+                    item {
+                        Text(stringResource(R.string.no_chats_yet),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline)
+                    }
                 }
             }
         }

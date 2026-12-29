@@ -29,7 +29,12 @@ impl Conn {
 
     /// The wire send itself. Only [`ChatEndpoint::request`] and the bounded
     /// [`Conn::rpc_async`] call this; everything else gets the timeout policy.
-    pub(crate) async fn raw_rpc_async(&self, method: &str, params: Value) -> Result<Value, AcpError> {
+    pub(crate) async fn raw_rpc_async(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, AcpError> {
+        crate::session::ensure_rpc_supported(method, self.supports_goose())?;
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
@@ -63,6 +68,18 @@ impl Conn {
 
 }
 impl RpcConn for Conn {
+    fn supports_goose(&self) -> bool {
+        Conn::supports_goose(self)
+    }
+
+    fn is_ready(&self) -> bool {
+        Conn::is_ready(self)
+    }
+
+    fn working_dir_updated(&self, session_id: &str, cwd: &str) {
+        self.inner.host.working_dir_updated(session_id, cwd);
+    }
+
     fn rpc(&self, method: &str, params: Value) -> Result<Value, AcpError> {
         Conn::rpc(self, method, params)
     }
@@ -113,6 +130,30 @@ impl crate::session::ChatEndpoint for Conn {
         self.inner.suppress_replay.store(false, Ordering::SeqCst);
         self.inner.merge_replay.store(false, Ordering::SeqCst);
     }
+
+    fn server_capabilities(&self) -> Option<crate::session::ServerCapabilities> {
+        Conn::server_capabilities(self)
+    }
+
+    fn supports_goose(&self) -> bool {
+        Conn::supports_goose(self)
+    }
+
+    fn is_ready(&self) -> bool {
+        Conn::is_ready(self)
+    }
+
+    fn supports_load_session(&self) -> bool {
+        self
+            .server_capabilities()
+            .is_some_and(|caps| caps.load_session)
+    }
+
+    fn supports_session_delete(&self) -> bool {
+        self
+            .server_capabilities()
+            .is_some_and(|caps| caps.session_delete)
+    }
 }
 
 /// Wire the SDK `Client` (notification + server-request handlers) to the
@@ -124,24 +165,71 @@ pub(crate) async fn run_connection(
     transport: WsTransport,
 ) -> Result<(), AcpError> {
     install_crypto_provider();
-    let notif_conn = conn.clone();
-    let permission_conn = conn.clone();
-    let request_conn = conn.clone();
-    let handlers = crate::session::ClientHandlers {
-        notification: Arc::new(move |notif| notif_conn.dispatch_session_notification(notif)),
-        custom_notification: Arc::new(notify_listeners),
-        permission: Arc::new(move |req, responder| {
-            permission_conn.on_permission_request(req, responder)
-        }),
-        request: Arc::new(move |method, params, responder| {
-            request_conn.on_server_request(method, params, responder)
-        }),
-    };
-    let foreground = move |cx: ConnectionTo<Agent>| -> futures::future::BoxFuture<'static, Result<(), AcpError>> {
-        let conn = conn.clone();
-        Box::pin(async move { conn.handshake(cx).await })
-    };
-    crate::session::connect_client(transport, handlers, foreground).await
+    let config = conn.inner.config.clone();
+    let mut transport = Some(transport);
+    let mut enrich_goose = false;
+    let mut enrichment_retries = 0u8;
+    loop {
+        let current_transport = transport.take().unwrap_or_else(|| {
+            WsTransport::new(
+                &config.host,
+                config.port,
+                &config.secret_key,
+                config.use_tls,
+                config.accept_invalid_certs,
+                config.ca_cert_pem.clone(),
+            )
+        });
+        let notif_conn = conn.clone();
+        let permission_conn = conn.clone();
+        let request_conn = conn.clone();
+        let notification_conn = conn.clone();
+        let handlers = crate::session::ClientHandlers {
+            notification: Arc::new(move |notif| notif_conn.dispatch_session_notification(notif)),
+            custom_notification: Arc::new(move |method, params| {
+                crate::spine::dispatch_custom_notification(
+                    method,
+                    params,
+                    notification_conn.inner.host.owner_id(),
+                )
+            }),
+            permission: Arc::new(move |req, responder| {
+                permission_conn.on_permission_request(req, responder)
+            }),
+            request: Arc::new(move |method, params, responder| {
+                request_conn.on_server_request(method, params, responder)
+            }),
+        };
+        let handshake_conn = conn.clone();
+        let foreground = move |cx: ConnectionTo<Agent>| -> futures::future::BoxFuture<'static, Result<(), AcpError>> {
+            let conn = handshake_conn.clone();
+            Box::pin(async move { conn.handshake(cx, enrich_goose).await })
+        };
+        let result = crate::session::connect_client(current_transport, handlers, foreground).await;
+        if let Err(error) = &result {
+            if let Some(target) =
+                crate::session::goose_enrichment_retry_target_from_error(error)
+            {
+                // Identity may change between attempts. Permit only the bounded
+                // standard → enriched → standard sequence, and invalidate both
+                // the old capability snapshot and SDK handle before every retry.
+                // No Goose-gated work may observe the previous connection as
+                // verified in the meantime.
+                if enrichment_retries >= crate::session::MAX_GOOSE_ENRICHMENT_RETRIES
+                    || target == enrich_goose
+                {
+                    return result;
+                }
+                enrichment_retries += 1;
+                conn.set_status(ConnectionStatus::Connecting);
+                conn.inner.server_capabilities.lock().take();
+                conn.inner.connection.lock().take();
+                enrich_goose = target;
+                continue;
+            }
+        }
+        return result;
+    }
 }
 
 /// The transport's TLS uses rustls' `ring` provider (Cargo.toml

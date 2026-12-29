@@ -43,10 +43,10 @@ struct ParkedRequest {
     responder: Responder<Value>,
 }
 
-static PARKED: std::sync::OnceLock<Mutex<HashMap<(PendingRequest, String), ParkedRequest>>> =
+static PARKED: std::sync::OnceLock<Mutex<HashMap<(PendingRequest, String, usize), ParkedRequest>>> =
     std::sync::OnceLock::new();
 
-fn parked() -> &'static Mutex<HashMap<(PendingRequest, String), ParkedRequest>> {
+fn parked() -> &'static Mutex<HashMap<(PendingRequest, String, usize), ParkedRequest>> {
     PARKED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 static NEXT_REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -92,8 +92,25 @@ pub(crate) fn request_id_from_params(kind: PendingRequest, params: &Value, owner
 
 /// Answer exactly one parked server request. An unknown or already-used id
 /// returns `false` and leaves every other responder untouched.
-pub fn answer_request(kind: PendingRequest, request_id: &str, result: Value) -> bool {
-    match parked().lock().remove(&(kind, request_id.to_string())) {
+pub fn answer_request(
+    kind: PendingRequest,
+    request_id: &str,
+    result: Value,
+    source_owner: Option<usize>,
+) -> bool {
+    let parked_request = {
+        let mut parked = parked().lock();
+        let key = parked
+            .keys()
+            .find(|(candidate_kind, candidate_id, owner)| {
+                *candidate_kind == kind
+                    && candidate_id == request_id
+                    && source_owner.is_none_or(|wanted| *owner == wanted)
+            })
+            .cloned();
+        key.and_then(|key| parked.remove(&key))
+    };
+    match parked_request {
         Some(ParkedRequest { responder, .. }) => responder.respond(result).is_ok(),
         None => false,
     }
@@ -119,13 +136,15 @@ pub(crate) type ParkedPermission = Arc<Mutex<Option<Responder<RequestPermissionR
 
 struct RegisteredPermission {
     owner: String,
+    owner_id: usize,
     answer: PermissionAnswer,
 }
 
-static PERMISSION_OWNERS: std::sync::OnceLock<Mutex<HashMap<String, RegisteredPermission>>> =
-    std::sync::OnceLock::new();
+static PERMISSION_OWNERS: std::sync::OnceLock<
+    Mutex<HashMap<(String, usize), RegisteredPermission>>,
+> = std::sync::OnceLock::new();
 
-fn permission_owners() -> &'static Mutex<HashMap<String, RegisteredPermission>> {
+fn permission_owners() -> &'static Mutex<HashMap<(String, usize), RegisteredPermission>> {
     PERMISSION_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -156,9 +175,11 @@ pub(crate) fn register_permission_answer_for(
     owner: &str,
     answer: PermissionAnswer,
     reject: Option<PermissionReject>,
+    source_owner: usize,
 ) -> bool {
     let mut owners = permission_owners().lock();
-    if let Some(first) = owners.get(&tool_call_id) {
+    let key = (tool_call_id.clone(), source_owner);
+    if let Some(first) = owners.get(&key) {
         let message = format!(
             "duplicate permission request {tool_call_id} from {owner} (already owned by {})",
             first.owner
@@ -170,7 +191,14 @@ pub(crate) fn register_permission_answer_for(
         alert(message);
         return false;
     }
-    owners.insert(tool_call_id, RegisteredPermission { owner: owner.to_string(), answer });
+    owners.insert(
+        key,
+        RegisteredPermission {
+            owner: owner.to_string(),
+            owner_id: source_owner,
+            answer,
+        },
+    );
     true
 }
 
@@ -179,28 +207,37 @@ pub(crate) fn register_permission_answer_for(
 /// other's answer closure; the caller should move to
 /// [`register_permission_answer_for`] to give its duplicate responder an error
 /// and its alert a real label.
-pub(crate) fn register_permission_answer(tool_call_id: String, answer: PermissionAnswer) {
+pub(crate) fn register_permission_answer(
+    tool_call_id: String,
+    answer: PermissionAnswer,
+    source_owner: usize,
+) {
     static LEGACY_SEQ: AtomicU64 = AtomicU64::new(1);
     let owner = format!("legacy:{}", LEGACY_SEQ.fetch_add(1, Ordering::Relaxed));
-    let _ = register_permission_answer_for(tool_call_id, &owner, answer, None);
+    let _ = register_permission_answer_for(tool_call_id, &owner, answer, None, source_owner);
 }
 
 /// Drop the owner registration (answer already sent, prompt cancelled, or wire
 /// closed). Safe to call when no entry exists.
-pub(crate) fn unregister_permission_answer(tool_call_id: &str) {
-    permission_owners().lock().remove(tool_call_id);
+pub(crate) fn unregister_permission_answer(tool_call_id: &str, source_owner: usize) {
+    permission_owners().lock().remove(&(tool_call_id.to_string(), source_owner));
 }
 
 /// Drop only OUR entry: a superseded/closed wire must never cancel a live
 /// prompt another connection owns just because the tool call ids collide.
-pub(crate) fn unregister_permission_answer_owned(tool_call_id: &str, owner: &str) {
+pub(crate) fn unregister_permission_answer_owned(
+    tool_call_id: &str,
+    owner: &str,
+    source_owner: usize,
+) {
     let mut owners = permission_owners().lock();
+    let key = (tool_call_id.to_string(), source_owner);
     if owners
-        .get(tool_call_id)
-        .map(|entry| entry.owner == owner)
+        .get(&key)
+        .map(|entry| entry.owner == owner && entry.owner_id == source_owner)
         .unwrap_or(false)
     {
-        owners.remove(tool_call_id);
+        owners.remove(&key);
     }
 }
 
@@ -212,10 +249,19 @@ pub(crate) fn unregister_permission_answer_owned(tool_call_id: &str, owner: &str
 pub(crate) fn respond_permission(
     tool_call_id: &str,
     outcome: PermissionOutcome,
+    source_owner: Option<usize>,
 ) -> Result<(), AcpError> {
-    let owner = permission_owners()
-        .lock()
-        .remove(tool_call_id)
+    let registered = {
+        let mut owners = permission_owners().lock();
+        let key = owners
+            .keys()
+            .find(|(id, owner)| {
+                id == tool_call_id && source_owner.is_none_or(|wanted| *owner == wanted)
+            })
+            .cloned();
+        key.and_then(|key| owners.remove(&key))
+    };
+    let owner = registered
         .ok_or_else(|| AcpError::internal_error().data("no pending permission request"))?;
     (owner.answer)(tool_call_id, outcome)
 }
@@ -232,7 +278,16 @@ type ServerRequestFn = Arc<dyn Fn(&str, SessionOwner, String, Value) + Send + Sy
 
 struct ServerRequestListener {
     active: AtomicBool,
+    owner: std::sync::atomic::AtomicUsize,
     f: ServerRequestFn,
+}
+
+impl ServerRequestListenerGuard {
+    /// Bind this listener to an owning Core. Zero remains the standalone
+    /// wildcard used by independently constructed/test shims.
+    pub fn set_owner(&self, owner: usize) {
+        self.entry.owner.store(owner, Ordering::SeqCst);
+    }
 }
 
 impl Drop for ServerRequestListenerGuard {
@@ -251,6 +306,7 @@ pub fn register_server_request_listener(
 ) -> ServerRequestListenerGuard {
     let entry = Arc::new(ServerRequestListener {
         active: AtomicBool::new(true),
+        owner: std::sync::atomic::AtomicUsize::new(0),
         f,
     });
     SERVER_REQUEST_LISTENERS.lock().push(entry.clone());
@@ -259,11 +315,15 @@ pub fn register_server_request_listener(
 
 static SERVER_REQUEST_LISTENERS: Mutex<Vec<Arc<ServerRequestListener>>> = Mutex::new(Vec::new());
 
-fn server_request_listeners() -> Vec<ServerRequestFn> {
+fn server_request_listeners(source_owner: usize) -> Vec<ServerRequestFn> {
     SERVER_REQUEST_LISTENERS
         .lock()
         .iter()
-        .filter(|entry| entry.active.load(Ordering::SeqCst))
+        .filter(|entry| {
+            entry.active.load(Ordering::SeqCst)
+                && (entry.owner.load(Ordering::SeqCst) == 0
+                    || entry.owner.load(Ordering::SeqCst) == source_owner)
+        })
         .map(|entry| entry.f.clone())
         .collect()
 }
@@ -278,7 +338,14 @@ pub struct NotificationListenerGuard {
 
 struct NotificationListener {
     active: AtomicBool,
+    owner: std::sync::atomic::AtomicUsize,
     f: Arc<dyn Fn(&str, Value) + Send + Sync>,
+}
+
+impl NotificationListenerGuard {
+    pub fn set_owner(&self, owner: usize) {
+        self.entry.owner.store(owner, Ordering::SeqCst);
+    }
 }
 
 impl Drop for NotificationListenerGuard {
@@ -295,6 +362,7 @@ pub fn register_notification_listener(
 ) -> NotificationListenerGuard {
     let entry = Arc::new(NotificationListener {
         active: AtomicBool::new(true),
+        owner: std::sync::atomic::AtomicUsize::new(0),
         f,
     });
     NOTIFICATION_LISTENERS.lock().push(entry.clone());
@@ -303,11 +371,15 @@ pub fn register_notification_listener(
 
 static NOTIFICATION_LISTENERS: Mutex<Vec<Arc<NotificationListener>>> = Mutex::new(Vec::new());
 
-pub(super) fn notify_listeners(method: &str, params: Value) {
+pub(super) fn notify_listeners(method: &str, params: Value, source_owner: usize) {
     for f in NOTIFICATION_LISTENERS
         .lock()
         .iter()
-        .filter(|entry| entry.active.load(Ordering::SeqCst))
+        .filter(|entry| {
+            entry.active.load(Ordering::SeqCst)
+                && (entry.owner.load(Ordering::SeqCst) == 0
+                    || entry.owner.load(Ordering::SeqCst) == source_owner)
+        })
         .map(|entry| entry.f.clone())
     {
         f(method, params.clone());
@@ -316,8 +388,8 @@ pub(super) fn notify_listeners(method: &str, params: Value) {
 
 /// Fan a goose-custom notification out to registered slices. Called by the
 /// shared client builder's untyped handler on EVERY transport.
-pub(crate) fn dispatch_custom_notification(method: &str, params: Value) {
-    notify_listeners(method, params);
+pub(crate) fn dispatch_custom_notification(method: &str, params: Value, source_owner: usize) {
+    notify_listeners(method, params, source_owner);
 }
 
 impl Conn {
@@ -353,7 +425,7 @@ impl Conn {
         tool_call_id: &str,
         outcome: PermissionOutcome,
     ) -> Result<(), AcpError> {
-        unregister_permission_answer_owned(tool_call_id, "main");
+        unregister_permission_answer_owned(tool_call_id, "main", self.inner.host.owner_id());
         self.inner.permission_ids.lock().remove(tool_call_id);
         self.respond_permission_local(tool_call_id, outcome)
     }
@@ -387,7 +459,13 @@ impl Conn {
                 }
             })
         };
-        if !register_permission_answer_for(tool_call_id.clone(), "main", answer, Some(reject)) {
+        if !register_permission_answer_for(
+            tool_call_id.clone(),
+            "main",
+            answer,
+            Some(reject),
+            self.inner.host.owner_id(),
+        ) {
             return;
         }
         self.inner.permission.lock().insert(tool_call_id.clone(), cell);
@@ -427,6 +505,7 @@ impl Conn {
             params,
             SessionOwner { kind: "main".into(), label: String::new() },
             responder,
+            self.inner.host.owner_id(),
         );
     }
 
@@ -440,8 +519,9 @@ pub(crate) fn park_server_request_on(
     params: &Value,
     owner: SessionOwner,
     responder: Responder<Value>,
+    source_owner: usize,
 ) -> String {
-    let listeners = server_request_listeners();
+    let listeners = server_request_listeners(source_owner);
     if listeners.is_empty() {
         match kind {
             PendingRequest::RecipeParams => {
@@ -473,7 +553,7 @@ pub(crate) fn park_server_request_on(
     }
     let request_id = request_id_from_params(kind, params, &owner);
     let previous = parked().lock().insert(
-        (kind, request_id.clone()),
+        (kind, request_id.clone(), source_owner),
         ParkedRequest { owner: owner.clone(), responder },
     );
     // The server can repeat a request id. Supersede only the SAME key (family

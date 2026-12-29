@@ -230,11 +230,13 @@ private fun MainApp(activity: FragmentActivity, cm: ConnectionManager, unlocked:
         if (unlocked && cm.pendingOpenMyDay.value) {
             if (cm.configured) {
                 cm.pendingOpenMyDay.value = false
-                // Land on the tab and ask it to re-read: the push is the news, the tab
-                // is where the news lives, and a stale list under a fresh notification
-                // is the version of this that wastes a tap.
-                nav.navigate("myday") { launchSingleTop = true; popUpTo("chat") { inclusive = false } }
-                cm.refreshTasks()
+                if (cm.mainCapabilities?.gooseSupport == true) {
+                    // Land on the tab and ask it to re-read: the push is the news, the tab
+                    // is where the news lives, and a stale list under a fresh notification
+                    // is the version of this that wastes a tap.
+                    nav.navigate("myday") { launchSingleTop = true; popUpTo("chat") { inclusive = false } }
+                    cm.refreshTasks()
+                }
             }
         }
     }
@@ -334,14 +336,17 @@ private fun MainApp(activity: FragmentActivity, cm: ConnectionManager, unlocked:
                     // typed. Filtering is client-side over the cached session directory — the
                     // drawer's own data, no round trip — so results are already on screen as you
                     // type, and they survive a dropped connection.
-                    DrawerSearchField(
-                        query = drawerQuery,
-                        onQuery = { drawerQuery = it },
-                        placeholder = stringResource(
-                            if (drawerTab == "main") R.string.search_chats else R.string.search_endpoints),
-                    )
+                    if (drawerTab == "roam" || cm.mainCapabilities?.sessionList == true) {
+                        DrawerSearchField(
+                            query = drawerQuery,
+                            onQuery = { drawerQuery = it },
+                            placeholder = stringResource(
+                                if (drawerTab == "main") R.string.search_chats else R.string.search_endpoints),
+                        )
+                    }
                     if (drawerTab == "main") {
-                        if (cm.features.value && cm.grouseToolsEnabled.value && cm.assistantEnabled.value) {
+                        if (cm.mainCapabilities?.gooseSupport == true && cm.features.value &&
+                            cm.grouseToolsEnabled.value && cm.assistantEnabled.value) {
                             // Assistant: the privileged thread, with the board pinned above it
                             // (AssistantBoard); the full list is the board's "All". Gated by the
                             // same switch, because the state and the assistant are one feature.
@@ -400,11 +405,13 @@ private fun MainApp(activity: FragmentActivity, cm: ConnectionManager, unlocked:
                     // rows so the list above keeps the space.
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        CompactNavItem("Skills", Icons.Filled.School, route == "skills") {
-                            closeDrawer(); nav.navigate("skills") { launchSingleTop = true }
-                        }
-                        CompactNavItem("Recipes", Icons.Filled.MenuBook, route == "recipes") {
-                            closeDrawer(); nav.navigate("recipes") { launchSingleTop = true }
+                        if (cm.mainCapabilities?.gooseSupport == true) {
+                            CompactNavItem("Skills", Icons.Filled.School, route == "skills") {
+                                closeDrawer(); nav.navigate("skills") { launchSingleTop = true }
+                            }
+                            CompactNavItem("Recipes", Icons.Filled.MenuBook, route == "recipes") {
+                                closeDrawer(); nav.navigate("recipes") { launchSingleTop = true }
+                            }
                         }
                         CompactNavItem("Settings", Icons.Filled.Settings, route == "settings") {
                             closeDrawer(); nav.navigate("settings") { launchSingleTop = true }

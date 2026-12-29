@@ -31,6 +31,7 @@ import uniffi.grouse_core.Artifact
 import uniffi.grouse_core.TimelineRow
 import uniffi.grouse_core.ConfigOption as CoreConfigOption
 import uniffi.grouse_core.ConnectionStatus
+import uniffi.grouse_core.EndpointCapabilities
 import uniffi.grouse_core.Core
 import uniffi.grouse_core.CoreListener
 import uniffi.grouse_core.SlashCommand
@@ -578,6 +579,7 @@ class ConnectionManager private constructor(context: Context) {
     /** The one dictation request currently in flight. The core's callback has no
      *  id, so we accept exactly one reply and invalidate it on timeout/cancel. */
     private var voiceRequestId: String? = null
+    private var voiceRequestSession: String? = null
     private var voiceTimeout: Runnable? = null
     private var voiceWakeOwner: String? = null
     /** Raw JSON of goose's dictation provider status (backs an eventual STT picker). */
@@ -880,11 +882,78 @@ class ConnectionManager private constructor(context: Context) {
         override fun onError(method: String, message: String) { main.post { onUnstableError(method, message) } }
     })
 
+    init {
+        unstable.setOwner(core)
+    }
+
     val messages = mutableStateListOf<ChatMessage>()
     val status = mutableStateOf("not connected")
     val online = mutableStateOf(false)   // true between Ready and disconnect — for a UI status pill
     val config = mutableStateOf<List<ConfigOption>>(emptyList())
     val sessions = mutableStateOf<List<SessionInfo>>(emptyList())
+
+    /** Negotiated capabilities, keyed by endpoint rather than by chat. The empty key is
+     *  the main wire; Roam endpoints use `roam:<label>`. A snapshot is refreshed after
+     *  each handshake/open so a plain ACP endpoint cannot inherit Goose controls from
+     *  another endpoint. */
+    private val capabilitiesByEndpoint = mutableStateMapOf<String, EndpointCapabilities>()
+    val mainCapabilities: EndpointCapabilities?
+        get() = capabilitiesByEndpoint[""]
+
+    /** The endpoint whose controls belong on screen. A Roam `session/new` has no session
+     *  id yet, so the pending/displayed peer is the only safe answer; null must not silently
+     *  select Main. Explicit Main-only callers use [mainCapabilities] or
+     *  `gooseSupported(null)` instead. */
+    val currentEndpointPeer: String?
+        get() {
+            val shown = currentSession.value
+            if (shown != null) return peerOf(shown)
+            return newChatPendingPeer ?: currentRoamPeer
+        }
+
+    val currentCapabilities: EndpointCapabilities?
+        get() = capabilitiesByEndpoint[currentEndpointKey()]
+    val currentGooseSupported: Boolean
+        get() = currentCapabilities?.gooseSupport == true
+
+    fun capabilitiesForEndpoint(endpoint: String): EndpointCapabilities? =
+        capabilitiesByEndpoint[endpoint]
+
+    fun capabilitiesForSession(sessionId: String?): EndpointCapabilities? =
+        capabilitiesByEndpoint[endpointKey(sessionId)]
+
+    /** Goose's `_goose/unstable` surface is optional even on an ACP endpoint. The no-arg
+     *  form means the endpoint on screen (including a peer session/new); the explicit-null
+     *  form is deliberately Main-only for global catalogs and operator settings. Standard
+     *  ACP config/commands/prompts do not use either Goose predicate. */
+    fun gooseSupported(): Boolean = currentGooseSupported
+
+    fun gooseSupported(sessionId: String?): Boolean =
+        capabilitiesForSession(sessionId)?.gooseSupport == true
+
+    fun hasSessionActions(sessionId: String): Boolean {
+        val caps = capabilitiesForSession(sessionId) ?: return false
+        return caps.gooseSupport || caps.sessionDelete
+    }
+
+    private fun endpointKey(sessionId: String?): String =
+        peerOf(sessionId)?.let { "roam:$it" } ?: ""
+
+    private fun currentEndpointKey(): String {
+        currentSession.value?.let { return endpointKey(it) }
+        return currentEndpointPeer?.let { "roam:$it" } ?: ""
+    }
+
+    private fun refreshEndpointCapabilities(sessionId: String?) =
+        refreshEndpointCapabilitiesForEndpoint(endpointKey(sessionId))
+
+    private fun refreshEndpointCapabilitiesForEndpoint(endpoint: String) {
+        // owner_for() resolves a known peer from this prefix even when the peer has
+        // no session bound yet. Empty selects the main wire in Core::capabilities.
+        val sessionId = if (endpoint.isEmpty()) "" else "roam:${endpoint.removePrefix("roam:")}:"
+        val caps = runCatching { core.capabilities(sessionId) }.getOrNull() ?: return
+        capabilitiesByEndpoint[endpoint] = caps
+    }
 
     /** The My Day tab's two lists (CONTRACT §3.3), straight from assistant-state. Both
      *  arrive in ONE `on_tasks` so the tab never paints a half-updated pair. */
@@ -975,10 +1044,12 @@ class ConnectionManager private constructor(context: Context) {
         recipes.value.firstOrNull { it.filePath.isNotEmpty() && it.filePath == job.source }
 
     fun refreshSchedules() {
+        if (!gooseSupported(null)) return
         io { unstable.schedulesList(); unstable.recipesList() }
     }
 
     fun setSchedulePaused(id: String, paused: Boolean) {
+        if (!gooseSupported(null)) return
         io { if (paused) unstable.schedulesPause(id) else unstable.schedulesUnpause(id) }
     }
 
@@ -986,6 +1057,7 @@ class ConnectionManager private constructor(context: Context) {
      *  [onContextReport], and a server that does not have the method simply never answers. */
     fun requestContextReport(force: Boolean = false) {
         val id = core.activeSessionId() ?: return
+        if (!gooseSupported(id)) return
         // A report belongs to ONE chat. Anything showing for a different one is not "a stale
         // number", it is the wrong chat's number, so drop it before anything else.
         if (contextReportSession.value != id) {
@@ -1059,18 +1131,36 @@ class ConnectionManager private constructor(context: Context) {
         if (refresh) requestContextReport(force = true)
     }
 
-    fun runScheduleNow(id: String) { io { unstable.schedulesRunNow(id) } }
+    fun runScheduleNow(id: String) {
+        if (!gooseSupported(null)) return
+        io { unstable.schedulesRunNow(id) }
+    }
 
-    fun deleteSchedule(id: String) { io { unstable.schedulesDelete(id) } }
+    fun deleteSchedule(id: String) {
+        if (!gooseSupported(null)) return
+        io { unstable.schedulesDelete(id) }
+    }
 
-    fun setScheduleCron(id: String, cron: String) { io { unstable.schedulesUpdate(id, cron) } }
+    fun setScheduleCron(id: String, cron: String) {
+        if (!gooseSupported(null)) return
+        io { unstable.schedulesUpdate(id, cron) }
+    }
 
-    fun setRecipeCron(recipeId: String, cron: String?) { io { unstable.recipesSchedule(recipeId, cron) } }
+    fun setRecipeCron(recipeId: String, cron: String?) {
+        if (!gooseSupported(null)) return
+        io { unstable.recipesSchedule(recipeId, cron) }
+    }
 
-    fun deleteRecipe(recipeId: String) { io { unstable.recipesDelete(recipeId) } }
+    fun deleteRecipe(recipeId: String) {
+        if (!gooseSupported(null)) return
+        io { unstable.recipesDelete(recipeId) }
+    }
 
     /** Save an edited recipe. The caller hands back a full DTO derived from RecipeInfo.raw. */
-    fun saveRecipe(recipeId: String, dto: JsonObject) { io { unstable.recipesSave(recipeId, dto.toString()) } }
+    fun saveRecipe(recipeId: String, dto: JsonObject) {
+        if (!gooseSupported(null)) return
+        io { unstable.recipesSave(recipeId, dto.toString()) }
+    }
 
     /** Replace one top-level string field, dropping it when blank. */
     fun recipeWith(r: RecipeInfo, field: String, value: String): JsonObject =
@@ -1093,10 +1183,17 @@ class ConnectionManager private constructor(context: Context) {
      *  demand -- they change rarely and there is no notification when they do. */
     val skills = mutableStateOf<List<SkillInfo>>(emptyList())
 
-    fun refreshSkills() { io { unstable.sourcesList("skill") } }
+    fun refreshSkills() {
+        if (!gooseSupported(null)) return
+        io { unstable.sourcesList("skill") }
+    }
 
     @Volatile private var pendingSkillError: String? = null
     fun saveSkill(s: SkillInfo, content: String, onResult: (String?) -> Unit = {}) {
+        if (!gooseSupported(null)) {
+            onResult("Skills require Goose on Main")
+            return
+        }
         if (!core.ready()) {
             pendingSkillError = null
             io {
@@ -1129,6 +1226,12 @@ class ConnectionManager private constructor(context: Context) {
         // The unstable shim's methods are synchronous RPCs. Callers include the
         // Compose main thread, so always run the actual call on grouse-intents.
         io {
+            // Capabilities can change while a call waits behind another project tool.
+            // Re-check the queued row's own session, never the currently displayed chat.
+            if (!gooseSupported(call.sessionId)) {
+                finishProjectToolCall("project tools require Goose on this endpoint", true)
+                return@io
+            }
             try {
                 val arguments = Json.parseToJsonElement(call.arguments).jsonObject
                 val projectId = arguments.getValue("projectId").jsonPrimitive.content
@@ -1189,6 +1292,10 @@ class ConnectionManager private constructor(context: Context) {
             onResult("not connected", true)
             return
         }
+        if (!gooseSupported(sessionId)) {
+            onResult("project tools require Goose on this endpoint", true)
+            return
+        }
         projectToolQueue.add(
             ProjectToolCall(sessionId, tool, arguments.toString(), onResult)
         )
@@ -1200,7 +1307,11 @@ class ConnectionManager private constructor(context: Context) {
         arguments: JsonObject,
         onResult: (String, Boolean) -> Unit,
     ) {
-        val sessionId = core.activeSessionId() ?: "project"
+        val sessionId = core.activeSessionId()
+        if (sessionId == null) {
+            onResult("open a session before using project tools", true)
+            return
+        }
         projectToolCallForSession(sessionId, tool, arguments, onResult)
     }
 
@@ -1338,6 +1449,10 @@ class ConnectionManager private constructor(context: Context) {
      *  sources/update; project-memory mode uses the versioned project tool and
      *  fans the saved text out to associated chats. */
     fun saveProjectInstructions(p: ProjectInfo, content: String, onResult: (String?) -> Unit = {}) {
+        if (!projectsEnabled.value && !gooseSupported(null)) {
+            onResult("Projects require Goose on Main")
+            return
+        }
         if (projectsEnabled.value) {
             updateProjectInstructions(
                 p.id,
@@ -1384,7 +1499,10 @@ class ConnectionManager private constructor(context: Context) {
             }
     }
 
-    fun refreshProjects() { io { unstable.sourcesList("project") } }
+    fun refreshProjects() {
+        if (!gooseSupported(null)) return
+        io { unstable.sourcesList("project") }
+    }
 
     /** Start a chat already filed under [projectId].
      *
@@ -1399,6 +1517,7 @@ class ConnectionManager private constructor(context: Context) {
     @Volatile private var pendingCreateError: String? = null
 
     fun fileSession(sessionId: String, projectId: String?) {
+        if (!gooseSupported(sessionId)) return
         io {
             unstable.sessionProject(sessionId, projectId)
             core.recordProjectAssignment(sessionId, projectId)
@@ -1575,16 +1694,20 @@ class ConnectionManager private constructor(context: Context) {
      *  a local one while exposing a different tool set, so peer-sourced entries are
      *  namespaced by the owning peer. */
     fun catKey(e: ExtInfo): String =
-        if (e.fromPeer) "peer:${peerOf(currentSession.value)}:${e.configKey}" else e.configKey
+        if (e.fromPeer) "peer:${currentEndpointPeer}:${e.configKey}" else e.configKey
 
     /** Discovered full tool set for this extension, or null if not discovered yet. */
     fun catalogOf(e: ExtInfo): List<String>? = toolCatalog.value[catKey(e)]
 
     /** True when a session-scoped tool operation with this ExtInfo would be unsound: the
-     *  current session lives on a peer but the DTO is local (or vice versa). Callers must
-     *  no-op rather than push it. */
+     *  endpoint on screen lives on a peer but the DTO is local (or vice versa). Callers must
+     *  no-op rather than push it. During a peer session/new there is no session id yet, but
+     *  currentEndpointPeer still prevents a Main DTO from being used there. */
     private fun wrongNode(e: ExtInfo): Boolean =
-        (peerOf(currentSession.value) != null) != e.fromPeer
+        (currentEndpointPeer != null) != e.fromPeer
+
+    private fun wrongNodeForSession(e: ExtInfo, sessionId: String): Boolean =
+        (peerOf(sessionId) != null) != e.fromPeer
     // Per-message generation stats (tok/s, cost) for the most recently finished assistant reply.
     // Cleared when a new turn starts so stale numbers don't linger under the next streaming bubble.
     val lastMessageUsage = mutableStateOf<AcpEvent.MessageUsage?>(null)
@@ -1592,7 +1715,7 @@ class ConnectionManager private constructor(context: Context) {
     /** Fetch the extension list (agent-global). Reply lands as onExtensions.
      *  goose ≥1.42 dropped goosed's REST /config/extensions; this uses the ACP method instead. */
     fun loadExtensions() {
-        if (!live) { extensions.value = emptyList(); extensionsBusy.value = false; return }
+        if (!live || !gooseSupported(null)) { extensions.value = emptyList(); extensionsBusy.value = false; return }
         extensionsBusy.value = true
         io { unstable.listGlobalExtensions() }
     }
@@ -1625,34 +1748,48 @@ class ConnectionManager private constructor(context: Context) {
         return active.size >= 2
     }
 
-    /** Whether the full tool CATALOGUE is observable right now. It only is from inside a live
-     *  session: `discoverTools` reads it by briefly running the extension unfiltered in the
-     *  current chat. Settings edits agent-global defaults and frequently has no chat at all,
-     *  which is why its tool rows sat on "reading tool list…" forever — the discovery bailed
-     *  silently and nothing distinguished "working on it" from "cannot possibly work here". */
+    /** Whether the full tool CATALOGUE is observable right now. Chat discovery is tied to
+     *  the displayed session, never to an unrelated active Main session. Settings has a
+     *  separate Main-scope predicate because its rows edit global defaults. */
     val canDiscoverTools: Boolean
-        get() = live && core.activeSessionId() != null
+        get() = live && currentSession.value != null && gooseSupported()
+
+    val canDiscoverMainTools: Boolean
+        get() = live && currentEndpointPeer == null && mainCapabilities?.gooseSupport == true &&
+            core.activeSessionId()?.let { peerOf(it) == null } == true
 
     /** Ask the server for this session's active tools; lands as onTools. Session-bound
      *  unstable calls route to the owning peer (the core resolves `roam:<label>:` ids per connection),
      *  so this serves both main- and peer-owned sessions. */
     fun refreshTools() {
+        currentSession.value?.let(::refreshToolsForSession)
+    }
+
+    private fun refreshToolsForSession(sid: String) {
         discovering = null
         pendingCatalog = null
-        val sid = core.activeSessionId() ?: return
+        if (!gooseSupported(sid)) return
         io { unstable.listTools(sid) }
     }
 
     /** Everything the in-chat tool sheet displays, refreshed together on open. */
     fun refreshSessionSheet() {
-        refreshTools(); sessionExtensionsList(); extensionCatalog()
+        val sid = currentSession.value ?: return
+        if (!gooseSupported(sid)) return
+        refreshToolsForSession(sid)
+        sessionExtensionsListForSession(sid)
+        extensionCatalogForSession(sid)
     }
 
     /** Ask the chat's OWN server for its extension catalog. `listGlobalExtensions` asks the
      *  main connection (the settings screen's defaults), which a peer chat does not live on —
      *  that is what left the sheet listing only what the chat already had. */
     private fun extensionCatalog() {
-        val sid = core.activeSessionId() ?: return
+        currentSession.value?.let(::extensionCatalogForSession)
+    }
+
+    private fun extensionCatalogForSession(sid: String) {
+        if (!gooseSupported(sid)) return
         io { unstable.extensionCatalog(sid) }
     }
 
@@ -1667,7 +1804,11 @@ class ConnectionManager private constructor(context: Context) {
     }
 
     private fun sessionExtensionsList() {
-        val sid = core.activeSessionId() ?: return
+        currentSession.value?.let(::sessionExtensionsListForSession)
+    }
+
+    private fun sessionExtensionsListForSession(sid: String) {
+        if (!gooseSupported(sid)) return
         io { unstable.sessionExtensionsList(sid) }
     }
 
@@ -1679,24 +1820,39 @@ class ConnectionManager private constructor(context: Context) {
      *  round-trip and detaches again (commit logic in onSessionExtensions), which is what lets
      *  you read a tool list without paying its context cost. */
     fun discoverTools(ext: ExtInfo) {
+        val sid = currentSession.value ?: return
+        discoverToolsForSession(ext, sid)
+    }
+
+    /** Settings edits Main's global defaults. It may only peek through a Main session;
+     *  a displayed peer chat must never become a substitute for that endpoint. */
+    fun discoverDefaultTools(ext: ExtInfo) {
+        if (!canDiscoverMainTools) return
+        val sid = core.activeSessionId() ?: return
+        if (peerOf(sid) != null) return
+        discoverToolsForSession(ext, sid)
+    }
+
+    private fun discoverToolsForSession(ext: ExtInfo, sid: String) {
+        if (!gooseSupported(sid)) return
         // Catalogue is cached for the process lifetime, but sessionTools is NOT reliably fresh:
         // MCP extensions attach asynchronously after Ready, and the two listTools polls (0s/2.5s)
         // can both miss a slow one. Expanding a cached row used to early-return without any
         // refresh, so the sheet rendered the PREVIOUS session's tool state after a global-default
         // change -- "the session tools list isn't accurate". Refresh cheaply instead.
-        if (toolCatalog.value.containsKey(catKey(ext))) { refreshTools(); return }
-        if (wrongNode(ext)) { refreshTools(); return }
-        val sid = core.activeSessionId() ?: return
+        if (toolCatalog.value.containsKey(catKey(ext))) { refreshToolsForSession(sid); return }
+        if (wrongNodeForSession(ext, sid)) { refreshToolsForSession(sid); return }
         val unfiltered = JsonObject(ext.raw.toMutableMap().apply {
             put("available_tools", JsonArray(emptyList()))
         })
         // A remove of a never-attached extension is a server-side "not found"
         // error, so only pre-remove rows that are actually in the session.
         // Captured locally: the io{} lambda runs on a worker thread later.
-        val wasAttached = ext.configKey in sessionExtensionNames.value
+        val wasAttached = currentSession.value == sid && ext.configKey in sessionExtensionNames.value
         discoveringWasAttached = wasAttached
         discovering = ext
         io {
+            if (!gooseSupported(sid)) return@io
             if (wasAttached) unstable.sessionExtensionsRemove(sid, ext.configKey)
             unstable.sessionExtensionsAdd(sid, toExtensionDto(unfiltered).toString())
         }
@@ -1706,7 +1862,8 @@ class ConnectionManager private constructor(context: Context) {
     /** Restrict `ext` to `allowed` for THIS session only (no config.yaml write). Empty = all. */
     fun setSessionTools(ext: ExtInfo, allowed: Set<String>) {
         if (wrongNode(ext)) return
-        val sid = core.activeSessionId() ?: return
+        val sid = currentSession.value ?: return
+        if (!gooseSupported(sid)) return
         val full = catalogOf(ext).orEmpty()
         // An allowlist equal to the whole catalogue is the same as no allowlist, and storing []
         // keeps it that way if the extension later gains tools.
@@ -1731,6 +1888,7 @@ class ConnectionManager private constructor(context: Context) {
 
     /** Save `allowed` as the GLOBAL default for `ext` (config.yaml; applies to new chats). */
     fun setDefaultTools(ext: ExtInfo, allowed: Set<String>) {
+        if (!gooseSupported(null)) return
         val full = catalogOf(ext).orEmpty()
         val list = if (allowed.size >= full.size && full.isNotEmpty()) emptyList() else allowed.toList()
         val updated = JsonObject(ext.raw.toMutableMap().apply {
@@ -1742,6 +1900,7 @@ class ConnectionManager private constructor(context: Context) {
 
     /** Enable/disable an extension globally (affects new chats); the reply refreshes the list. */
     fun toggleExtension(e: ExtInfo, enabled: Boolean) {
+        if (!gooseSupported(null)) return
         extensionsBusy.value = true
         // The core's set-enabled takes the config KEY (wire param `configKey` since the
         // goose rename; the display name is rejected).
@@ -1753,7 +1912,8 @@ class ConnectionManager private constructor(context: Context) {
      *  sessionExtensionNames is updated immediately rather than waiting on a re-list. */
     fun toggleSessionExtension(e: ExtInfo, enabled: Boolean) {
         if (wrongNode(e)) return
-        val sid = core.activeSessionId() ?: return
+        val sid = currentSession.value ?: return
+        if (!gooseSupported(sid)) return
         if (enabled) {
             io { unstable.sessionExtensionsAdd(sid, toExtensionDto(e.raw).toString()) }
             sessionExtensionNames.value = sessionExtensionNames.value + e.configKey
@@ -1782,31 +1942,62 @@ class ConnectionManager private constructor(context: Context) {
     fun providerChoices(current: String): List<String> =
         providerChoices(providers.value, showAllProviders.value, current)
 
+    /** Provider choices for the chat model sheet. A peer uses its own inventory; Main's
+     *  global inventory remains available to Settings and Recipes through [providerChoices]. */
+    fun currentProviderChoices(current: String): List<String> {
+        val peer = currentEndpointPeer
+        val inventory = if (peer != null) peerProviders[peer].orEmpty() else providers.value
+        return providerChoices(inventory, showAllProviders.value, current)
+    }
+
     /** Models the server reports for a given provider — the right list for a row whose
      *  provider is not the chat provider (Vision, typically). Empty when unknown, which
      *  leaves the field as free text rather than offering another provider's models. */
     fun modelsFor(provider: String): List<String> =
         providers.value.firstOrNull { it.id == provider }?.models.orEmpty()
 
-    /** Re-ask the server for its provider inventory, asking goose to refresh each
-     *  provider's saved model list from its live API first (grouse#93). */
-    fun refreshProviders() { io { unstable.providersRefresh() } }
+    /** Re-ask Main's provider inventory, asking goose to refresh each provider's saved
+     *  model list from its live API first (grouse#93). This is deliberately not routed
+     *  through the displayed peer. */
+    fun refreshProviders() {
+        if (!gooseSupported(null)) return
+        io { unstable.providersRefresh() }
+    }
 
     /** Re-ask for the active provider's live model list without blanking what is on
-     *  screen (the reply replaces it in `onSupportedModels`). A peer-owned chat's
-     *  options come from the peer, and the live call is Main-scoped, so skip it. */
+     *  screen (the reply replaces it in `onSupportedModels`). supportedModels is a
+     *  Main-scoped API; a peer-owned chat must not trigger it with the peer's provider id. */
     fun refreshModels() {
         val provider = config.value.firstOrNull { it.id == "provider" }?.currentValue.orEmpty()
-        if (provider.isBlank() || peerOf(currentSession.value) != null) return
+        if (provider.isBlank() || currentEndpointPeer != null || !gooseSupported(null)) return
         liveModelsFetchedFor = provider
         io { unstable.supportedModels(provider) }
     }
 
     /** Opening the model sheet: refresh this provider's live models AND the provider
-     *  inventory (the sheet used to ask only for the first). Live models first so they
-     *  land before a slow all-provider inventory refresh. */
+     *  inventory. A peer gets its own inventory through the peer-addressed core API;
+     *  Main's global providers/supportedModels calls are never used as a fallback. */
     fun refreshModelSheet() {
+        if (!gooseSupported()) return
+        val peer = currentEndpointPeer
+        if (peer != null) {
+            refreshProvidersForEndpoint(peer)
+            return
+        }
+        refreshMainModelSheet()
+    }
+
+    /** Main-only model refresh for global Settings/advisor screens. */
+    fun refreshMainModelSheet() {
+        if (!gooseSupported(null)) return
         refreshModels()
+        refreshProviders()
+    }
+
+    /** Recipes are Main-global too, even when a peer chat remains on screen. The recipe
+     *  picker needs the Main provider inventory, not the peer's config provider id. */
+    fun refreshRecipeModelSheet() {
+        if (!gooseSupported(null)) return
         refreshProviders()
     }
 
@@ -1869,7 +2060,7 @@ class ConnectionManager private constructor(context: Context) {
      *  the docked app belongs to the chat it was pinned in. */
     fun pinApp(appKey: String) {
         val session = currentSession.value ?: return
-        if (appKey.isEmpty()) return
+        if (appKey.isEmpty() || !gooseSupported(session)) return
         pinnedApps[session] = appKey
         persistPins()
         ensurePinnedAppLoaded(appKey)
@@ -1883,12 +2074,16 @@ class ConnectionManager private constructor(context: Context) {
 
     /** (Re)fetch the current session's pinned template. The appKey IS "<extension>|<uri>", so
      *  this needs no transcript row; a cached copy paints immediately and this refreshes it in
-     *  the background. Peer-owned chats can't route the unstable call. */
+     *  the background. Peer-owned chats stay on the cached/plain-row path until the template
+     *  cache can be namespaced by endpoint. */
     fun ensurePinnedLoaded() { ensurePinnedAppLoaded(pinnedApps[currentSession.value].orEmpty()) }
 
     private fun ensurePinnedAppLoaded(appKey: String) {
         if (appKey.isEmpty()) return
         val session = currentSession.value ?: return
+        if (!gooseSupported(session)) return
+        // The persisted template cache is endpoint-global; do not reuse a Main
+        // template for a peer (or vice versa) while that cache shape remains.
         if (peerOf(session) != null) return
         // The read must route on the session the pin belongs to AND the core must have made
         // that session active: during a switch activeSessionId() still names the previous
@@ -1902,7 +2097,13 @@ class ConnectionManager private constructor(context: Context) {
         if (sep <= 0) return
         if (!appFetchInFlight.add(appKey)) return
         // appKey is "<extension>|<uri>" but resourcesRead takes (session, uri, extension).
-        io { unstable.resourcesRead(session, appKey.substring(sep + 1), appKey.substring(0, sep)) }
+        io {
+            if (!gooseSupported(session) || core.activeSessionId() != session) {
+                appFetchInFlight.remove(appKey)
+                return@io
+            }
+            unstable.resourcesRead(session, appKey.substring(sep + 1), appKey.substring(0, sep))
+        }
     }
 
     /** The transcript message backing a pinned appKey (its tool input + fetched template),
@@ -2117,6 +2318,7 @@ class ConnectionManager private constructor(context: Context) {
         explicitRoamOff.add(peer)
         cancelRoamWatchdog(peer)
         if (currentRoamPeer == peer) currentRoamPeer = null
+        if (newChatPendingPeer == peer) newChatPendingPeer = null
         core.roamDisconnect(peer)
         sessions.value = sessions.value.filterNot { peerOf(it.sessionId) == peer }
         if (peerOf(currentSession.value) == peer) {
@@ -2138,14 +2340,14 @@ class ConnectionManager private constructor(context: Context) {
         if (mode == null || mode.isBlank()) {
             core.roamNewSession(name)
         } else {
-            // Blank cwd: the core falls back to the connection's own working dir.
+            // Blank cwd: the core uses a working dir known on this peer only.
             core.roamNewSessionWithMode(name, "", mode)
         }
     }
 
     /** Start a fresh chat on a roam peer in a caller-chosen working dir. goose
      *  natively honors the cwd on session/new (a `serve --roam` host defaults
-     *  to $HOME otherwise); blank falls back to the config cwd. */
+     *  to $HOME otherwise); blank uses only a cwd known on this peer. */
     fun newRoamSessionIn(name: String, cwd: String) {
         if (!permitted(AgentIntent.ROAM_SESSION)) return
         beginNewRoamChat(name)
@@ -2189,6 +2391,10 @@ class ConnectionManager private constructor(context: Context) {
         resetTurnRouting(null)
         config.value = emptyList()
         publishQueue(null)
+        // There is no session id until the peer answers session/new. Refresh this
+        // peer's snapshot now; currentCapabilities must not fall back to Main while
+        // the new-chat screen is open.
+        refreshEndpointCapabilitiesForEndpoint("roam:$peer")
     }
 
     /** The configured global working dir (prefills a roam cwd prompt). */
@@ -2326,7 +2532,7 @@ class ConnectionManager private constructor(context: Context) {
     fun refreshSidebar() {
         core.listSessions()
         coreAllSessions()?.let(::publishSessions)
-        io { unstable.sourcesList("project") }
+        if (mainCapabilities?.gooseSupport == true) io { unstable.sourcesList("project") }
         // Presence for chats that are not on screen (grouse#62, tier 2): a chat running
         // on another device gets its marker from `on_active_run`, which the lists already
         // draw — the core caps the batch, throttles per chat and routes per peer.
@@ -2354,7 +2560,10 @@ class ConnectionManager private constructor(context: Context) {
 
     /** Serialize a session server-side; the reply lands in [exportData] and the UI opens the
      *  Android share sheet with it. */
-    fun exportSession(sessionId: String) { io { unstable.exportSession(sessionId) } }
+    fun exportSession(sessionId: String) {
+        if (!gooseSupported(sessionId)) return
+        io { unstable.exportSession(sessionId) }
+    }
 
     /** A chat's artifacts shelf (gh#123): files and images carried by its transcript. */
     fun artifacts(sessionId: String): List<Artifact> =
@@ -2363,7 +2572,9 @@ class ConnectionManager private constructor(context: Context) {
     /** Publish this device's UnifiedPush endpoint into the server's config (GROUSE_PUSH_ENDPOINT),
      *  so the server's senders always POST to the current token. Best-effort. */
     fun publishPushEndpoint(url: String) {
-        if (url.isNotBlank()) io { unstable.configUpsert("GROUSE_PUSH_ENDPOINT", url) }
+        // Endpoint publication is operator config on Main, never a peer chat's config.
+        if (url.isBlank() || mainCapabilities?.gooseSupport != true) return
+        io { unstable.configUpsert("GROUSE_PUSH_ENDPOINT", url) }
     }
 
     /** Answer a pending elicitation form and drop exactly that row from the queue.
@@ -2435,6 +2646,12 @@ class ConnectionManager private constructor(context: Context) {
 
     fun openSession(sessionId: String, knownKind: SessionKind? = null) {
         if (!permitted(AgentIntent.OPEN_SESSION)) return
+        // An explicit open supersedes any Roam session/new still in flight. Otherwise
+        // a later Main new-chat with currentSession=null could inherit the old peer.
+        newChatPendingPeer = null
+        // The tap chooses the endpoint whose controls the drawer/chat should use.
+        // This is a synchronous snapshot read; the open itself remains asynchronous.
+        refreshEndpointCapabilities(sessionId)
         noteApp("app: openSession $sessionId (was ${currentSession.value})")
         // Opening a chat is a user action, so it re-arms the retry schedule even out of a
         // red dot: the tap IS the "try again".
@@ -2535,6 +2752,7 @@ class ConnectionManager private constructor(context: Context) {
     private fun reloadCurrent(full: Boolean) {
         if (!permitted(AgentIntent.RELOAD)) return
         val sid = currentSession.value ?: return
+        if (capabilitiesForSession(sid)?.loadSession != true) return
         // ONE reload at a time is the CORE's rule: `refresh_session(Full)` returns
         // without clearing anything while `replaying` holds this session, so a
         // repeated hold costs one dropped intent, not a torn transcript. This used
@@ -2590,6 +2808,10 @@ class ConnectionManager private constructor(context: Context) {
         mode: String? = null,
     ) {
         if (!permitted(AgentIntent.NEW_SESSION)) return
+        val gooseOnly = kind == SessionKind.ASSISTANT || recipeId != null || projectId != null
+            || mode != null
+        if (gooseOnly && !gooseSupported(null)) return
+        newChatPendingPeer = null         // a Main new-chat supersedes a pending Roam create
         pendingOpenAssistant = false      // same as openSession: an explicit choice cancels it
         pendingAssistantRename = false
         launchQuiet = false               // a new chat is an explicit choice too
@@ -2653,6 +2875,10 @@ class ConnectionManager private constructor(context: Context) {
      *  -32602 for anything else. "Cooking" is rejected, which is surprising enough to be worth
      *  saying plainly in the dialog. */
     fun createProject(rawName: String, onResult: (String?) -> Unit) {
+        if (!gooseSupported(null)) {
+            onResult("Projects require Goose on Main")
+            return
+        }
         val name = rawName.trim()
         val bad = when {
             name.isEmpty() -> "Name can't be empty."
@@ -2691,6 +2917,10 @@ class ConnectionManager private constructor(context: Context) {
      *  be found and re-filed. Archiving them would make deleting a project destructive in a way
      *  its name does not suggest. */
     fun deleteProject(project: String, onResult: (String) -> Unit) {
+        if (!gooseSupported(null)) {
+            onResult("Projects require Goose on Main")
+            return
+        }
         val proj = projects.value.firstOrNull { it.id == project || it.name == project }
             ?: run { onResult("No such project."); return }
         val affected = sessions.value.filter { it.projectId == proj.id }
@@ -2771,7 +3001,7 @@ class ConnectionManager private constructor(context: Context) {
     /** Open the privileged assistant thread; if the session list isn't loaded yet, refresh it and
      *  open as soon as it arrives (see the Sessions handler). */
     fun openAssistant() {
-        if (!permitted(AgentIntent.OPEN_SESSION)) return
+        if (!permitted(AgentIntent.OPEN_SESSION) || !gooseSupported(null)) return
         val id = assistantSessionId()
         if (id != null) { openSession(id, knownKind = SessionKind.ASSISTANT); return }
         // No id yet: defer until a session list arrives -- but only if one can actually arrive.
@@ -2797,7 +3027,12 @@ class ConnectionManager private constructor(context: Context) {
     fun resetAssistant() {
         if (!permitted(AgentIntent.THREAD)) return
         val id = store.assistantSessionId ?: assistantSessionId()
-        if (id == null) { beginAssistantThread(); return }
+        if (id != null && !gooseSupported(id)) return
+        if (id == null) {
+            if (!gooseSupported(null)) return
+            beginAssistantThread()
+            return
+        }
         openSession(id, knownKind = SessionKind.ASSISTANT)
         pendingClearOnReady = id
     }
@@ -2842,7 +3077,7 @@ class ConnectionManager private constructor(context: Context) {
      *  id one round trip later, and waiting meant a chat that sat on "Loading…" while
      *  the panel showed a conversation nobody had opened. */
     fun openThreadChat(label: String) {
-        if (!permitted(AgentIntent.THREAD)) return
+        if (!permitted(AgentIntent.THREAD) || !gooseSupported(null)) return
         // ALWAYS through the core, even when the id is already known — this used to
         // `openSession(known)` directly on the known path, which skipped
         // `Core::open_thread` and with it the notes offer. The consequence was invisible
@@ -2871,6 +3106,7 @@ class ConnectionManager private constructor(context: Context) {
      *  auto-mode session; the CHAT half is the displayed transcript, so the area's own
      *  conversation must be bound first (the screen does that before asking). */
     fun refreshThreadTimeline(label: String) {
+        if (!gooseSupported(null)) return
         threadTimelineLabel = label
         io { core.threadTimeline(label) }
     }
@@ -2883,10 +3119,15 @@ class ConnectionManager private constructor(context: Context) {
     /** Read the sensitivity readout, or set the level first (`""` = just read). The set
      *  lands before the preview is computed, so the numbers always match the level shown. */
     fun refreshSensitivity(level: String? = null) {
+        if (!gooseSupported(null)) return
         io { core.sensitivity(level ?: "") }
     }
 
     fun refreshTasks() {
+        if (!gooseSupported(null)) {
+            tasksLoading.value = false
+            return
+        }
         tasksLoading.value = true
         io { core.tasksRefresh() }
         // A refresh that dies before `on_tasks` (no wire, evicted session) must not leave
@@ -2899,6 +3140,7 @@ class ConnectionManager private constructor(context: Context) {
      *  used to be blank until four round trips finished, and offline it never filled at
      *  all. Does not touch [tasksLoading] — the refresh owns that. */
     fun paintTasks() {
+        if (!gooseSupported(null)) return
         io { core.tasksPaint() }
     }
 
@@ -2908,7 +3150,7 @@ class ConnectionManager private constructor(context: Context) {
      *  opened with that row's context (`Core::open_issue`). The composer is not seeded; the
      *  chat already knows which item it is about. */
     fun discussItem(t: TaskItem) {
-        if (!permitted(AgentIntent.THREAD)) return
+        if (!permitted(AgentIntent.THREAD) || !gooseSupported(null)) return
         pendingDraft.value = ""
         core.openIssue(t.id)
         refreshTasks()
@@ -2920,7 +3162,7 @@ class ConnectionManager private constructor(context: Context) {
 
     /** The + box: the core creates a board item from [text] and opens its issue chat. */
     fun newIssue(text: String) {
-        if (!permitted(AgentIntent.THREAD)) return
+        if (!permitted(AgentIntent.THREAD) || !gooseSupported(null)) return
         val t = text.trim()
         if (t.isEmpty()) return
         pendingIssuePrompt = t
@@ -2928,6 +3170,7 @@ class ConnectionManager private constructor(context: Context) {
     }
 
     fun closeTask(id: String, state: String, resolution: String) {
+        if (!gooseSupported(null)) return
         io { core.taskClose(id, state, resolution) }
     }
 
@@ -2936,12 +3179,14 @@ class ConnectionManager private constructor(context: Context) {
      *  and the screen is what groups it under Snoozed. Snoozing until a time that has
      *  already passed is the way back out: the server wakes it on the next rank. */
     fun snoozeTask(id: String, until: String, reason: String) {
+        if (!gooseSupported(null)) return
         io { core.taskSnooze(id, until, reason) }
     }
 
     /** What the user did about an item: `acted` closes it, `dismissed` snoozes a week,
      *  `wrong` halves its confidence, `muted` silences it for a month. */
     fun reactTask(id: String, reaction: String) {
+        if (!gooseSupported(null)) return
         io { core.taskReact(id, reaction) }
     }
 
@@ -2951,11 +3196,13 @@ class ConnectionManager private constructor(context: Context) {
     /** The Send tap on a drafted reply, after the card's confirmation: the core checks
      *  with assistant-state, runs the one mail action and reports back. */
     fun sendPrepared(id: String, p: Prepared) {
+        if (!gooseSupported(null)) return
         runCatching { android.util.Log.i("GrouseCore", "sending the prepared reply on $id") }
         io { core.preparedSend(id, p.hash, p.sendTo, p.sendCc) }
     }
 
     fun decidePrepared(id: String, hash: String, verdict: String) {
+        if (!gooseSupported(null)) return
         io { core.preparedDecide(id, hash, verdict) }
     }
 
@@ -2963,6 +3210,7 @@ class ConnectionManager private constructor(context: Context) {
      *  the question and records WHICH option was taken. My Day refreshes when the core
      *  emits the new board. */
     fun answerDecision(id: String, option: String) {
+        if (!gooseSupported(null)) return
         io { core.decisionAnswer(id, option) }
     }
 
@@ -2970,7 +3218,7 @@ class ConnectionManager private constructor(context: Context) {
      *  the on-screen chat, so the thread has to be current first; a prompt that cannot go
      *  out yet is parked by `dispatch` and flushed on Ready, so this is safe mid-connect. */
     fun askAssistant(text: String) {
-        if (!permitted(AgentIntent.SEND)) return
+        if (!permitted(AgentIntent.SEND) || !gooseSupported(null)) return
         if (text.isBlank()) return
         val id = assistantSessionId() ?: run { openAssistant(); return }  // no thread yet: create it
         if (!onAssistant) openAssistant()
@@ -3177,6 +3425,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     /** Install the same release's stdio server on the CONNECTED Goose server. */
     fun installGrouseToolsStdio() {
+        if (!gooseSupported(null)) return
         if (!live) {
             noteApp("grouse-tools install refused: not connected")
             return
@@ -3195,14 +3444,19 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     /** Read + write server-side goose config. */
-    fun readServerConfig(vararg keys: String) { io { keys.forEach { unstable.configRead(it) } } }
+    fun readServerConfig(vararg keys: String) {
+        if (!gooseSupported(null)) return
+        io { keys.forEach { unstable.configRead(it) } }
+    }
     fun writeServerConfig(key: String, value: String) {
+        if (!gooseSupported(null)) return
         io { unstable.configUpsert(key, value) }
         serverConfig[key] = value   // optimistic
     }
 
     /** Read the app-editable global goose settings so Settings can show current values. */
     fun loadServerConfig() {
+        if (mainCapabilities?.gooseSupport != true) return
         io {
             unstable.configRead("GOOSE_CONTEXT_LIMIT")
             unstable.configRead("GOOSE_FAST_MODEL")
@@ -3216,6 +3470,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     /** Upsert a global goose setting (takes effect for NEW sessions/tasks), then re-read to confirm. */
     fun setServerConfig(key: String, value: String) {
+        if (!gooseSupported(null)) return
         // Optimistic: reflect the selection immediately so the picker shows it chosen even
         // before the async read confirms (mirrors writeServerConfig). The read below updates
         // it to the server's canonical value when it differs.
@@ -3233,6 +3488,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  pin is applied when the next review's hidden session is minted, so nothing needs a
      *  reconnect; the reads below are only confirmation. */
     fun setAdvisorModel(provider: String, model: String) {
+        if (!gooseSupported(null)) return
         advisorProvider.value = provider   // optimistic, like setServerConfig
         advisorModel.value = model
         io {
@@ -3248,6 +3504,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  no provider has, not an absent pin. The confirming reads report "" for a removed key,
      *  which is exactly the blank state. */
     fun clearAdvisorModel() {
+        if (!gooseSupported(null)) return
         advisorProvider.value = ""
         advisorModel.value = ""
         io {
@@ -3267,10 +3524,13 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** Ask ONE endpoint for its provider inventory (`_goose/unstable/providers/list`). The
      *  answer arrives as its own event ([onPeerProviders]), so no marker is needed — unlike
      *  the config reads, the reply cannot be mistaken for Main's. */
-    fun loadAdvisorProvidersFor(peer: String) {
+    fun refreshProvidersForEndpoint(peer: String) {
         if (peer.isBlank()) return
+        if (capabilitiesForEndpoint("roam:$peer")?.gooseSupport != true) return
         io { unstable.providersRefreshFor(peer) }
     }
+
+    fun loadAdvisorProvidersFor(peer: String) = refreshProvidersForEndpoint(peer)
 
     private fun onPeerProviders(peer: String, json: String) {
         if (peer.isBlank()) return
@@ -3281,6 +3541,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  calls so an offline endpoint (which answers on_error, not a value) cannot leave a
      *  reply unattributed — the keys simply never arrive and the next read re-arms it. */
     fun readAdvisorFor(peer: String) {
+        if (capabilitiesForEndpoint("roam:$peer")?.gooseSupport != true) return
         if (peer.isBlank()) return
         pendingPeerConfigRead = peer
         pendingPeerConfigKeys.clear()
@@ -3303,7 +3564,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** Pin one endpoint's advisor model. A blank field is the same DELETE "server default"
      *  is everywhere else, so clearing either half is expressible from the same Save. */
     fun setAdvisorFor(peer: String, provider: String, model: String) {
-        if (peer.isBlank()) return
+        if (peer.isBlank() || capabilitiesForEndpoint("roam:$peer")?.gooseSupport != true) return
         val row = peerConfig.getOrPut(peer) { mutableStateMapOf() }
         row[ADVISOR_PROVIDER_KEY] = provider   // optimistic, same as the global row
         row[ADVISOR_MODEL_KEY] = model
@@ -3318,7 +3579,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     /** Back to the endpoint's chat's own model — both keys deleted there, never blanked. */
     fun clearAdvisorFor(peer: String) {
-        if (peer.isBlank()) return
+        if (peer.isBlank() || capabilitiesForEndpoint("roam:$peer")?.gooseSupport != true) return
         peerConfig.getOrPut(peer) { mutableStateMapOf() }.clear()
         io {
             unstable.configRemoveFor(peer, ADVISOR_MODEL_KEY, false)
@@ -3332,6 +3593,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  read-all covers ORDINARY keys only (core contract), so re-read the secrets we know about
      *  rather than letting them disappear from the list on every refresh. */
     fun refreshGooseConfig() {
+        if (!gooseSupported(null)) return
         val secrets = knownSecretConfigKeys.toList()
         gooseConfig.clear()
         configBusy.value = true
@@ -3344,6 +3606,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** Read one key from either config.yaml or its `secrets:` section. The core echoes the
      *  answer through on_config_value; remember the secret-ness while the read is in flight. */
     fun readGooseConfigKey(key: String, isSecret: Boolean) {
+        if (!gooseSupported(null)) return
         val bare = key.trim()
         if (bare.isEmpty()) return
         configBusy.value = true
@@ -3353,6 +3616,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** Write one value, then re-read it: the read is the only confirmation that the server
      *  accepted the upsert (config/upsert itself has no reply worth displaying). */
     fun setGooseConfigValue(key: String, value: String, isSecret: Boolean) {
+        if (!gooseSupported(null)) return
         val bare = key.trim()
         if (bare.isEmpty()) return
         if (isSecret) knownSecretConfigKeys.add(bare)
@@ -3367,6 +3631,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** Delete a key, then refresh the whole mirror (a remove has no value callback of its own).
      *  The single-threaded `io` executor makes the remove land before the read-all is queued. */
     fun removeGooseConfigValue(key: String, isSecret: Boolean) {
+        if (!gooseSupported(null)) return
         val bare = key.trim()
         if (bare.isEmpty()) return
         configBusy.value = true
@@ -3462,6 +3727,9 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     private fun sendPromptBlocks(text: String, images: List<ImageBlock>, files: List<FileBlock> = emptyList(), expect: String?) {
         // Last funnel before core.sendPrompt: covers queued drains, /clear and /compact too.
         if (!permitted(AgentIntent.SEND)) return
+        val slashSession = expect ?: currentSession.value
+        if ((text.trim() == "/compact" || text.trim() == "/clear") &&
+            (slashSession == null || !gooseSupported(slashSession))) return
         noteApp("app: send expect=$expect current=${currentSession.value}")
         val blocks = mutableListOf<PromptBlock>()
         if (text.isNotBlank()) blocks.add(PromptBlock.Text(text))
@@ -3559,6 +3827,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     fun steerQueued(id: Long) {
         if (!permitted(AgentIntent.SEND)) return
         val sid = currentSession.value ?: return
+        if (!gooseSupported(sid)) return
         val run = activeRunId ?: return
         val i = pendingSends.indexOfFirst { it.id == id && it.sessionId == sid }
         if (i < 0) return
@@ -3973,6 +4242,17 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     private fun voiceAllowed(): Boolean = voicePermits(unlocked, appForeground, microphoneGranted())
 
+    /** Dictation is an unstable Goose call on the session that owns the microphone.
+     *  There is no safe Main fallback for a missing or different active session. */
+    val dictationSupported: Boolean
+        get() = dictationSession() != null
+
+    private fun dictationSession(): String? {
+        val sid = currentSession.value ?: return null
+        if (!gooseSupported(sid) || core.activeSessionId() != sid) return null
+        return sid
+    }
+
     /** Bump the spoken-audio epoch. All voice state lives on `main`; this method
      *  is called only from main-posted lambdas or direct UI callbacks. */
     private fun nextVoiceGeneration(): Long {
@@ -3985,6 +4265,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     private fun clearVoiceRequest() {
         voiceRequestId = null
+        voiceRequestSession = null
         voiceTimeout?.let { main.removeCallbacks(it) }
         voiceTimeout = null
     }
@@ -4036,6 +4317,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     fun startConversation() {
         if (voiceLoop != null) return
+        if (dictationSession() == null) {
+            voiceNotice.value = "Dictation is not available on this endpoint"
+            return
+        }
         if (!voiceAllowed()) {
             voiceNotice.value = voiceNoticeFor(if (microphoneGranted()) "gated" else "permission-denied")
             return
@@ -4064,12 +4349,19 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     /** A VAD-cut utterance: transcribe it. The text returns on `onTranscript`. */
     private fun onVoiceUtterance(wav: ByteArray) {
         if (voiceState.value == VoiceState.IDLE || !voiceAllowed()) return
+        val sid = dictationSession()
+        if (sid == null) {
+            voiceNotice.value = "Dictation is not available on this endpoint"
+            stopVoice("unsupported")
+            return
+        }
         // One pending request only. The core's callback cannot carry an id yet, so
         // a retake supersedes the older request rather than accepting its late reply.
         clearVoiceRequest()
         val request = UUID.randomUUID().toString()
         val observed = voiceGeneration
         voiceRequestId = request
+        voiceRequestSession = sid
         voiceState.value = VoiceState.TRANSCRIBING
         val b64 = android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP)
         // A wedged server must not leave the loop stuck out of listening. The
@@ -4078,13 +4370,29 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             if (!voiceRequestAccepts(voiceRequestId, request)) return@Runnable
             if (!voiceGenerationCurrent(voiceGeneration, observed)) return@Runnable
             voiceRequestId = null
+            voiceRequestSession = null
             voiceTimeout = null
             voiceNotice.value = voiceNoticeFor("timeout")
             voiceState.value = VoiceState.LISTENING
         }
         voiceTimeout = timeout
         main.postDelayed(timeout, 20_000)
-        io { unstable.dictationTranscribe(b64, "audio/wav", store.dictationProvider) }
+        io {
+            // The session can change while audio is being encoded or the intents queue
+            // is busy. Never let dictation fall through to Main in that case.
+            if (!gooseSupported(sid) || core.activeSessionId() != sid) {
+                main.post {
+                    if (voiceRequestAccepts(voiceRequestId, request) &&
+                        voiceGenerationCurrent(voiceGeneration, observed)) {
+                        clearVoiceRequest()
+                        voiceNotice.value = "Dictation is not available on this endpoint"
+                        voiceState.value = VoiceState.LISTENING
+                    }
+                }
+                return@io
+            }
+            unstable.dictationTranscribe(b64, "audio/wav", store.dictationProvider)
+        }
     }
 
     /** A dictation transcript landed: send it as a prompt, exactly as if it were typed —
@@ -4094,6 +4402,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     fun onVoiceTranscript(text: String, requestId: String? = null) {
         if (voiceState.value == VoiceState.IDLE) return   // mode was switched off mid-flight
         if (!voiceRequestAccepts(voiceRequestId, requestId)) return
+        val targetSession = voiceRequestSession
         clearVoiceRequest()
         val t = text.trim()
         if (t.isEmpty()) {
@@ -4103,7 +4412,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         }
         voiceNotice.value = null
         voiceState.value = VoiceState.LISTENING   // the mic is open while the model thinks
-        send(t)
+        sendWhenReady(t, targetSession)
     }
 
     /** The user spoke over the reply: stop the audio and abort the turn, but keep
@@ -4116,16 +4425,23 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     /** Ask goose which dictation providers are configured (backs an eventual STT picker). */
-    fun refreshDictation() { io { unstable.dictationConfig() } }
+    fun refreshDictation() {
+        val sid = dictationSession() ?: return
+        io {
+            if (gooseSupported(sid) && core.activeSessionId() == sid) unstable.dictationConfig()
+        }
+    }
 
     /** Compact the conversation history to reclaim context (goose /compact command). */
     fun compact() {
         if (!permitted(AgentIntent.SEND)) return
+        val sid = currentSession.value ?: return
+        if (!gooseSupported(sid)) return
         busy.value = true
-        compactingSessions.start(currentSession.value)
+        compactingSessions.start(sid)
         compacting.value = true   // client-initiated: don't wait for the server's own status echo
         compactionStatus.value = "Compacting…"
-        sendPromptBlocks("/compact", emptyList(), expect = currentSession.value)
+        sendPromptBlocks("/compact", emptyList(), expect = sid)
     }
 
     /** Is a live wire carrying the chat on screen? The main connection's `online` is the
@@ -4226,6 +4542,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             }
             ConnectionStatus.Disconnected -> {
                 live = false; connecting = false; online.value = false
+                capabilitiesByEndpoint.remove("")
                 replayActive.value = false
                 if (currentRoamPeer == null) endOpenWait()
                 status.value = "not connected"
@@ -4243,6 +4560,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             }
             is ConnectionStatus.Error -> {
                 live = false; connecting = false; online.value = false
+                capabilitiesByEndpoint.remove("")
                 replayActive.value = false
                 if (currentRoamPeer == null) endOpenWait()
                 status.value = friendlyConnectError(st.message)
@@ -4279,6 +4597,9 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     private fun onCoreReady() {
         live = true; connecting = false; online.value = true
+        // Ready is the main wire's handshake, even when the displayed chat belongs
+        // to a Roam peer. Snapshot the main endpoint explicitly, not the shown chat.
+        refreshEndpointCapabilitiesForEndpoint("")
         // The wire is back: the auto-reconnect loop has nothing left to do, and the dot
         // goes green. Also covers a reconnect that succeeded while our schedule was
         // still ticking.
@@ -4292,6 +4613,11 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             refreshSidebar()
             return
         }
+        // A UnifiedPush registration can win the race with the first Main handshake.
+        // Publish the stored token now that Main's capabilities are known; unsupported
+        // Main endpoints never reach this call.
+        if (mainCapabilities?.gooseSupport == true && store.pushEnabled && store.pushEndpoint.isNotBlank())
+            publishPushEndpoint(store.pushEndpoint)
         // Consume a deferred open BEFORE the active-session check: a first connect whose
         // `connectResume` failed (or a transient session that never bound) reaches Ready
         // with no active id, and returning first would drop the tap the user made while
@@ -4373,7 +4699,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             // `_meta.projectId` now — grouse#5 P0 — not a post-Ready call.)
             pendingClearOnReady?.let { target ->
                 pendingClearOnReady = null
-                if (target == sid) {
+                if (target == sid && gooseSupported(sid)) {
                     discardRepaint()
                     messages.clear()          // the replay we just took is about to be void
                     core.sendPrompt(Prompt(listOf(PromptBlock.Text("/clear"))), SendExpect(sid))
@@ -4392,9 +4718,11 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             detachedPeerExts.value = emptyList()
             sessionCatalog.value = emptyList()   // the previous chat's rows must not linger
             sessionCatalogFor.value = null
-            io { unstable.listTools(sid) }
-            main.postDelayed({ if (live && core.activeSessionId() == sid) io { unstable.listTools(sid) } }, 2500)
-            io { unstable.sessionExtensionsList(sid) }
+            if (gooseSupported(sid)) io { unstable.listTools(sid) }
+            main.postDelayed({
+                if (live && core.activeSessionId() == sid && gooseSupported(sid)) io { unstable.listTools(sid) }
+            }, 2500)
+            if (gooseSupported(sid)) io { unstable.sessionExtensionsList(sid) }
             // A pin persisted from a previous run has no transcript row to fetch its template
             // (a replay does not re-hydrate mcpApp), so fetch it here — this is the first point
             // the core has an active session id for the unstable resources/read to route on.
@@ -4404,13 +4732,13 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             refetchAppTemplates()
             core.listSessions()   // so the Assistant thread can be resolved by title
         }
-        // The global extension catalog (Tools sheet / + sheet rows) and the provider
-        // inventory (Model sheet). Asked for EVERY ready session — the core routes both to
-        // the chat on screen's owner, so a peer chat gets the peer's catalog. They used to sit
-        // inside the main-only block above, which is why a roam chat's Model sheet offered
-        // exactly one provider (2026-12-04).
-        io { unstable.listGlobalExtensions() }
-        io { unstable.providersList() }
+        // Global extension defaults and the provider inventory are Main-scoped RPCs.
+        // A peer chat's session tools/catalog are refreshed above on its own owner; do
+        // not use the peer's Goose capability as permission to call Main's globals.
+        if (gooseSupported(null)) {
+            io { unstable.listGlobalExtensions() }
+            io { unstable.providersList() }
+        }
         // A prompt typed before the chat bound (currentSession was null) has no session key.
         // Bind it to the session that just became ready so the drain below sends it instead
         // of leaving it in the queue forever.
@@ -4453,6 +4781,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             val roam = this.sessions.value.filter { ownerFromId(it.sessionId).kind == OwnerKind.PEER }
             sessions.value = list.map { it.toInfo() } + roam
         }
+        if (!gooseSupported(null)) return
         // Seed/heal through the single resolver: an id missing from the fresh list is
         // stale (the thread was replaced/archived on the server) and re-resolved.
         run {
@@ -4600,10 +4929,13 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         }
     }
 
-    /** Fetch a shared file (an `ItemKind.FILE` row) into this device's cache. */
-    fun fetchFile(file: AttachedFile) {
-        val sid = currentSession.value ?: return
-        if (file.path.isEmpty()) return
+    /** Fetch a shared file (an `ItemKind.FILE` row) into this device's cache. The
+     *  optional session id is the row's owner, not whatever chat happens to be displayed;
+     *  the artifacts dialog uses it for background rows. Goose's attachment reader is an
+     *  unstable/Grouse feature, so check that exact endpoint before starting the fetch. */
+    fun fetchFile(file: AttachedFile, sessionId: String? = null) {
+        val sid = sessionId ?: currentSession.value ?: return
+        if (file.path.isEmpty() || !gooseSupported(sid)) return
         val key = noteFileFetch(sid, file.path)
         fileDownloads[key] = FileDownload("downloading", 0, file.bytes.coerceAtLeast(0), "", "")
         core.fetchFile(sid, file.path, file.name, file.mime, file.sha256)
@@ -4611,6 +4943,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
 
     /** True while the core can still emit items older than the painted window. */
     val itemHasOlder = mutableStateOf(false)
+    /** True while the visible rows are a disk-cache paint awaiting settlement. */
+    val itemCached = mutableStateOf(false)
     /** True while a scroll-back is waiting on the core — which, past what this device
      *  has already fetched, is a round trip to the server (the core pages the wire;
      *  docs/TRANSCRIPT_MODEL.md "Windows"). Drives the row at the top of the list. */
@@ -4663,6 +4997,12 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // (a streamed chunk, a Remove) applies to the repainted list, so land it first.
         if (repaintRows != null && op !is TranscriptOp.Upsert &&
             op !is TranscriptOp.Window && op !is TranscriptOp.Reset) flushRepaint()
+        // Live rows settle the cache paint. Upserts belonging to a repaint are
+        // buffered until its Window, which carries the authoritative flag.
+        if (op is TranscriptOp.AppendText || op is TranscriptOp.AppendOutput ||
+            (op is TranscriptOp.Upsert && repaintRows == null)) {
+            itemCached.value = false
+        }
         when (op) {
             is TranscriptOp.Reset -> {
                 noteCoreEvent()
@@ -4734,6 +5074,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             }
             is TranscriptOp.Window -> {
                 flushRepaint()
+                itemCached.value = op.cached
                 // Rows on screen answer the tap's wait: the chat is showing. An empty sweep
                 // (a reload's clear) is not a paint, so it leaves the wait running.
                 if (messages.isNotEmpty()) endOpenWait()
@@ -4814,6 +5155,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  restored) when its rows landed, often seconds before this answer; snapping
      *  here yanked a reader who had already started scrolling. */
     private fun onCoreSessionOpened(sessionId: String) {
+        // Peers may report a raw id; use the displayed namespaced id when it is
+        // the chat on screen so the snapshot is filed under the right endpoint.
+        val routedSession = if (isShownSession(sessionId)) currentSession.value else sessionId
+        refreshEndpointCapabilities(routedSession)
         mirrorCoreLog()
         if (!isShownSession(sessionId)) return
         openFailed.value = null
@@ -4829,6 +5174,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
      *  on_item Upserts + a Window; there is no client-side buffer. */
     fun loadOlder(count: Int = 40) {
         if (!itemHasOlder.value || loadingOlder) return
+        val sid = currentSession.value ?: return
+        if (capabilitiesForSession(sid)?.loadSession != true) return
         setLoadingOlder(true)
         core.loadOlder(count.toUInt())
     }
@@ -4962,23 +5309,35 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     /** Fetch an MCP-App template once per key; the bubble renders as a plain tool
-     *  row until it lands. Peer-owned sessions can't route the unstable call. */
+     *  row until it lands. The read uses the displayed session's owner and is refused
+     *  unless that exact endpoint supports Goose's unstable resources API. Peer fetches
+     *  stay disabled while the persisted cache is only keyed by app key, not endpoint. */
     private fun fetchAppTemplate(appKey: String) {
         if (appKey.isEmpty() || appHtmlCache.containsKey(appKey)) return
-        if (peerOf(currentSession.value) != null) return
+        val sid = currentSession.value ?: return
+        if (!gooseSupported(sid)) return
+        if (peerOf(sid) != null) return
         val sep = appKey.indexOf('|')
         if (sep <= 0) return
         // The read must route on a session the core has actually made active:
         // resources/read returns WITHOUT a callback otherwise (unstable.rs
-        // `route` else-return), wedging the in-flight marker.
-        val sid = core.activeSessionId() ?: return
+        // `route` else-return), wedging the in-flight marker. In particular, never
+        // substitute core.activeSessionId() when it belongs to another chat/peer.
+        if (core.activeSessionId() != sid) return
         if (!appFetchInFlight.add(appKey)) return
-        io { unstable.resourcesRead(sid, appKey.substring(sep + 1), appKey.substring(0, sep)) }
+        io {
+            if (!gooseSupported(sid)) {
+                appFetchInFlight.remove(appKey)
+                return@io
+            }
+            unstable.resourcesRead(sid, appKey.substring(sep + 1), appKey.substring(0, sep))
+        }
     }
 
     /** Retry template fetches skipped because no session was active yet (a paint
      *  can land before the wire rebinds). Called once Ready settles. */
     private fun refetchAppTemplates() {
+        if (!gooseSupported(currentSession.value)) return
         messages.asSequence()
             .filter { it.role == "mcpapp" && it.appKey.isNotEmpty() && it.appHtml.isEmpty() }
             .map { it.appKey }
@@ -5126,7 +5485,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         // through). Persisting them would overwrite the sticky local defaults with
         // the peer's model/provider, and fetching "supported models" would ask
         // the LOCAL provider registry about the peer's provider id. Display only.
-        if (peerOf(currentSession.value) != null) return
+        if (currentEndpointPeer != null) return
         // Persist the true current values so re-apply on reconnect can't drift.
         config.value.forEach { if (it.currentValue.isNotBlank()) store.saveOption(it.id, it.currentValue) }
         // Re-apply persisted picks once per connection (provider first for the model cascade).
@@ -5141,8 +5500,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 }
             }
         }
-        // Models come from the SERVER, live, and are never persisted. Ask the server,
-        // show the answer, keep nothing.
+        // Models come from the SERVER, live, and are never persisted. This unstable
+        // call is Main-only; standard ACP config options above remain usable on a
+        // plain endpoint without Goose's provider inventory.
+        if (!gooseSupported(null)) return
         val provider = config.value.firstOrNull { it.id == "provider" }?.currentValue ?: ""
         val needFetch = shouldFetchModels(provider, liveModelsFetchedFor)
         if (provider != liveModelsFetchedFor || needFetch) {
@@ -5216,6 +5577,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
             st.startsWith("connecting: reconnect")) cancelRoamWatchdog(label)
         when {
             st == "ready" -> {
+                refreshEndpointCapabilitiesForEndpoint("roam:$label")
                 // A peer the app was re-dialing is back: stop the loop.
                 endRetry("roam:$label")
                 // A peer's `ready` once stood in for the open answer ("no chunks
@@ -5242,6 +5604,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 }
             }
             st == "disconnected" -> {
+                capabilitiesByEndpoint.remove("roam:$label")
+                if (newChatPendingPeer == label) newChatPendingPeer = null
                 // A CLEAN end (the core only says this when close() ran — a transport drop
                 // stays silent and re-dials), i.e. the user disconnected this peer.
                 endRetry("roam:$label")
@@ -5262,6 +5626,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 if (currentRoamPeer == null) status.value = "not connected"
             }
             st.startsWith("error") -> {
+                capabilitiesByEndpoint.remove("roam:$label")
                 // The peer's dial gave up, but the CHAT is not lost: the core owes a resume
                 // on the next successful dial, so keep it bound to this peer and let the
                 // re-dial repaint it. Handing the screen back to the main connection here
@@ -5488,7 +5853,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     private fun onSessionExtensions(sessionId: String, json: String) {
         // Only the session the UI is showing (stale replies from a switched session must
         // not clobber the current sheet).
-        if (sessionId != currentSession.value) return
+        if (sessionId != currentSession.value || !gooseSupported(sessionId)) return
         val infos = parseSessionExtensions(json, peerOf(currentSession.value) != null)
         // Key space, not display names: remove is keyed by extensionKey and the tool
         // prefix is the key, so the whole sheet matches on configKey.
@@ -5516,17 +5881,17 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 } else {
                     // It was detached before the peek — detach it again and
                     // re-pull the truth; the list is now known for free.
-                    val sid = core.activeSessionId()
+                    val sid = sessionId
                     sessionExtensionNames.value = sessionExtensionNames.value - peeked.configKey
-                    if (sid != null) io { unstable.sessionExtensionsRemove(sid, peeked.configKey) }
-                    refreshTools()
+                    if (gooseSupported(sid)) io { unstable.sessionExtensionsRemove(sid, peeked.configKey) }
+                    refreshToolsForSession(sid)
                 }
             } else if (wasAttached) {
                 // The peek removed an ATTACHED row whose add then failed (e.g.
                 // the server could not start the extension) — repair it. The
                 // catalogue stays unknown, so the arrow survives for a retry.
-                val sid = core.activeSessionId()
-                if (sid != null) io {
+                val sid = sessionId
+                if (gooseSupported(sid)) io {
                     unstable.sessionExtensionsAdd(sid, toExtensionDto(peeked.raw).toString())
                 }
             }

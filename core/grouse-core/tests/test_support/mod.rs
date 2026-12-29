@@ -4,10 +4,13 @@
 //! per test, the strict fake-goose protocol oracle, and the small macros that
 //! make a new regression a handful of lines.
 //!
-//! Only `spine.rs` includes this module. Nothing here mutates process-global
-//! state: `Core::new` is always handed the harness's own absolute cache dir.
-//! A listener addition changes `Ev`/`RecordingListener` here, not every test.
+//! Integration targets include this module. Every harness gets a private cache
+//! dir. Ordinary spine tests do not construct the independent unstable shim;
+//! that test has its own target because the shim resolves the process-global
+//! current connection. A listener addition changes `Ev`/`RecordingListener`
+//! here, not every test.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -139,10 +142,12 @@ pub(crate) enum UEv {
     Error(String, String),
 }
 
+#[allow(dead_code)] // used by the unstable_wire integration target
 struct UnstableRecorder {
     tx: Sender<UEv>,
 }
 
+#[allow(dead_code)]
 impl UnstableRecorder {
     fn new(tx: Sender<UEv>) -> Self {
         Self { tx }
@@ -194,6 +199,7 @@ impl GrouseUnstableListener for UnstableRecorder {
 }
 
 /// Wait for a shim event matching `pred`, skipping unrelated traffic.
+#[allow(dead_code)] // used by the unstable_wire integration target
 pub(crate) fn wait_for_unstable<F: Fn(&UEv) -> bool>(
     rx: &Receiver<UEv>,
     pred: F,
@@ -212,6 +218,7 @@ pub(crate) fn wait_for_unstable<F: Fn(&UEv) -> bool>(
 }
 
 /// A rich cache-seed item (the cache is the item list now).
+#[allow(dead_code)] // used by the spine integration target
 pub(crate) fn item(id: &str, kind: grouse_core::ItemKind, text: &str) -> grouse_core::Item {
     grouse_core::Item {
         created: 0,
@@ -274,13 +281,6 @@ pub(crate) fn wait_for_frames(server: &FakeServer, method: &str, count: usize, w
 
 static HARNESS_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// `spine::current_conn()` is process-global, and the unstable shim resolves it on
-/// EVERY call. Two wires connecting concurrently can therefore send an intent to
-/// the wrong fake server (which flags it as a protocol violation). Wire tests hold
-/// this for their whole lifetime — their own cache dir stays private, only the
-/// connection registry is shared.
-static WIRE_SEQUENCE: Mutex<()> = Mutex::new(());
-
 /// RAII cache directory. Removed on drop even when a test panics, so a failed
 /// wire test leaves no state behind for the next one.
 struct UniqueDir(PathBuf);
@@ -292,7 +292,6 @@ impl Drop for UniqueDir {
 }
 
 pub(crate) struct SpineHarness {
-    _wire_sequence: parking_lot::MutexGuard<'static, ()>,
     _dir: UniqueDir,
     /// Protocol-oracle findings from the fake server. Any entry fails the test
     /// at harness drop: a misspelled method/param can no longer be answered
@@ -306,6 +305,7 @@ impl SpineHarness {
         self._dir.0.join("grouse")
     }
 
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn cache_store(&self) -> grouse_core::cache::CacheStore {
         grouse_core::cache::CacheStore::new(self.cache_dir())
     }
@@ -328,6 +328,7 @@ impl SpineHarness {
     /// The unstable shim is constructed independently of `Core` (it resolves the live
     /// connection through the spine registry per call), so tests build it the same way
     /// the C ABI does, with their own recorder.
+    #[allow(dead_code)] // used by the unstable_wire integration target
     pub(crate) fn unstable(&self) -> (Arc<GrouseUnstable>, Receiver<UEv>) {
         let (tx, rx) = mpsc::channel();
         (GrouseUnstable::new(Box::new(UnstableRecorder::new(tx))), rx)
@@ -361,13 +362,11 @@ impl Drop for SpineHarness {
 }
 
 pub(crate) fn spine_harness() -> SpineHarness {
-    let wire_sequence = WIRE_SEQUENCE.lock();
     let seq = HARNESS_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("grouse-spine-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create private harness dir");
     SpineHarness {
-        _wire_sequence: wire_sequence,
         _dir: UniqueDir(dir),
         violations: Arc::new(Mutex::new(Vec::new())),
     }
@@ -393,6 +392,7 @@ pub(crate) fn server_config(port: u16) -> grouse_core::ServerConfig {
 
 /// One line to stand up a wire: recorder → Core with its own cache dir →
 /// fake server and port. Returns `(core, server, port, event_rx)`.
+#[allow(unused_macros)] // used by the spine integration target
 macro_rules! wire {
     ($h:expr) => {{
         let (ev_tx, ev_rx) = $h.listener();
@@ -401,6 +401,7 @@ macro_rules! wire {
         (core, server, port, ev_rx)
     }};
 }
+#[allow(unused_imports)] // used by the spine integration target
 pub(crate) use wire;
 
 // ---------------------------------------------------------------------------
@@ -438,6 +439,20 @@ pub(crate) struct FakeServer {
     /// observe the core sending a SECOND chat's prompt while the first turn is
     /// still in flight (per-session concurrency).
     pub(crate) hold_prompts: Arc<std::sync::atomic::AtomicBool>,
+    /// Serve only standard ACP, without Goose unstable methods or metadata.
+    pub(crate) plain_acp: Arc<std::sync::atomic::AtomicBool>,
+    /// Plain ACP with no session/list or session/load capability.
+    pub(crate) plain_acp_no_history: Arc<std::sync::atomic::AtomicBool>,
+    /// Plain ACP with session/list but without session/load.
+    pub(crate) plain_acp_no_load: Arc<std::sync::atomic::AtomicBool>,
+    /// Simulate a Goose-identity endpoint that rejects the capability probe.
+    pub(crate) goose_probe_fail: Arc<std::sync::atomic::AtomicBool>,
+    /// Change to a plain identity starting at this initialize request (1-based).
+    /// Zero disables the profile. The server also switches subsequent requests
+    /// on that connection to the standard-only oracle.
+    pub(crate) plain_after_initialize: Arc<std::sync::atomic::AtomicUsize>,
+    /// Number of initialize requests seen by this fake server.
+    pub(crate) initialize_seq: Arc<std::sync::atomic::AtomicUsize>,
     /// When set, `session/prompt` emits a run-end `session_info_update` (no
     /// activeRunId) before answering — the server's own post-turn touch that
     /// must not be mistaken for a remote change.
@@ -453,6 +468,13 @@ pub(crate) struct FakeServer {
     /// notification (e.g. a remote `session_info_update` that makes the on-disk
     /// cache stale) without a request to hang it on.
     pub(crate) push: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedSender<Value>>>>,
+    /// Per-client push channels, keyed by the `_meta.client` from `session/new`.
+    /// A test with TWO Core instances (two client ids) uses this to push a
+    /// notification to ONE of them — e.g. a remote `session_info_update` that
+    /// only client A should see — while client B stays silent. The legacy
+    /// `push` field above is overwritten by every new connection; this map is
+    /// not, so per-connection routing survives multiple simultaneous clients.
+    pub(crate) connections: Arc<Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<Value>>>>,
     /// When set, `session/prompt` on the MAIN session also emits a thinking
     /// chunk and a tool call — a turn with a run for the summarizer to label.
     pub(crate) tool_turn: Arc<std::sync::atomic::AtomicBool>,
@@ -468,6 +490,9 @@ pub(crate) struct FakeServer {
     /// `release_load` before replying — the window in which the core must
     /// ingest the replay silently (grouse#18).
     pub(crate) gate_load: Arc<std::sync::atomic::AtomicBool>,
+    /// Set when a gated replay has streamed its rows and is waiting for the
+    /// reply, so cancellation tests can synchronize without a sleep.
+    pub(crate) gate_load_started: Arc<std::sync::atomic::AtomicBool>,
     /// A synthetic conversation of this many messages, served by `session/load`
     /// with `_meta.replayTail` honoured and `_meta.replaySkipped` reported —
     /// the two things reverse loading is built on (docs/TRANSCRIPT_MODEL.md).
@@ -494,6 +519,10 @@ pub(crate) struct FakeServer {
     /// A per-turn counter so the scripted tool call gets a fresh id each turn
     /// (`tc-1`, `tc-2`, …) — a second turn must not collide with the first.
     pub(crate) tool_call_seq: Arc<std::sync::atomic::AtomicU64>,
+    /// Prompt sequence used to give each streamed turn its own message id.
+    pub(crate) prompt_seq: Arc<std::sync::atomic::AtomicU64>,
+    /// Persist each prompt as a user + agent turn in the fake server's state.
+    pub(crate) persist_prompts: Arc<std::sync::atomic::AtomicBool>,
     /// The title of the scripted tool call in a `tool_turn` (default
     /// `kagi_search_fetch`; tests that need a reviewable tool set `shell`).
     pub(crate) tool_title: Arc<Mutex<String>>,
@@ -512,6 +541,12 @@ impl FakeServer {
             secret_header: Arc::new(Mutex::new(None)),
             notify: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             hold_prompts: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            plain_acp: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            plain_acp_no_history: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            plain_acp_no_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            goose_probe_fail: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            plain_after_initialize: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            initialize_seq: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             post_turn_touch: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             drop_now: Arc::new(tokio::sync::Notify::new()),
             replay_alt_id: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -520,10 +555,12 @@ impl FakeServer {
             info_run: Arc::new(Mutex::new(None)),
             extra_list_rows: Arc::new(Mutex::new(Vec::new())),
             push: Arc::new(Mutex::new(None)),
+            connections: Arc::new(Mutex::new(HashMap::new())),
             tool_turn: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             last_prompt: Arc::new(Mutex::new(String::new())),
             fail_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             gate_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            gate_load_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             history: Arc::new(Mutex::new(0)),
             release_load: Arc::new(tokio::sync::Notify::new()),
             page_lists: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -532,6 +569,8 @@ impl FakeServer {
             fresh_session_row: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             config_absent: Arc::new(Mutex::new(Vec::new())),
             tool_call_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            prompt_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            persist_prompts: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             tool_title: Arc::new(Mutex::new("kagi_search_fetch".to_string())),
         });
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -560,6 +599,7 @@ impl FakeServer {
     }
 
     /// Make `_goose/unstable/config/read` report these keys as unset.
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn config_absent(&self, keys: &[&str]) {
         let mut absent = self.config_absent.lock();
         absent.extend(keys.iter().map(|key| key.to_string()));
@@ -574,14 +614,58 @@ impl FakeServer {
             .collect()
     }
 
+    #[allow(dead_code)] // used by the plain_acp integration target
+    pub(crate) fn set_plain_acp(&self, enabled: bool) {
+        self.plain_acp
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[allow(dead_code)] // used by the plain_acp integration target
+    pub(crate) fn set_plain_acp_no_history(&self, enabled: bool) {
+        self.plain_acp_no_history
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[allow(dead_code)] // used by the plain_acp integration target
+    pub(crate) fn set_plain_acp_no_load(&self, enabled: bool) {
+        self.plain_acp_no_load
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[allow(dead_code)] // used by the plain_acp integration target
+    pub(crate) fn set_goose_probe_fail(&self, enabled: bool) {
+        self.goose_probe_fail
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[allow(dead_code)] // used by the two_cores integration target
+    pub(crate) fn set_persist_prompts(&self, enabled: bool) {
+        self.persist_prompts
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// Close every live connection, so the core's reconnect path runs.
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn drop_connections(&self) {
         self.drop_now.notify_one();
     }
 
     /// Push a notification to the live connection, out of band.
+    #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn push_notification(&self, value: Value) {
         if let Some(tx) = self.push.lock().as_ref() {
+            let _ = tx.send(value);
+        }
+    }
+
+    /// Push a notification to the connection that created its session with the
+    /// given `_meta.client` id. Used by the two-client regression test to
+    /// simulate goose broadcasting a remote `session_info_update` to client A
+    /// only, while client B (on the same session) stays silent — the server
+    /// does not echo a client's own write back to that client.
+    #[allow(dead_code)] // used by the two_cores integration target
+    pub(crate) fn push_notification_to(&self, client_id: &str, value: Value) {
+        if let Some(tx) = self.connections.lock().get(client_id) {
             let _ = tx.send(value);
         }
     }
@@ -589,13 +673,23 @@ impl FakeServer {
 
 /// The strict method/param table. Anything else is a PROTOCOL FAILURE, not
 /// an innocuous empty reply: a misspelled method used to get `{}` and pass.
-pub(crate) fn check_request(method: &str, params: &Value) -> Result<(), String> {
+pub(crate) fn check_request(
+    method: &str,
+    params: &Value,
+    plain_acp: bool,
+) -> Result<(), String> {
     let required: &[&str] = match method {
         "initialize" => &["protocolVersion", "clientCapabilities"],
-        "session/list" => &["_meta"],
-        "session/new" => &["cwd", "mcpServers", "_meta"],
+        "session/list" => if plain_acp { &[] } else { &["_meta"] },
+        "session/new" => if plain_acp {
+            &["cwd", "mcpServers"]
+        } else {
+            &["cwd", "mcpServers", "_meta"]
+        },
         "session/load" => &["sessionId", "cwd", "mcpServers"],
         "session/prompt" => &["sessionId", "prompt"],
+        "session/cancel" => &["sessionId"],
+        "$/cancel_request" => &["requestId"],
         "session/set_config_option" => &["sessionId", "configId", "value"],
         "session/set_mode" => &["sessionId", "modeId"],
         "_goose/unstable/session/info" => &["sessionId"],
@@ -646,7 +740,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
     .expect("fake server ws handshake");
 
     let (push_tx, mut push_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
-    *server.push.lock() = Some(push_tx);
+    *server.push.lock() = Some(push_tx.clone());
     let (mut tx, mut rx) = ws.split();
     loop {
         let next = tokio::select! {
@@ -658,27 +752,125 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
             msg = rx.next() => msg,
         };
         let Some(Ok(message)) = next else { break };
-        let WsMessage::Text(text) = message else { continue };
+        let WsMessage::Text(text) = message else {
+            continue;
+        };
         let Ok(frame) = serde_json::from_str::<Value>(text.as_str()) else {
             continue;
         };
         server.frames.lock().push(frame.clone());
-        let method = frame
+        // A JSON-RPC response to a server->client request has an id but no
+        // method. Record it for the test, but never run the request oracle on it.
+        let Some(method) = frame
             .get("method")
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+            .map(str::to_string)
+        else {
+            continue;
+        };
         let id = frame.get("id").cloned();
         let params = frame.get("params").cloned().unwrap_or(Value::Null);
+        // Register this connection's push channel under the client id it
+        // announced in `session/new`, so a test can push a notification to
+        // ONE specific client (the two-client sync regression). The hidden
+        // summarizer session also sends `session/new` with `_meta.hidden`;
+        // it shares this connection's channel, which is fine — it is the
+        // same wire.
+        if method == "session/new" {
+            if let Some(client) = params.pointer("/_meta/client").and_then(Value::as_str) {
+                server
+                    .connections
+                    .lock()
+                    .insert(client.to_string(), push_tx.clone());
+            }
+        }
+        let mut plain_acp = server.plain_acp.load(std::sync::atomic::Ordering::SeqCst);
+        if method == "initialize" {
+            let sequence = server
+                .initialize_seq
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            let plain_from = server
+                .plain_after_initialize
+                .load(std::sync::atomic::Ordering::SeqCst);
+            if plain_from != 0 && sequence >= plain_from {
+                // The identity changed on this initialize. Later requests on
+                // this connection must be checked as plain ACP too.
+                plain_acp = true;
+                server
+                    .plain_acp
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
 
-        // Notifications (no id): record and never reply.
+        if plain_acp && method.starts_with("_goose/") {
+            record_violation(
+                &server.violations,
+                &method,
+                &params,
+                "plain ACP endpoint must not receive Goose RPCs",
+            );
+            if let Some(reply_id) = id.clone() {
+                let reply = json!({
+                    "jsonrpc": "2.0",
+                    "id": reply_id,
+                    "error": {"code": -32601, "message": "method not found"}
+                });
+                let _ = tx.send(WsMessage::Text(reply.to_string().into())).await;
+            }
+            continue;
+        }
+
+        // Strict oracle for requests AND notifications (session/cancel is a
+        // notification). A detached server task cannot fail the test by
+        // panicking, so the harness asserts the violation list at drop.
+        // A Goose-identified endpoint whose probe failed has negotiated the
+        // standard shape too; keep response scripting in `plain_acp`, but apply
+        // the portable parameter oracle to that downgrade as well.
+        let oracle_plain = plain_acp
+            || server
+                .goose_probe_fail
+                .load(std::sync::atomic::Ordering::SeqCst);
+        if let Err(reason) = check_request(&method, &params, oracle_plain) {
+            record_violation(&server.violations, &method, &params, &reason);
+            continue;
+        }
+        let goose_only_meta = (method == "session/list"
+            && (params.pointer("/_meta/tags").is_some()
+                || params.pointer("/_meta/types").is_some()))
+            || (method == "session/load" && params.pointer("/_meta/replayTail").is_some());
+        if oracle_plain && goose_only_meta {
+            record_violation(
+                &server.violations,
+                &method,
+                &params,
+                "plain ACP endpoint does not support Goose list tags or replayTail",
+            );
+            if let Some(reply_id) = id.clone() {
+                let reply = json!({
+                    "jsonrpc": "2.0",
+                    "id": reply_id,
+                    "error": {"code": -32601, "message": "Goose metadata not supported"}
+                });
+                let _ = tx.send(WsMessage::Text(reply.to_string().into())).await;
+            }
+            continue;
+        }
+
+        // Notifications (no id): validated above, then recorded and never replied to.
         let Some(id) = id else { continue };
 
-        // Strict oracle: record the finding and leave the request UNANSWERED.
-        // A detached server task cannot fail the test by panicking, so the
-        // harness asserts the violation list at drop.
-        if let Err(reason) = check_request(&method, &params) {
-            record_violation(&server.violations, &method, &params, &reason);
+        if method == "_goose/unstable/config/read-all"
+            && server
+                .goose_probe_fail
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32601, "message": "method not found"}
+            });
+            let _ = tx.send(WsMessage::Text(reply.to_string().into())).await;
             continue;
         }
 
@@ -690,7 +882,48 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 {
                     server.release_initialize.notified().await;
                 }
-                json!({ "protocolVersion": 1 })
+                if plain_acp {
+                    // A plain ACP server: no agent identity or goose `_meta`.
+                    // Tests can independently remove list/load capabilities.
+                    if server
+                        .plain_acp_no_history
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                    {
+                        json!({ "protocolVersion": 1 })
+                    } else {
+                        json!({
+                            "protocolVersion": 1,
+                            "agentCapabilities": {
+                                "loadSession": !server
+                                    .plain_acp_no_load
+                                    .load(std::sync::atomic::Ordering::SeqCst),
+                                "sessionCapabilities": { "list": {} }
+                            }
+                        })
+                    }
+                } else {
+                    // A goose server advertises itself by name.
+                    json!({
+                        "protocolVersion": 1,
+                        "agentInfo": { "name": "goose", "version": "1.64.0" },
+                        "agentCapabilities": {
+                            "loadSession": true,
+                            "sessionCapabilities": {
+                                "list": {}, "delete": {}, "resume": {}, "close": {}
+                            }
+                        }
+                    })
+                }
+            }
+            "session/list" if plain_acp => {
+                let mut rows = vec![json!({
+                    "sessionId": "sess-e2e",
+                    "title": "E2E Chat",
+                    "updatedAt": "2026-08-12T00:00:00.000Z",
+                    "cwd": "/tmp"
+                })];
+                rows.extend(server.extra_list_rows.lock().iter().cloned());
+                json!({ "sessions": rows })
             }
             "session/list" if server.fresh_session_row.load(std::sync::atomic::Ordering::SeqCst) => {
                 json!({
@@ -706,6 +939,9 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     }]
                 })
             }
+            "session/new" if plain_acp => {
+                json!({ "sessionId": "sess-e2e", "configOptions": [] })
+            }
             // The core's hidden summarizer session (issue #13) asks with
             // `_meta.hidden`; give it an id of its own so its turn is
             // distinguishable from a chat's.
@@ -713,7 +949,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 json!({ "sessionId": "sess-sum", "configOptions": [] })
             }
             "session/new" => {
-                if server.notify.load(std::sync::atomic::Ordering::SeqCst) {
+                if !plain_acp && server.notify.load(std::sync::atomic::Ordering::SeqCst) {
                     // session/new params carry no sessionId; the fake's reply
                     // is fixed to sess-e2e, so the notifications use that.
                     let session = "sess-e2e";
@@ -809,12 +1045,20 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     // only the trailing `_meta.replayTail` messages are replayed,
                     // and the count it withheld comes back as
                     // `_meta.replaySkipped` (verified against a live serve).
-                    let tail = params
-                        .get("_meta")
-                        .and_then(|meta| meta.get("replayTail"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as usize;
-                    let skip = history.saturating_sub(tail);
+                    let tail = if plain_acp {
+                        history
+                    } else {
+                        params
+                            .get("_meta")
+                            .and_then(|meta| meta.get("replayTail"))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize
+                    };
+                    let skip = if plain_acp {
+                        0
+                    } else {
+                        history.saturating_sub(tail)
+                    };
                     for i in skip..history {
                         let frame = json!({
                             "jsonrpc": "2.0",
@@ -836,7 +1080,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                             { "id": "provider", "name": "Provider", "currentValue": "openai" }
                         ]
                     });
-                    if skip > 0 {
+                    if skip > 0 && !plain_acp {
                         reply["_meta"] = json!({ "replaySkipped": skip });
                     }
                     reply
@@ -890,6 +1134,9 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 // so a test can assert the client saw NOTHING while the replay
                 // was being ingested (grouse#18).
                 if server.gate_load.load(std::sync::atomic::Ordering::SeqCst) {
+                    server
+                        .gate_load_started
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                     server.release_load.notified().await;
                 }
                 json!({
@@ -947,7 +1194,28 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
+                if server
+                    .persist_prompts
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    // Model the server persisting both sides of the turn before
+                    // it streams the response. Other clients can then observe a
+                    // real server-owned write instead of a test-only counter edit.
+                    *server.history.lock() += 2;
+                    *server.info_count.lock() += 2;
+                    for row in server.extra_list_rows.lock().iter_mut() {
+                        if row.get("sessionId").and_then(Value::as_str) == Some(session.as_str()) {
+                            row["_meta"]["messageCount"] = json!(*server.info_count.lock());
+                            row["updatedAt"] = json!("2026-08-12T16:00:00.000Z");
+                        }
+                    }
+                }
                 *server.last_prompt.lock() = prompt_text.clone();
+                let turn = server
+                    .prompt_seq
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    + 1;
+                let message_id = format!("m-{turn}");
                 for (tag, text, message_id) in [
                     // The reply is derived from the prompt on the wire: a
                     // misspelled `prompt` param fails the oracle above rather
@@ -955,9 +1223,9 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     (
                         "agent_message_chunk",
                         format!("{prompt_text} from fake goose"),
-                        "m-1",
+                        message_id.clone(),
                     ),
-                    ("agent_message_chunk", " and more".to_string(), "m-1"),
+                    ("agent_message_chunk", " and more".to_string(), message_id),
                 ] {
                     let frame = json!({
                         "jsonrpc": "2.0",
@@ -1033,6 +1301,8 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
             "_goose/unstable/session/info" => json!({
                 "sessionId": params.get("sessionId").cloned().unwrap_or(Value::Null),
                 "session": {
+                    "sessionId": params.get("sessionId").cloned().unwrap_or(Value::Null),
+                    "cwd": "/tmp",
                     "updatedAt": server.info_stamp.lock().clone(),
                     "_meta": {
                         "messageCount": *server.info_count.lock(),

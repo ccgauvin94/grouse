@@ -35,6 +35,7 @@ TranscriptProjection::TranscriptProjection(Manager &manager)
     , m_tailRendered(manager.m_tailRendered)
     , m_itemOldestId(manager.m_itemOldestId)
     , m_itemHasOlder(manager.m_itemHasOlder)
+    , m_itemCached(manager.m_itemCached)
     , m_olderPending(manager.m_olderPending)
     , m_loadingOlder(manager.m_loadingOlder)
     , m_pendingAttachments(manager.m_pendingAttachments)
@@ -570,9 +571,10 @@ void TranscriptProjection::applyItem(const QString &json)
         m_currentIndex = -1;
         m_tailTimer->stop();
         m_tailRendered.clear();
-        if (!m_itemOldestId.isEmpty() || m_itemHasOlder) {
+        if (!m_itemOldestId.isEmpty() || m_itemHasOlder || m_itemCached) {
             m_itemOldestId.clear();
             m_itemHasOlder = false;
+            m_itemCached = false;
             emit m_manager.itemWindowChanged();
         }
         requestMessagesUpdate();
@@ -585,6 +587,7 @@ void TranscriptProjection::applyItem(const QString &json)
         const QJsonObject w = root.value(QStringLiteral("Window")).toObject();
         const QString oldest = w.value(QStringLiteral("oldest_id")).toString();
         const bool hasOlder = w.value(QStringLiteral("has_older")).toBool();
+        const bool cached = w.value(QStringLiteral("cached")).toBool();
         if (m_loadingOlder) {
             // The core emits the older items oldest-first, then this Window: one
             // model insert for the whole batch keeps the viewport stable.
@@ -598,9 +601,10 @@ void TranscriptProjection::applyItem(const QString &json)
             emit m_manager.olderRowsPrepended(n);
             requestMessagesUpdate();
         }
-        if (oldest != m_itemOldestId || hasOlder != m_itemHasOlder) {
+        if (oldest != m_itemOldestId || hasOlder != m_itemHasOlder || cached != m_itemCached) {
             m_itemOldestId = oldest;
             m_itemHasOlder = hasOlder;
+            m_itemCached = cached;
             emit m_manager.itemWindowChanged();
         }
         // A paint that lands long after the previous one is the background fill, not
@@ -639,6 +643,10 @@ void TranscriptProjection::applyItem(const QString &json)
         if (m_painting) {
             m_paintRows << row;
             return;
+        }
+        if (m_itemCached) {
+            m_itemCached = false;
+            emit m_manager.itemWindowChanged();
         }
         if (m_loadingOlder) {
             // NOT every row that arrives during a page belongs to it. The local
@@ -682,6 +690,10 @@ void TranscriptProjection::applyItem(const QString &json)
     if (root.contains(QStringLiteral("AppendText"))) {
         // A delta belongs to rows the paint has not landed yet: land it first.
         flushPaint();
+        if (m_itemCached) {
+            m_itemCached = false;
+            emit m_manager.itemWindowChanged();
+        }
         const QJsonObject o = root.value(QStringLiteral("AppendText")).toObject();
         m_messageModel->appendText(o.value(QStringLiteral("id")).toString(),
                                    o.value(QStringLiteral("chunk")).toString());
@@ -691,6 +703,10 @@ void TranscriptProjection::applyItem(const QString &json)
     }
     if (root.contains(QStringLiteral("AppendOutput"))) {
         flushPaint();
+        if (m_itemCached) {
+            m_itemCached = false;
+            emit m_manager.itemWindowChanged();
+        }
         const QJsonObject o = root.value(QStringLiteral("AppendOutput")).toObject();
         m_messageModel->appendOutput(o.value(QStringLiteral("id")).toString(),
                                      o.value(QStringLiteral("chunk")).toString());

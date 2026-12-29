@@ -144,6 +144,8 @@ mod tests {
     use image::GenericImageView;
     use image::{DynamicImage, Rgba, RgbaImage};
 
+    // Keep fixtures just above MAX_EDGE: debug image codecs make multi-megapixel
+    // fixtures dominate the suite without adding assertion coverage.
     fn jpeg_b64(w: u32, h: u32, fill: [u8; 3]) -> String {
         let img = image::RgbImage::from_fn(w, h, |_, _| image::Rgb(fill));
         let mut out = Vec::new();
@@ -175,7 +177,7 @@ mod tests {
 
     #[test]
     fn large_jpeg_shrinks_to_edge_and_jpeg() {
-        let r = rescale("image/jpeg", &jpeg_b64(4000, 3000, [10, 20, 30]))
+        let r = rescale("image/jpeg", &jpeg_b64(2000, 1500, [10, 20, 30]))
             .unwrap()
             .expect("expected a rescale");
         assert_eq!(r.mime_type, "image/jpeg");
@@ -184,12 +186,12 @@ mod tests {
         assert_eq!(w.max(h), MAX_EDGE);
         assert!((1600, 1200) == (w, h), "expected 1600x1200, got {w}x{h}");
         // The re-encode is a genuine byte reduction on a big photo.
-        assert!(r.data.len() < jpeg_b64(4000, 3000, [10, 20, 30]).len());
+        assert!(r.data.len() < jpeg_b64(2000, 1500, [10, 20, 30]).len());
     }
 
     #[test]
     fn large_png_resizes_and_keeps_png_for_alpha() {
-        let (src, _) = png_b64(4000, 3000);
+        let (src, _) = png_b64(2000, 1500);
         let r = rescale("image/png", &src).unwrap().expect("rescale");
         assert_eq!(r.mime_type, "image/png");
         assert_eq!(
@@ -218,7 +220,7 @@ mod tests {
     /// the test that says so, instead of a claim in a comment.
     #[test]
     fn the_desktop_prompt_json_takes_the_same_policy() {
-        let big = jpeg_b64(4000, 3000, [10, 20, 30]);
+        let big = jpeg_b64(2000, 1500, [10, 20, 30]);
         let json = format!(
             r#"{{"blocks":[{{"Text":{{"text":"what is this"}}}},{{"Image":{{"mime_type":"image/jpeg","data":"{big}"}}}}]}}"#
         );
@@ -246,11 +248,11 @@ mod tests {
 
     #[test]
     fn shorter_edge_rounds_to_at_least_one_pixel() {
-        let r = rescale("image/jpeg", &jpeg_b64(20000, 3000, [10, 20, 30]))
+        let r = rescale("image/jpeg", &jpeg_b64(20000, 10, [10, 20, 30]))
             .unwrap()
             .expect("rescale");
         let decoded = image::load_from_memory(&base64_decode(&r.data).unwrap()).unwrap();
         let (w, h) = decoded.dimensions();
-        assert_eq!((w, h), (1600, 240));
+        assert_eq!((w, h), (1600, 1));
     }
 }

@@ -228,7 +228,12 @@ pub fn roam_network_changed() -> bool {
 
 /// Upper bound on one iroh dial + roam handshake. Past a healthy relay this is
 /// generous; past a dead one it is the difference between a retry and a hang.
+#[cfg(not(test))]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Keep the dead-relay unit test bounded. Integration tests compile this crate
+/// without `cfg(test)`, so that test lives in this module instead.
+#[cfg(test)]
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Dial a host from its card (endpoint id + relay URLs), complete the roam
 /// handshake, and return the authorized stream. Only succeeds once the host
@@ -273,9 +278,10 @@ pub fn roam_connect_with_secret(
         match tokio::time::timeout(CONNECT_TIMEOUT, node.connect(&card, label)).await {
             Ok(Ok(stream)) => Ok(stream),
             Ok(Err(e)) => Err(RoamError::Message(format!("connect: {e}"))),
-            Err(_) => Err(RoamError::Message(
-                "connect timed out after 30s".to_string(),
-            )),
+            Err(_) => Err(RoamError::Message(format!(
+                "connect timed out after {}s",
+                CONNECT_TIMEOUT.as_secs()
+            ))),
         }
     })?;
 
@@ -423,7 +429,13 @@ impl std::error::Error for RoamError {}
 
 #[cfg(test)]
 mod tests {
-    use super::{RoamSecret, SCRUB_CALLS, SecretBytes, identity_generate, scrub, shared_node};
+    use super::{
+        RoamSecret, SCRUB_CALLS, SecretBytes, identity_generate, roam_connect, scrub, shared_node,
+    };
+
+    // These tests share the process-global roam endpoint. Keep their identity
+    // rebinding from racing one another; other unit tests do not dial.
+    static NODE_TEST_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
     /// The >1-peer bug in one assertion: every dial must reuse ONE endpoint.
     /// Binding per dial gave each peer its own node under the SAME NodeId, and
@@ -431,6 +443,7 @@ mod tests {
     /// id it already has — so peer two silently killed peer one's relay path.
     #[test]
     fn dials_share_one_endpoint_per_identity() {
+        let _guard = NODE_TEST_LOCK.lock();
         let secret = RoamSecret::from_b64(&identity_generate()).expect("valid identity");
         let a = shared_node(&secret).expect("bind");
         let b = shared_node(&secret).expect("second dial reuses the node");
@@ -448,6 +461,30 @@ mod tests {
         assert_ne!(a.endpoint_id(), c.endpoint_id());
         // The earlier node stays alive for streams already handed out.
         assert_eq!(a.endpoint_id(), a.endpoint_id());
+    }
+
+    #[test]
+    fn connect_to_dead_relay_fails_cleanly() {
+        let _guard = NODE_TEST_LOCK.lock();
+        let secret = identity_generate();
+        let key = iroh::SecretKey::generate();
+        // A real relay URL exercises bind -> address resolution -> relay dial.
+        // The test-only timeout keeps that path from costing 30 seconds per run.
+        let card = goose_roaming::ConnectionCard::new(
+            iroh::EndpointId::from(key.public()),
+            vec!["https://127.0.0.1:9".to_string()],
+        )
+        .encode()
+        .unwrap();
+        let err = match roam_connect(&secret, &card, Some("test".into())) {
+            Err(e) => e,
+            Ok(_) => panic!("expected a dial failure"),
+        };
+        let msg = err.to_string();
+        assert!(
+            msg.contains("timed out"),
+            "expected the bounded relay dial, got: {msg}"
+        );
     }
 
     #[test]

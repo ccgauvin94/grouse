@@ -78,6 +78,19 @@ verifying TLS; the self-signed-tailnet downgrade is `accept_invalid_certs`,
 defaulting to real verification; roam byte stream). The UI supplies only
 `ServerConfig`/roam intents, never a socket.
 
+```rust
+#[uniffi::record]
+pub struct EndpointCapabilities {
+    pub goose_support: bool,
+    pub session_list: bool,
+    pub load_session: bool,
+    pub session_delete: bool,
+    pub protocol_version: u16,
+    pub agent_name: Option<String>,
+    pub agent_version: Option<String>,
+}
+```
+
 ---
 
 ## 3. Stable interface (`grouse-core`)
@@ -227,7 +240,8 @@ position is unchanged but its arity is not, so the desktop and core must bump
 `grouse_grouse_tools_enabled` and `grouse_unstable_install_grouse_tools_stdio`
 (the settings gate and connected-server install); no listener slot changed.
 The legacy single-payload slots stay in place for offset stability but are not fired.
-Slots are never inserted: a client built for an older ABI would call every
+**39** adds `grouse_capabilities(session_id)` for the read-only per-endpoint
+`EndpointCapabilities` snapshot; no listener slot changed. Slots are never inserted: a client built for an older ABI would call every
 later callback with the wrong arity, so `grouse_abi_version()` is a hard gate.
 
 **A reload invalidates; a refresh merely asks.** `RefreshMode::Quick` trusts a
@@ -324,7 +338,11 @@ a cached chat paints within milliseconds, so a spinner on every tap is a flash.
 - `transcript(): Vec<Message>` — the accumulated active-session transcript
 - `rich_transcript(): Vec<Item>` — the same transcript as rich items (§3.5)
 - `item(id): Option<Item>` — one item by id
-- `window(): TranscriptWindow` — the pagination cursor
+- `window(): TranscriptWindow` — the pagination cursor and cache-state report
+- `capabilities(session_id: String): EndpointCapabilities` — read-only negotiated
+  capabilities for the session's owning endpoint (empty id selects the main wire);
+  C ABI `grouse_capabilities(session_id)`, ABI 39. Clients use it to hide or disable
+  Goose-only and unsupported history controls without affecting basic ACP chat
 - `config(): Vec<ConfigOption>` — carries id, value, name, and the choices
   list for dropdowns (empty on the config_option_update path; the schema
   has no choices there).
@@ -390,10 +408,10 @@ pub enum TranscriptOp {
     AppendText   { id: String, chunk: String },
     AppendOutput { id: String, chunk: String },
     Remove { id: String },
-    Window { oldest_id: String, has_older: bool },
+    Window { oldest_id: String, has_older: bool, cached: bool },
 }
 
-pub struct TranscriptWindow { oldest_id: String, newest_id: String, has_older: bool }
+pub struct TranscriptWindow { oldest_id: String, newest_id: String, has_older: bool, cached: bool }
 ```
 
 Rules:
@@ -405,6 +423,10 @@ Rules:
   authoritative `Upsert` with the final text — so a client renders markdown a
   single time, never per chunk. A live tool output emits `AppendOutput`; the
   completion update emits `Upsert`.
+- **`Window` is the pagination cursor and cache-state report**: `cached` is true
+  when the visible rows came from the on-disk cache and have not yet been settled
+  by an authoritative replay or live mutation. Clients may show a small cached /
+  updating indicator; it clears on the next authoritative `Window` or live row.
 - **`Window` is the pagination cursor**: `oldest_id` is the oldest item the core
   has emitted and `has_older` says whether `load_older` can still produce more.
 - Rich items make the cache and any rebuild lossless: a chart keeps its spec, an

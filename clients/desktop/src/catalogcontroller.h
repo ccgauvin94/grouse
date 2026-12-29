@@ -109,6 +109,8 @@ public:
     void publishToolGroups();
 
 private:
+    bool gooseSupported() const;
+    bool mainGooseSupported() const;
     Manager &m_manager;
     CoreBridge *&m_bridge;
     QString &m_currentSessionId;

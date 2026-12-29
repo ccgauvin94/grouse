@@ -112,7 +112,47 @@ fn advisor_reply_from_export(reply: &Value) -> Option<String> {
     None
 }
 
+/// Hidden file hosts are scoped to the target session on a peer, not merely to
+/// the endpoint. Two peer sessions can have different cwds; sharing a host
+/// would run the second session's tool call in the first session's directory.
+pub(crate) fn file_host_key(owner: &dyn crate::session::ChatEndpoint, target: &str) -> String {
+    let endpoint = owner.label().unwrap_or_else(|| "main".to_string());
+    format!("{endpoint}:{target}")
+}
+
 impl Core {
+    /// Apply a successful working-directory rewrite to hidden-host state. The
+    /// old host may be rooted at the old cwd, so discard every file host and
+    /// its backoff entry; the next call resolves the target's new cwd.
+    pub(crate) fn on_working_dir_updated(&self, session_id: &str, cwd: &str) {
+        if session_id.starts_with(crate::session::ROAM_PREFIX) {
+            if let Some(peer) = self.peer_for_session(session_id) {
+                peer.update_session_cwd(session_id, cwd);
+            }
+        } else {
+            self.inner
+                .state
+                .lock()
+                .session_cwds
+                .insert(session_id.to_string(), cwd.to_string());
+        }
+        self.inner.file_sessions.lock().clear();
+        {
+            let mut state = self.inner.state.lock();
+            let hidden_ids: HashSet<String> = state
+                .summarizer_sessions
+                .values()
+                .map(|(hidden, _, _)| hidden.clone())
+                .collect();
+            state.summarizer_sessions.clear();
+            state.summarizer_pins.clear();
+            state.summarizer_ids.retain(|id| !hidden_ids.contains(id));
+            state
+                .hidden_backoff
+                .retain(|purpose, _| !purpose.starts_with("file:"));
+        }
+    }
+
     // -- My Day plumbing (`tasks.rs` holds the pure half) --------------------
 
     /// The hidden session the task calls run on, created on first use.
@@ -128,23 +168,43 @@ impl Core {
     /// mode is not auto — with a message that reads like a permissions problem
     /// ("app tool calls require auto mode"). A download is not part of the
     /// conversation, so it must not borrow the conversation's mode.
-    pub(crate) async fn file_wire(&self, owner: &Arc<dyn crate::session::ChatEndpoint>) -> Result<String, String> {
-        let key = owner.label().unwrap_or_default();
-        if let Some(wire) = self.inner.file_sessions.lock().get(&key).cloned() {
-            return Ok(wire);
+    pub(crate) async fn file_wire(
+        &self,
+        owner: &Arc<dyn crate::session::ChatEndpoint>,
+        target: &str,
+    ) -> Result<String, String> {
+        let key = file_host_key(owner.as_ref(), target);
+        if !owner.is_ready() || !owner.supports_goose() {
+            self.inner.file_sessions.lock().remove(&key);
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
         }
+        // Resolve the target cwd BEFORE consulting the cache. A host created
+        // for an older cwd is not reusable merely because the session id and
+        // endpoint are unchanged.
+        let cwd = if owner.label().is_some() {
+            // The target, not whichever chat happens to be active, owns this
+            // cwd. session/load/new must never inherit another chat's path.
+            owner.session_cwd(target).unwrap_or_default()
+        } else {
+            // Main sessions can have different cwds too. Resolve the target's
+            // metadata/probe without falling back to the configured directory.
+            self.resolve_cwd_for_hidden(target)
+        };
         let purpose = format!("file:{key}");
+        if cwd.is_empty() {
+            self.hidden_failed(&purpose);
+            return Err("no known working directory for this endpoint".to_string());
+        }
+        let cached = { self.inner.file_sessions.lock().get(&key).cloned() };
+        if let Some((wire, cached_cwd)) = cached {
+            if cached_cwd == cwd {
+                return Ok(wire);
+            }
+            self.inner.file_sessions.lock().remove(&key);
+        }
         if !self.hidden_ready(&purpose) {
             return Err("the file host session failed moments ago; retrying shortly".to_string());
         }
-        let cwd = self
-            .inner
-            .state
-            .lock()
-            .last_config
-            .clone()
-            .map(|c| c.cwd)
-            .unwrap_or_default();
         let reply = match crate::session::request(
             owner.as_ref(),
             "session/new",
@@ -179,7 +239,7 @@ impl Core {
         self.inner
             .file_sessions
             .lock()
-            .insert(key, wire.clone());
+            .insert(key, (wire.clone(), cwd));
         self.hidden_created(&purpose);
         Ok(wire)
     }
@@ -248,6 +308,10 @@ impl Core {
             .lock()
             .clone()
             .ok_or_else(|| "not connected".to_string())?;
+        if !conn.is_ready() || !conn.supports_goose() {
+            *self.inner.tasks_session.lock() = None;
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+        }
         if let Some(wire) = self.inner.tasks_session.lock().clone() {
             return Ok((conn, wire));
         }
@@ -307,18 +371,20 @@ impl Core {
     pub(crate) async fn attachment_call<F: Fn(&str) -> Value>(
         &self,
         owner: &Arc<dyn crate::session::ChatEndpoint>,
+        target: &str,
         build: F,
     ) -> Result<Value, String> {
         if !self.grouse_tools_wanted() {
             return Err("grouse-tools is disabled in Grouse settings".to_string());
         }
+        if !owner.is_ready() || !owner.supports_goose() {
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+        }
+        let host_key = file_host_key(owner.as_ref(), target);
         let drop_wire = || {
-            self.inner
-                .file_sessions
-                .lock()
-                .remove(&owner.label().unwrap_or_default());
+            self.inner.file_sessions.lock().remove(&host_key);
         };
-        let wire = match self.file_wire(owner).await {
+        let wire = match self.file_wire(owner, target).await {
             Ok(wire) => wire,
             Err(e) => {
                 drop_wire();
@@ -378,15 +444,17 @@ impl Core {
         let owner = self
             .owner_for(display)
             .ok_or_else(|| "no connection for that chat".to_string())?;
+        let host_key = file_host_key(owner.as_ref(), display);
+        if !owner.is_ready() || !owner.supports_goose() {
+            self.inner.file_sessions.lock().remove(&host_key);
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+        }
         // Deterministic calls run on the endpoint's hidden session, not the chat's
         // (see `file_wire`): the chat may be in approve mode, which refuses them.
-        let wire = match self.file_wire(&owner).await {
+        let wire = match self.file_wire(&owner, display).await {
             Ok(wire) => wire,
             Err(e) => {
-                self.inner
-                    .file_sessions
-                    .lock()
-                    .remove(&owner.label().unwrap_or_default());
+                self.inner.file_sessions.lock().remove(&host_key);
                 return Err(e);
             }
         };
@@ -408,10 +476,7 @@ impl Core {
             if crate::tasks::is_error(&reply) {
                 // The hidden session is the usual casualty of a server restart or
                 // an evicted session: drop it so the next tap rebuilds it.
-                self.inner
-                    .file_sessions
-                    .lock()
-                    .remove(&owner.label().unwrap_or_default());
+                self.inner.file_sessions.lock().remove(&host_key);
                 return Err(crate::tasks::content_text(&reply));
             }
             let payload = tool_json_payload(&reply)
@@ -465,6 +530,7 @@ impl Core {
     pub(crate) async fn upload_one(
         &self,
         owner: &Arc<dyn crate::session::ChatEndpoint>,
+        target: &str,
         file: Arc<dyn FileSource>,
     ) -> Result<crate::attachments::UploadedFile, String> {
         use base64::Engine as _;
@@ -484,7 +550,7 @@ impl Core {
         }
 
         let begun = self
-            .attachment_call(owner, |wire| {
+            .attachment_call(owner, target, |wire| {
                 crate::attachments::begin_params(wire, &name, &mime, size)
             })
             .await?;
@@ -505,14 +571,14 @@ impl Core {
                 ));
             }
             let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            self.attachment_call(owner, |wire| {
+            self.attachment_call(owner, target, |wire| {
                 crate::attachments::chunk_params(wire, &upload_id, offset, &data)
             })
             .await?;
         }
 
         let committed = self
-            .attachment_call(owner, |wire| {
+            .attachment_call(owner, target, |wire| {
                 crate::attachments::commit_params(wire, &upload_id)
             })
             .await?;
@@ -1527,6 +1593,20 @@ rules, cwd={cwd}",
         slot: &str,
         purpose: &str,
     ) -> Option<(String, String)> {
+        if !owner.is_ready() || !owner.supports_goose() {
+            self.inner.state.lock().summarizer_sessions.remove(slot);
+            return None;
+        }
+        let cwd = owner
+            .session_cwd(key)
+            .filter(|cwd| !cwd.is_empty())
+            .unwrap_or_else(|| {
+                if owner.label().is_none() {
+                    self.resolve_cwd_for_hidden(key)
+                } else {
+                    String::new()
+                }
+            });
         let cached = self
             .inner
             .state
@@ -1534,7 +1614,16 @@ rules, cwd={cwd}",
             .summarizer_sessions
             .get(slot)
             .cloned();
-        if let Some((hidden, wire)) = cached {
+        if let Some((hidden, _, cached_cwd)) = &cached {
+            if cached_cwd != &cwd {
+                let mut state = self.inner.state.lock();
+                state.summarizer_sessions.remove(slot);
+                state.summarizer_pins.remove(slot);
+                state.summarizer_ids.remove(hidden);
+            }
+        }
+        let cached = cached.filter(|(_, _, cached_cwd)| cached_cwd == &cwd);
+        if let Some((hidden, wire, _)) = cached {
             let Some(keys) = hidden_pin_keys(purpose) else {
                 return Some((hidden, wire));
             };
@@ -1617,16 +1706,6 @@ rules, cwd={cwd}",
         if !self.hidden_ready(purpose) {
             return None;
         }
-        let cwd = owner
-            .session_cwd(key)
-            .filter(|cwd| !cwd.is_empty())
-            .unwrap_or_else(|| {
-                if owner.label().is_none() {
-                    self.resolve_cwd(key)
-                } else {
-                    String::new()
-                }
-            });
         // `session/new` REFUSES a cwd that is not absolute, and an empty one is the
         // silent version of that failure: the mint is refused, the purpose cools off,
         // and the side channel reads as "never ran". Say so instead of sending "".
@@ -1715,7 +1794,10 @@ rules, cwd={cwd}",
             .state
             .lock()
             .summarizer_sessions
-            .insert(slot.to_string(), (hidden.clone(), wire.clone()));
+            .insert(
+                slot.to_string(),
+                (hidden.clone(), wire.clone(), cwd.clone()),
+            );
         self.hidden_created(purpose);
         // The advisor honours its OWN operator keys and never follows the chat's
         // model picker (a review is not the conversation). The label summarizer
@@ -1754,6 +1836,9 @@ rules, cwd={cwd}",
         mut runs: Vec<LabelRun>,
         ask: Option<String>,
     ) {
+        if !owner.is_ready() || !owner.supports_goose() {
+            return;
+        }
         // `labels:<endpoint>`: separate from the advisor's slot for the reason above,
         // and the same string it already used as its PURPOSE, so its cool-off and the
         // `hidden-session labels:… created` line are unchanged.
@@ -2006,6 +2091,428 @@ rules, cwd={cwd}",
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_endpoint_cannot_create_a_file_host_session() {
+        struct PlainEndpoint;
+
+        impl crate::session::ChatEndpoint for PlainEndpoint {
+            fn request(
+                &self,
+                method: &str,
+                _params: Value,
+            ) -> futures::future::BoxFuture<'static, Result<Value, crate::spine::AcpError>> {
+                panic!("plain endpoint received unexpected RPC {method}")
+            }
+
+            fn notify(
+                &self,
+                _method: &str,
+                _params: Value,
+            ) -> Result<(), crate::spine::AcpError> {
+                Ok(())
+            }
+
+            fn wire_id(&self, display: &str) -> String {
+                display.to_string()
+            }
+
+            fn accepts_prompt(&self) -> bool {
+                true
+            }
+
+            fn label(&self) -> Option<String> {
+                None
+            }
+
+            fn supports_goose(&self) -> bool {
+                false
+            }
+        }
+
+        let core = Core::new(
+            Box::new(crate::session::hub::NullListener),
+            std::env::temp_dir()
+                .join(format!("grouse-plain-hidden-test-{}", std::process::id()))
+                .to_string_lossy()
+                .to_string(),
+        );
+        let owner: Arc<dyn crate::session::ChatEndpoint> = Arc::new(PlainEndpoint);
+        let error = crate::roam::runtime()
+            .block_on(core.file_wire(&owner, "s1"))
+            .expect_err("a plain endpoint must refuse the hidden host");
+        assert!(error.contains("Goose-compatible endpoint"), "{error}");
+    }
+
+    #[test]
+    fn file_host_uses_the_target_peer_session_not_the_active_one() {
+        struct PeerEndpoint {
+            requests: parking_lot::Mutex<Vec<(String, Value)>>,
+            label: Option<String>,
+            cwds: parking_lot::Mutex<std::collections::HashMap<String, String>>,
+        }
+
+        impl crate::session::ChatEndpoint for PeerEndpoint {
+            fn request(
+                &self,
+                method: &str,
+                params: Value,
+            ) -> futures::future::BoxFuture<'static, Result<Value, crate::spine::AcpError>> {
+                self.requests.lock().push((method.to_string(), params.clone()));
+                if method == "session/new" {
+                    let id = match params.get("cwd").and_then(Value::as_str) {
+                        Some("/target") => "hidden-target",
+                        Some("/a") => "hidden-a",
+                        Some("/b") => "hidden-b",
+                        Some("/new-target") => "hidden-new",
+                        _ => "hidden-active",
+                    };
+                    return Box::pin(async move { Ok(json!({"sessionId": id})) });
+                }
+                assert_eq!(method, "session/set_mode");
+                Box::pin(async { Ok(json!({})) })
+            }
+
+            fn notify(&self, _method: &str, _params: Value) -> Result<(), crate::spine::AcpError> {
+                Ok(())
+            }
+
+            fn wire_id(&self, display: &str) -> String {
+                display.to_string()
+            }
+
+            fn accepts_prompt(&self) -> bool {
+                true
+            }
+
+            fn label(&self) -> Option<String> {
+                self.label.clone()
+            }
+
+            fn supports_goose(&self) -> bool {
+                true
+            }
+
+            fn is_ready(&self) -> bool {
+                true
+            }
+
+            fn session_cwd(&self, display: &str) -> Option<String> {
+                self.cwds.lock().get(display).cloned()
+            }
+        }
+
+        let core = Core::new(
+            Box::new(crate::session::hub::NullListener),
+            std::env::temp_dir()
+                .join(format!("grouse-target-hidden-test-{}", std::process::id()))
+                .to_string_lossy()
+                .to_string(),
+        );
+        let peer = Arc::new(PeerEndpoint {
+            requests: parking_lot::Mutex::new(Vec::new()),
+            label: Some("peer".to_string()),
+            cwds: parking_lot::Mutex::new(std::collections::HashMap::from([
+                ("roam:peer:active".to_string(), "/active".to_string()),
+                ("roam:peer:target".to_string(), "/target".to_string()),
+            ])),
+        });
+        let owner: Arc<dyn crate::session::ChatEndpoint> = peer.clone();
+        let active_key = file_host_key(owner.as_ref(), "roam:peer:active");
+        let target_key = file_host_key(owner.as_ref(), "roam:peer:target");
+        core.inner
+            .file_sessions
+            .lock()
+            .insert(
+                active_key.clone(),
+                ("hidden-active".to_string(), "/active".to_string()),
+            );
+
+        let wire = crate::roam::runtime()
+            .block_on(core.file_wire(&owner, "roam:peer:target"))
+            .expect("target host creation");
+        assert_eq!(wire, "hidden-target");
+        let new = peer
+            .requests
+            .lock()
+            .iter()
+            .find(|(method, _)| method == "session/new")
+            .expect("session/new request")
+            .1
+            .clone();
+        assert_eq!(new.get("cwd").and_then(Value::as_str), Some("/target"));
+        let hosts = core.inner.file_sessions.lock();
+        assert_eq!(
+            hosts.get(&active_key).map(|(wire, _)| wire.as_str()),
+            Some("hidden-active")
+        );
+        assert_eq!(
+            hosts.get(&target_key).map(|(wire, _)| wire.as_str()),
+            Some("hidden-target")
+        );
+        drop(hosts);
+
+        // A cwd change visible through peer metadata is enough to invalidate
+        // the cached host; no separate rewrite RPC is required.
+        peer.cwds
+            .lock()
+            .insert("roam:peer:target".to_string(), "/new-target".to_string());
+        let moved = crate::roam::runtime()
+            .block_on(core.file_wire(&owner, "roam:peer:target"))
+            .expect("host after peer cwd change");
+        assert_eq!(moved, "hidden-new");
+        let hosts = core.inner.file_sessions.lock();
+        assert_eq!(
+            hosts.get(&target_key).map(|(wire, cwd)| (wire.as_str(), cwd.as_str())),
+            Some(("hidden-new", "/new-target"))
+        );
+    }
+
+    #[test]
+    fn file_host_scopes_main_sessions_by_target_and_cwd() {
+        struct MainEndpoint {
+            requests: parking_lot::Mutex<Vec<(String, Value)>>,
+        }
+
+        impl crate::session::ChatEndpoint for MainEndpoint {
+            fn request(
+                &self,
+                method: &str,
+                params: Value,
+            ) -> futures::future::BoxFuture<'static, Result<Value, crate::spine::AcpError>> {
+                self.requests.lock().push((method.to_string(), params.clone()));
+                if method == "session/new" {
+                    let id = match params.get("cwd").and_then(Value::as_str) {
+                        Some("/a") => "hidden-a",
+                        Some("/b") => "hidden-b",
+                        _ => "hidden-wrong",
+                    };
+                    return Box::pin(async move { Ok(json!({"sessionId": id})) });
+                }
+                assert_eq!(method, "session/set_mode");
+                Box::pin(async { Ok(json!({})) })
+            }
+
+            fn notify(&self, _method: &str, _params: Value) -> Result<(), crate::spine::AcpError> {
+                Ok(())
+            }
+
+            fn wire_id(&self, display: &str) -> String {
+                display.to_string()
+            }
+
+            fn accepts_prompt(&self) -> bool {
+                true
+            }
+
+            fn label(&self) -> Option<String> {
+                None
+            }
+
+            fn supports_goose(&self) -> bool {
+                true
+            }
+
+            fn is_ready(&self) -> bool {
+                true
+            }
+        }
+
+        let core = Core::new(
+            Box::new(crate::session::hub::NullListener),
+            std::env::temp_dir()
+                .join(format!("grouse-main-target-hidden-test-{}", std::process::id()))
+                .to_string_lossy()
+                .to_string(),
+        );
+        core.inner.state.lock().last_config = Some(ServerConfig {
+            host: "main".to_string(),
+            port: 1,
+            secret_key: String::new(),
+            use_tls: false,
+            accept_invalid_certs: false,
+            ca_cert_pem: None,
+            cwd: "/configured/must-not-be-used".to_string(),
+            auto_connect: false,
+            client_id: "test".to_string(),
+            initial_recipe_id: None,
+            initial_project_id: None,
+        });
+        {
+            let mut state = core.inner.state.lock();
+            state.session_cwds.insert("main-a".to_string(), "/a".to_string());
+            state.session_cwds.insert("main-b".to_string(), "/b".to_string());
+        }
+        let endpoint = Arc::new(MainEndpoint {
+            requests: parking_lot::Mutex::new(Vec::new()),
+        });
+        let owner: Arc<dyn crate::session::ChatEndpoint> = endpoint.clone();
+
+        let a = crate::roam::runtime()
+            .block_on(core.file_wire(&owner, "main-a"))
+            .expect("first Main target host");
+        let b = crate::roam::runtime()
+            .block_on(core.file_wire(&owner, "main-b"))
+            .expect("second Main target host");
+        assert_eq!((a.as_str(), b.as_str()), ("hidden-a", "hidden-b"));
+
+        let requests = endpoint.requests.lock();
+        let cwds: Vec<&str> = requests
+            .iter()
+            .filter(|(method, _)| method == "session/new")
+            .map(|(_, params)| params.get("cwd").and_then(Value::as_str).unwrap_or_default())
+            .collect();
+        assert_eq!(cwds, vec!["/a", "/b"]);
+        drop(requests);
+        let hosts = core.inner.file_sessions.lock();
+        assert_eq!(
+            hosts.get("main:main-a").map(|(wire, _)| wire.as_str()),
+            Some("hidden-a")
+        );
+        assert_eq!(
+            hosts.get("main:main-b").map(|(wire, _)| wire.as_str()),
+            Some("hidden-b")
+        );
+        assert!(!hosts.values().any(|(wire, _)| wire == "hidden-wrong"));
+        drop(hosts);
+
+        // Moving the SAME target invalidates its old host. The next call must
+        // resolve /b and create a new host rather than reusing hidden-a.
+        core.on_working_dir_updated("main-a", "/b");
+        let moved = crate::roam::runtime()
+            .block_on(core.file_wire(&owner, "main-a"))
+            .expect("host after cwd rewrite");
+        assert_eq!(moved, "hidden-b");
+        let requests = endpoint.requests.lock();
+        let cwds: Vec<&str> = requests
+            .iter()
+            .filter(|(method, _)| method == "session/new")
+            .map(|(_, params)| params.get("cwd").and_then(Value::as_str).unwrap_or_default())
+            .collect();
+        assert_eq!(cwds, vec!["/a", "/b", "/b"]);
+        drop(requests);
+        let hosts = core.inner.file_sessions.lock();
+        assert_eq!(
+            hosts.get("main:main-a").map(|(wire, _)| wire.as_str()),
+            Some("hidden-b")
+        );
+        assert!(!hosts.values().any(|(wire, _)| wire == "hidden-a"));
+    }
+
+    #[test]
+    fn hidden_session_remints_when_target_cwd_changes() {
+        struct Endpoint {
+            requests: parking_lot::Mutex<Vec<(String, Value)>>,
+            cwd: parking_lot::Mutex<Option<String>>,
+        }
+        impl crate::session::ChatEndpoint for Endpoint {
+            fn request(
+                &self,
+                method: &str,
+                params: Value,
+            ) -> futures::future::BoxFuture<'static, Result<Value, crate::spine::AcpError>> {
+                self.requests.lock().push((method.to_string(), params.clone()));
+                if method == "session/new" {
+                    return Box::pin(async { Ok(json!({"sessionId": "wire-new"})) });
+                }
+                assert_eq!(method, "session/set_mode");
+                Box::pin(async { Ok(json!({})) })
+            }
+            fn notify(&self, _method: &str, _params: Value) -> Result<(), crate::spine::AcpError> {
+                Ok(())
+            }
+            fn wire_id(&self, display: &str) -> String {
+                display.to_string()
+            }
+            fn accepts_prompt(&self) -> bool {
+                true
+            }
+            fn label(&self) -> Option<String> {
+                None
+            }
+            fn supports_goose(&self) -> bool {
+                true
+            }
+            fn is_ready(&self) -> bool {
+                true
+            }
+            fn session_cwd(&self, _display: &str) -> Option<String> {
+                self.cwd.lock().clone()
+            }
+        }
+
+        let core = Core::new(
+            Box::new(crate::session::hub::NullListener),
+            std::env::temp_dir()
+                .join(format!("grouse-summarizer-cwd-test-{}", std::process::id()))
+                .to_string_lossy()
+                .to_string(),
+        );
+        core.inner.state.lock().summarizer_sessions.insert(
+            "slot".to_string(),
+            ("hidden-old".to_string(), "wire-old".to_string(), "/old".to_string()),
+        );
+        core.inner
+            .state
+            .lock()
+            .summarizer_ids
+            .insert("hidden-old".to_string());
+        let endpoint = Arc::new(Endpoint {
+            requests: parking_lot::Mutex::new(Vec::new()),
+            cwd: parking_lot::Mutex::new(Some("/new".to_string())),
+        });
+        let owner: Arc<dyn crate::session::ChatEndpoint> = endpoint.clone();
+
+        let (hidden, wire) = crate::roam::runtime()
+            .block_on(core.hidden_session(&owner, "key", "slot", "other"))
+            .expect("remint at new cwd");
+        assert_eq!((hidden.as_str(), wire.as_str()), ("wire-new", "wire-new"));
+        let requests = endpoint.requests.lock();
+        let new = requests
+            .iter()
+            .find(|(method, _)| method == "session/new")
+            .expect("session/new after cwd change")
+            .1
+            .clone();
+        assert_eq!(new.get("cwd").and_then(Value::as_str), Some("/new"));
+        drop(requests);
+        let state = core.inner.state.lock();
+        assert!(!state.summarizer_ids.contains("hidden-old"));
+        assert_eq!(
+            state.summarizer_sessions.get("slot").map(|(hidden, _, cwd)| (hidden.as_str(), cwd.as_str())),
+            Some(("wire-new", "/new"))
+        );
+        drop(state);
+
+        // An unknown Main session must not inherit last_config.cwd either.
+        *endpoint.cwd.lock() = None;
+        core.inner.state.lock().last_config = Some(ServerConfig {
+            host: "main".to_string(),
+            port: 1,
+            secret_key: String::new(),
+            use_tls: false,
+            accept_invalid_certs: false,
+            ca_cert_pem: None,
+            cwd: "/configured/wrong".to_string(),
+            auto_connect: false,
+            client_id: "test".to_string(),
+            initial_recipe_id: None,
+            initial_project_id: None,
+        });
+        let refused = crate::roam::runtime().block_on(
+            core.hidden_session(&owner, "unknown-key", "unknown-slot", "other"),
+        );
+        assert!(refused.is_none());
+        let requests = endpoint.requests.lock();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|(method, _)| method == "session/new")
+                .count(),
+            1,
+            "an unknown cwd must not mint in the configured directory"
+        );
+    }
 
     #[test]
     fn only_the_model_pinned_purposes_have_pin_keys() {

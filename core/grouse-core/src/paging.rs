@@ -163,9 +163,23 @@ impl Core {
             self.settle(key, reason);
             return false;
         };
+        if !owner.supports_goose() || !owner.supports_load_session() {
+            // Goose's replaySkipped cursor is what makes tail paging safe.
+            // Without it, do not invent a backlog or issue a tail page.
+            drop(load);
+            self.end_page(key, token);
+            self.settle(key, reason);
+            return false;
+        }
         let cwd = owner
             .session_cwd(key)
             .unwrap_or_else(|| self.resolve_cwd(key));
+        if cwd.is_empty() && key.starts_with(crate::session::ROAM_PREFIX) {
+            drop(load);
+            self.end_page(key, token);
+            self.settle(key, reason);
+            return false;
+        }
         let scratch = Arc::new(TranscriptStore::new(Box::new(crate::session::NullListener)));
         scratch.set_session(key);
         self.inner.hub.set_page_target(key, Some(scratch.clone()));

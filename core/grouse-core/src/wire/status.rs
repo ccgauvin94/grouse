@@ -84,7 +84,7 @@ impl Conn {
     pub(crate) fn drop_permission_owners(&self) {
         let ids: Vec<String> = self.inner.permission_ids.lock().iter().cloned().collect();
         for id in ids {
-            unregister_permission_answer_owned(&id, "main");
+            unregister_permission_answer_owned(&id, "main", self.inner.host.owner_id());
         }
         self.inner.permission_ids.lock().clear();
         self.inner.permission.lock().clear();
@@ -103,6 +103,18 @@ impl Conn {
     /// Version of the project instructions applied to this session, if known.
     pub(crate) fn project_instruction_version(&self) -> Option<u64> {
         *self.inner.project_instruction_version.lock()
+    }
+
+    /// Capabilities negotiated with this connection's server, if known.
+    pub(crate) fn server_capabilities(&self) -> Option<crate::session::ServerCapabilities> {
+        self.inner.server_capabilities.lock().clone()
+    }
+
+    /// Whether this wire negotiated the Goose `_goose/unstable/*` surface.
+    pub(crate) fn supports_goose(&self) -> bool {
+        self.server_capabilities()
+            .map(|caps| caps.supports_goose())
+            .unwrap_or(false)
     }
 
     /// Bind the chat-event gate to `session_id` NOW rather than when the load
@@ -147,6 +159,16 @@ impl Conn {
 
     pub(crate) fn projects(&self) -> bool {
         self.inner.projects.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn mark_plain_relist(&self) {
+        if !self.supports_goose() {
+            self.inner.plain_relist.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn take_plain_relist(&self) -> bool {
+        self.inner.plain_relist.swap(false, Ordering::SeqCst)
     }
 
     pub(crate) fn set_suppress_replay(&self, suppress: bool) {

@@ -49,6 +49,10 @@ impl ChatEndpoint for FakeEndpoint {
     fn label(&self) -> Option<String> {
         self.label.clone()
     }
+
+    fn supports_goose(&self) -> bool {
+        true
+    }
 }
 
 fn ok() -> Value {

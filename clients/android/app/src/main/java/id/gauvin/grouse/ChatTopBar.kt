@@ -150,6 +150,7 @@ internal fun ChatTopBar(
     val link = ui.link
     val roamPeer = ui.roamPeer
     val debugTools = ui.debugTools
+    val compactAvailable = cm.currentSession.value?.let { cm.gooseSupported(it) } == true
     val briefingHealthy = ui.briefing.healthy
     val briefingLate = ui.briefing.late
     Column {
@@ -328,11 +329,14 @@ internal fun ChatTopBar(
                 // tasks at the head, then the session actions that used to be reachable
                 // only by long-pressing this chat's row in the drawer. The roam chip that
                 // used to sit here is a subtitle under the chat's name now.
-                IconButton(onClick = { onShowChatMenu() }) {
-                    Icon(
-                        Icons.Filled.MoreVert,
-                        contentDescription = stringResource(R.string.chat_menu),
-                    )
+                val sessionId = cm.currentSession.value
+                if (sessionId != null && cm.hasSessionActions(sessionId)) {
+                    IconButton(onClick = { onShowChatMenu() }) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.chat_menu),
+                        )
+                    }
                 }
             }
         )
@@ -402,7 +406,7 @@ internal fun ChatTopBar(
                                                 color = if (pct >= 90) MaterialTheme.colorScheme.error
                                                         else MaterialTheme.colorScheme.outline)
                                         }
-                                        TextButton(onClick = { cm.compact() },
+                                        if (compactAvailable) TextButton(onClick = { cm.compact() },
                                             enabled = !cm.compacting.value) {
                                             Text(stringResource(R.string.compact))
                                         }

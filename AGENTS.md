@@ -379,7 +379,7 @@ cargo build --manifest-path core/Cargo.toml
 cargo test  --manifest-path core/Cargo.toml
 
 # Lint gate (CI enforces it with -D warnings)
-cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path core/Cargo.toml --all-targets --no-deps -- -D warnings
 ```
 
 ### Justfile recipes (top-level entrypoints)
@@ -691,10 +691,13 @@ change before tagging.
 - Location: inline `#[cfg(test)] mod tests` in library sources
   (`grouse-core/src/{cache,notify,roam,speak,transcript,transport,unstable}.rs`;
   `grouse-roam-core/src/lib.rs`) plus integration dirs:
-  - `core/grouse-core/tests/spine.rs` — end-to-end against an in-process
-    **scripted WebSocket server** (`FakeServer`, its own tokio runtime thread,
-    std `mpsc` for frames). It records every frame including the `X-Secret-Key`;
-    it is the only wire-level protocol test in the repo.
+  - `core/grouse-core/tests/spine.rs` — ordinary end-to-end tests against an
+    in-process **scripted WebSocket server** (`FakeServer`, its own tokio runtime
+    thread, std `mpsc` for frames). It records every frame including the
+    `X-Secret-Key`. These tests run concurrently.
+  - `core/grouse-core/tests/unstable_wire.rs` — the independent unstable-shim
+    wire test, in a separate integration target so its process-global connection
+    registry cannot race the ordinary spine tests.
   - `core/grouse-roam-core/tests/core.rs` (identity/card units) and
     `tests/e2e.rs` — **`#[ignore = "requires a live serve --roam host and
     relay"]`**; run with `cargo test --test e2e -- --ignored --nocapture`.

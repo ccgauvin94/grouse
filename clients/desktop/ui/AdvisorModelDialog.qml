@@ -33,6 +33,26 @@ Controls.Dialog {
     /// so an offline endpoint cannot be read or written — say so instead of offering
     /// a Save that would silently do nothing (Android's sheet does the same).
     property bool endpointConnected: true
+
+    // The main picker is main-wire-only. A Roam chat must not make its peer's
+    // capabilities look like the main endpoint's; if the main wire is not the
+    // current one, do not probe it from this sheet. For a peer, only a known
+    // current peer can be ruled out in QML; unknown peers keep the C++ guard.
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: dialog.peer.length === 0
+            && !roamSessionActive && gooseSupported
+    readonly property bool peerUnsupported: {
+        if (dialog.peer.length === 0) return !dialog.mainGooseSupported
+        const prefix = "roam:" + dialog.peer + ":"
+        return dialog.roamSessionActive && Mgr.currentSessionId.indexOf(prefix) === 0
+                && !dialog.gooseSupported
+    }
+    readonly property bool endpointSupported: dialog.peer.length === 0
+            ? dialog.mainGooseSupported : !dialog.peerUnsupported
+
     /// This endpoint's provider inventory: [{id, name, configured, hasCredentials,
     /// models:[...]}]. Filled by the host (Mgr.providerInventory or a peer answer).
     property var inventory: []
@@ -58,6 +78,11 @@ Controls.Dialog {
     property string typedModel: ""
 
     function refreshPin() {
+        if (!dialog.endpointSupported) {
+            dialog.pinProvider = ""
+            dialog.pinModel = ""
+            return
+        }
         if (dialog.peer.length > 0) {
             dialog.pinProvider = Mgr.peerConfigValue(dialog.peer, dialog.providerKey);
             dialog.pinModel = Mgr.peerConfigValue(dialog.peer, dialog.modelKey);
@@ -79,6 +104,7 @@ Controls.Dialog {
     }
 
     function refreshInventory() {
+        if (!dialog.endpointSupported) return
         if (dialog.peer.length > 0) {
             if (dialog.endpointConnected)
                 Mgr.refreshPeerProviders(dialog.peer);
@@ -123,6 +149,7 @@ Controls.Dialog {
         return (dialog.pinProvider.length > 0 ? dialog.pinProvider + " · " : "") + dialog.pinModel;
     }
     function save(provider, model) {
+        if (!dialog.endpointSupported) return
         if (dialog.peer.length > 0) {
             if (model.length === 0) Mgr.removePeerConfig(dialog.peer, dialog.modelKey, false);
             else Mgr.setPeerConfig(dialog.peer, dialog.modelKey, model, false);
@@ -146,6 +173,10 @@ Controls.Dialog {
     }
 
     onOpened: {
+        if (!dialog.endpointSupported) {
+            dialog.close();
+            return;
+        }
         dialog.chosen = "";
         dialog.typed = false;
         dialog.refreshPin();

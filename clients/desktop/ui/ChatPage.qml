@@ -12,6 +12,8 @@ Kirigami.Page {
     /// page, in the band between the header and the composer, so those two bars can run the
     /// chat's full width: they are about the conversation, not about a column of it.
     property bool sidePanelOpen: false
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
 
     /// The core's dial-time card pins, refreshed when the manager dialog OPENS —
     /// never as a binding on an invokable (QML evaluates that once, at startup).
@@ -272,7 +274,9 @@ Kirigami.Page {
     // and recipe editor apply one rule (see filterConfiguredProviders).
     function rebuildSelectors() {
         const p = page.findOption("provider")
-        providerChoices = Mgr.filterConfiguredProviders(p ? p.choices : [], p ? p.currentValue : "")
+        providerChoices = page.gooseSupported
+            ? Mgr.filterConfiguredProviders(p ? p.choices : [], p ? p.currentValue : "")
+            : (p ? p.choices : [])
         providerIndex = page.indexOf(providerChoices, p ? p.currentValue : "")
         const m = page.findOption("model")
         modelChoices = m ? m.choices : []
@@ -476,9 +480,16 @@ Kirigami.Page {
     // paste instead of being swallowed.
     function addPendingFiles(files) {
         const added = []
-        for (let i = 0; i < files.length; i++)
-            if (page.pendingFiles.indexOf(files[i]) < 0)
-                added.push(files[i])
+        for (let i = 0; i < files.length; i++) {
+            const path = files[i]
+            // Plain ACP still has image blocks, but non-image uploads and the
+            // Goose attachment picker are not portable. Keep text paste and
+            // already-present standard ACP images usable.
+            if (!page.gooseSupported && !page.isImageFile(path))
+                continue
+            if (page.pendingFiles.indexOf(path) < 0)
+                added.push(path)
+        }
         if (added.length === 0)
             return false
         page.pendingFiles = page.pendingFiles.concat(added)
@@ -506,7 +517,7 @@ Kirigami.Page {
     // validates against — so it is only offered while this chat's turn runs.
     // Steering carries text only, so a queued message with an attachment can
     // never be promoted; it keeps waiting instead.
-    readonly property bool canSteer: Mgr.prompting && Mgr.activeRunId.length > 0
+    readonly property bool canSteer: page.gooseSupported && Mgr.prompting && Mgr.activeRunId.length > 0
     // Queued-card ids that have already been shown, so a republish of the queue does not
     // replay the slide for cards that are already on screen (see the repeater delegate).
     property var queuedSeen: ({})
@@ -850,6 +861,9 @@ Kirigami.Page {
         return page.inlineImageExts.indexOf(ext) >= 0
     }
     function downloadFile(row, path, name, mime, sha) {
+        // ItemKind::File references use grouse-tools' fetch RPC. ACP image
+        // blocks are rendered separately from model.images and are untouched.
+        if (!page.gooseSupported) return
         const owner = Mgr.currentSessionId
         // Capture the owner at the TAP: a switch mid-download must not re-key the
         // card, and the event the core sends carries this same display id.
@@ -958,7 +972,7 @@ Kirigami.Page {
         // transcript is this thread's rows, and they may have moved since My Day
         // was last opened (a briefing ran, work was handed over).
         function onCurrentThreadLabelChanged() {
-            if (Mgr.currentThreadLabel.length > 0)
+            if (page.gooseSupported && Mgr.currentThreadLabel.length > 0)
                 Mgr.refreshTasks()
         }
     }
@@ -1231,6 +1245,12 @@ Kirigami.Page {
 // (the duplicate status under the chat title is gone; see the composer strip)
                 }
 
+                Controls.Label {
+                    visible: Mgr.itemCached
+                    text: qsTr("Cached copy · updating…")
+                    elide: Text.ElideRight
+                }
+
                 // Re-fetch the conversation from the server. A turn that dropped
                 // mid-stream can leave the local transcript partial, and there is
                 // otherwise no way to force it to catch up (the core suppresses a
@@ -1246,7 +1266,12 @@ Kirigami.Page {
                 // paths; the escape hatch is now the obvious gesture.
                 Controls.Button {
                     id: reloadPill
+                    // session/load is ACP-standard but optional: a plain ACP
+                    // endpoint may not advertise it (L0 portable foundation),
+                    // so the reload escape hatch hides instead of failing.
                     visible: Mgr.currentSessionId.length > 0
+                            && (Mgr.endpointCapabilities === undefined
+                                || Mgr.endpointCapabilities.load_session === true)
                     icon.name: "view-refresh"
                     text: qsTr("Reload")
                     ToolTip.visible: hovered
@@ -1297,7 +1322,7 @@ Kirigami.Page {
                     // This chat's OWN wire, not the main socket: a peer-owned chat rides
                     // its roam connection, and `Mgr.online` hid the tools panel there
                     // even though the peer serves it.
-                    visible: Mgr.wireUpForCurrentChat
+                    visible: Mgr.wireUpForCurrentChat && page.gooseSupported
                     text: Mgr.tools.length === 0 ? qsTr("Tools") : qsTr("Tools") + " " + Mgr.tools.length
                     icon.name: "settings-configure"
                     ToolTip.visible: hovered
@@ -1307,7 +1332,7 @@ Kirigami.Page {
 
                 Controls.Button {
                     id: artifactsPill
-                    visible: Mgr.wireUpForCurrentChat
+                    visible: Mgr.wireUpForCurrentChat && page.gooseSupported
                     text: qsTr("Files")
                     icon.name: "folder"
                     ToolTip.visible: hovered
@@ -1435,7 +1460,7 @@ Kirigami.Page {
                 AssistantBoard {
                     Layout.fillWidth: true
                     Layout.topMargin: Kirigami.Units.smallSpacing
-                    visible: Mgr.onAssistant
+                    visible: Mgr.onAssistant && page.gooseSupported
                 }
 
                 // A thread chat's rows, above its own conversation: what the area holds, so
@@ -1454,7 +1479,7 @@ Kirigami.Page {
                     Layout.fillWidth: true
                     Layout.topMargin: Kirigami.Units.smallSpacing
                     Layout.preferredHeight: visible ? panelCol.implicitHeight + Theme.spacing.s2 : 0
-                    visible: label.length > 0 && (items.length + tasks.length) > 0
+                    visible: page.gooseSupported && label.length > 0 && (items.length + tasks.length) > 0
                     radius: Theme.radius.md
                     color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
                                    Kirigami.Theme.textColor.b, 0.05)
@@ -3333,6 +3358,7 @@ id: attachRow
                                             font.pixelSize: Math.max(11, Math.round(Kirigami.Theme.defaultFont.pixelSize * 0.85))
                                         }
                                         Controls.Button {
+                                            visible: page.gooseSupported
                                             text: qsTr("Steer")
                                             icon.name: "media-playback-start"
                                             display: Controls.AbstractButton.TextBesideIcon
@@ -3439,7 +3465,7 @@ id: attachRow
 
                     Controls.Button {
                         id: attachButton
-                        visible: Mgr.features && Mgr.grouseTools && Mgr.wireUpForCurrentChat
+                        visible: Mgr.features && Mgr.grouseTools && Mgr.wireUpForCurrentChat && page.gooseSupported
                         // Boxed (bordered) but snug: the 4px side paddings match the
                         // mode pill's, so the drawn box is ~24px on a 16px glyph.
                         Layout.preferredWidth: implicitWidth
@@ -3453,7 +3479,8 @@ id: attachRow
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Attach files")
                     // Native KDE file picker (any file type) via the Manager.
-                    onClicked: page.addPendingFiles(Mgr.pickAttachmentFiles())
+                    onClicked: if (page.gooseSupported)
+                        page.addPendingFiles(Mgr.pickAttachmentFiles())
                 }
 
                 Controls.TextArea {
@@ -3516,7 +3543,8 @@ Keys.onPressed: (event) => {
                         // Anything else falls through to its normal text paste, so only accept
                         // when something was actually attached.
                         if (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier)) {
-                            if (page.addPendingFiles(Mgr.clipboardAttachmentFiles()))
+                            if (page.gooseSupported
+                                    && page.addPendingFiles(Mgr.clipboardAttachmentFiles()))
                                 event.accepted = true
                         }
                     }
@@ -3926,7 +3954,14 @@ Controls.Label {
 
     function send() {
         const t = chatInput.text
-        const files = page.pendingFiles
+        const files = []
+        for (let i = 0; i < page.pendingFiles.length; i++) {
+            const path = page.pendingFiles[i]
+            // Non-image uploads are Goose-only. Image blocks and text-only
+            // prompts remain ordinary ACP, even after a capability change.
+            if (page.gooseSupported || page.isImageFile(path))
+                files.push(path)
+        }
         if (t.trim().length === 0 && files.length === 0) return
         // Sending images to a model that does not take them HANGS the session (LocalAI
         // without an mmproj), so ask first — but only once per model: a remembered yes

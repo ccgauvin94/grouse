@@ -228,6 +228,18 @@ impl Core {
             self.flush_pending();
             // A review whose reply was stranded by the dead wire can be resynced now.
             self.retry_pending_advisor_reviews();
+            // A successful plain-ACP load has no session/info probe to refresh
+            // the cache token. Relist once so the next cache save uses the
+            // server's current list metadata rather than the pre-load count.
+            let plain_relist = self
+                .inner
+                .conn
+                .lock()
+                .as_ref()
+                .is_some_and(|conn| conn.take_plain_relist());
+            if plain_relist {
+                self.list_sessions();
+            }
         }
         self.inner.listener.on_status(status);
     }
@@ -265,6 +277,11 @@ impl Core {
         let Some(owner) = self.owner_for(session_id) else {
             return;
         };
+        // A plain ACP endpoint has no `_goose/unstable/session/info`: skip the
+        // probe entirely rather than sending a call the server will reject.
+        if !owner.supports_goose() {
+            return;
+        }
         let params = json!({ "sessionId": owner.wire_id(session_id) });
         let core = self.clone();
         let key = session_id.to_string();

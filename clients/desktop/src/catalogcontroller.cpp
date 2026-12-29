@@ -157,8 +157,20 @@ void CatalogController::onProviders(const QString &json)
     emit m_manager.providersChanged();
 }
 
+bool CatalogController::gooseSupported() const
+{
+    return m_manager.gooseSupportedForCurrentChat();
+}
+
+bool CatalogController::mainGooseSupported() const
+{
+    return m_manager.mainGooseSupported();
+}
+
 void CatalogController::refreshProviders()
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const CoreBridge::AimsApi api = m_bridge->api();
@@ -167,7 +179,7 @@ void CatalogController::refreshProviders()
     // before reading the list. `providers/list` alone only reads the saved snapshot,
     // which goose updates on session init / config changes, not when a picker opens.
     const bool hasRefresh = api.grouse_unstable_providers_refresh != nullptr;
-    m_manager.runOnCore([api, h, hasRefresh] {
+    m_manager.runUnstableOnCore(QString(), [api, h, hasRefresh] {
         if (hasRefresh)
             api.grouse_unstable_providers_refresh(h);
         else if (api.grouse_unstable_providers_list)
@@ -182,13 +194,15 @@ QVariantList CatalogController::filterConfiguredProviders(const QVariantList &ch
 
 void CatalogController::refreshRecipes()
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     // Unstable-list calls are synchronous RPCs in the core: keep them off the
     // Qt main thread so opening a dialog never freezes the window (grouse#112).
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h] {
+    m_manager.runUnstableOnCore(QString(), [api, h] {
         api.grouse_unstable_recipes_list(h);
         api.grouse_unstable_schedules_list(h);
     });
@@ -196,6 +210,8 @@ void CatalogController::refreshRecipes()
 
 void CatalogController::runRecipe(const QString &id)
 {
+    if (!id.isEmpty() && !mainGooseSupported())
+        return;
     m_pendingRecipeId = id;
     m_pendingProjectFiling.clear();
     newChat();
@@ -203,6 +219,8 @@ void CatalogController::runRecipe(const QString &id)
 
 void CatalogController::scheduleRecipe(const QString &id, const QString &cron)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray rid = id.toUtf8();
@@ -210,7 +228,7 @@ void CatalogController::scheduleRecipe(const QString &id, const QString &cron)
     const bool hasCron = !cron.isEmpty();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, rid, c, hasCron] {
+    m_manager.runUnstableOnCore(QString(), [api, h, rid, c, hasCron] {
         api.grouse_unstable_recipes_schedule(h, rid.constData(),
                                              hasCron ? c.constData() : nullptr);
     });
@@ -218,12 +236,14 @@ void CatalogController::scheduleRecipe(const QString &id, const QString &cron)
 
 void CatalogController::deleteRecipe(const QString &id)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray rid = id.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, rid] {
+    m_manager.runUnstableOnCore(QString(), [api, h, rid] {
         api.grouse_unstable_recipes_delete(h, rid.constData());
     });
 }
@@ -233,19 +253,23 @@ void CatalogController::deleteRecipe(const QString &id)
 
 void CatalogController::saveRecipe(const QString &id, const QString &recipeJson)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray rid = id.toUtf8();
     const QByteArray rj = recipeJson.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, rid, rj] {
+    m_manager.runUnstableOnCore(QString(), [api, h, rid, rj] {
         api.grouse_unstable_recipes_save(h, rid.constData(), rj.constData());
     });
 }
 
 void CatalogController::setSchedulePaused(const QString &scheduleId, bool paused)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray s = scheduleId.toUtf8();
@@ -253,11 +277,13 @@ void CatalogController::setSchedulePaused(const QString &scheduleId, bool paused
                     : m_bridge->api().grouse_unstable_schedules_unpause;
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([f, h, s] { f(h, s.constData()); });
+    m_manager.runUnstableOnCore(QString(), [f, h, s] { f(h, s.constData()); });
 }
 
 void CatalogController::runScheduleNow(const QString &scheduleId)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray s = scheduleId.toUtf8();
@@ -265,19 +291,21 @@ void CatalogController::runScheduleNow(const QString &scheduleId)
     void *h = m_bridge->handle();
     // `schedules/run-now` blocks server-side for the whole run; never on the UI
     // thread (the core's own warning on schedules_run_now).
-    m_manager.runOnCore([api, h, s] {
+    m_manager.runUnstableOnCore(QString(), [api, h, s] {
         api.grouse_unstable_schedules_run_now(h, s.constData());
     });
 }
 
 void CatalogController::refreshSkills()
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     const QByteArray type = QByteArrayLiteral("skill");
-    m_manager.runOnCore([api, h, type] {
+    m_manager.runUnstableOnCore(QString(), [api, h, type] {
         api.grouse_unstable_sources_list(h, type.constData());
     });
 }
@@ -285,6 +313,8 @@ void CatalogController::refreshSkills()
 void CatalogController::saveSkill(const QString &path, const QString &name,
                         const QString &description, const QString &content)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || path.isEmpty())
         return;
     const QByteArray type = QByteArrayLiteral("skill");
@@ -294,7 +324,7 @@ void CatalogController::saveSkill(const QString &path, const QString &name,
     const QByteArray c = content.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, type, p, nm, d, c] {
+    m_manager.runUnstableOnCore(QString(), [api, h, type, p, nm, d, c] {
         api.grouse_unstable_sources_update(h, type.constData(), p.constData(),
                                           nm.constData(), d.constData(), c.constData());
     });
@@ -306,13 +336,15 @@ void CatalogController::saveSkill(const QString &path, const QString &name,
 
 void CatalogController::deleteSkill(const QString &path)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || path.isEmpty())
         return;
     const QByteArray type = QByteArrayLiteral("skill");
     const QByteArray p = path.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, type, p] {
+    m_manager.runUnstableOnCore(QString(), [api, h, type, p] {
         api.grouse_unstable_sources_delete(h, type.constData(), p.constData());
     });
 }
@@ -321,13 +353,15 @@ void CatalogController::deleteSkill(const QString &path)
 
 void CatalogController::setServerConfig(const QString &key, const QString &value)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray k = key.toUtf8();
     const QByteArray v = value.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, k, v] {
+    m_manager.runUnstableOnCore(QString(), [api, h, k, v] {
         api.grouse_unstable_config_upsert(h, k.constData(), v.constData());
         api.grouse_unstable_config_read(h, k.constData());
     });
@@ -335,35 +369,39 @@ void CatalogController::setServerConfig(const QString &key, const QString &value
 
 void CatalogController::readServerConfig(const QString &key)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const QByteArray k = key.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, k] {
+    m_manager.runUnstableOnCore(QString(), [api, h, k] {
         api.grouse_unstable_config_read(h, k.constData());
     });
 }
 
 void CatalogController::refreshGooseConfig()
 {
-    // read-all emits one on_config_value per NON-secret key. Clear first: a
-    // removed key must disappear from the editor instead of lingering as a row
-    // nothing on the server supports any more.
+    // read-all emits one on_config_value per NON-secret key. Clear the local
+    // cache even when there is no negotiated endpoint: this is local state, not
+    // an RPC, and the editor must not show stale rows after a downgrade.
     m_serverConfig.clear();
     emit m_manager.serverConfigChanged();
+    if (m_bridge && m_bridge->isAvailable() && !mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || !m_bridge->api().grouse_unstable_config_read_all)
         return;
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h] {
+    m_manager.runUnstableOnCore(QString(), [api, h] {
         api.grouse_unstable_config_read_all(h);
     });
 }
 
 void CatalogController::readGooseConfig(const QString &key, bool isSecret)
 {
-    if (key.isEmpty())
+    if (key.isEmpty() || !mainGooseSupported())
         return;
     if (isSecret)
         m_gooseSecretKeys.insert(key);
@@ -373,14 +411,14 @@ void CatalogController::readGooseConfig(const QString &key, bool isSecret)
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     const int secret = isSecret ? 1 : 0;
-    m_manager.runOnCore([api, h, k, secret] {
+    m_manager.runUnstableOnCore(QString(), [api, h, k, secret] {
         api.grouse_unstable_config_read_ex(h, k.constData(), secret);
     });
 }
 
 void CatalogController::setGooseConfig(const QString &key, const QString &value, bool isSecret)
 {
-    if (key.isEmpty())
+    if (key.isEmpty() || !mainGooseSupported())
         return;
     // The flag is recorded before the intent so the read-back (which arrives on
     // on_config_value with no secret marker) can be masked immediately.
@@ -395,7 +433,7 @@ void CatalogController::setGooseConfig(const QString &key, const QString &value,
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     const int secret = isSecret ? 1 : 0;
-    m_manager.runOnCore([api, h, k, v, secret] {
+    m_manager.runUnstableOnCore(QString(), [api, h, k, v, secret] {
         api.grouse_unstable_config_upsert_ex(h, k.constData(), v.constData(), secret);
     });
     // Queued behind the upsert (one worker, FIFO): the read-back reflects it.
@@ -404,14 +442,14 @@ void CatalogController::setGooseConfig(const QString &key, const QString &value,
 
 void CatalogController::removeGooseConfig(const QString &key, bool isSecret)
 {
-    if (key.isEmpty())
+    if (key.isEmpty() || !mainGooseSupported())
         return;
     if (m_bridge && m_bridge->isAvailable() && m_bridge->api().grouse_unstable_config_remove) {
         const QByteArray k = key.toUtf8();
         const CoreBridge::AimsApi api = m_bridge->api();
         void *h = m_bridge->handle();
         const int secret = isSecret ? 1 : 0;
-        m_manager.runOnCore([api, h, k, secret] {
+        m_manager.runUnstableOnCore(QString(), [api, h, k, secret] {
             api.grouse_unstable_config_remove(h, k.constData(), secret);
         });
     }
@@ -423,13 +461,15 @@ void CatalogController::removeGooseConfig(const QString &key, bool isSecret)
 
 void CatalogController::refreshSupportedModels(const QString &providerId)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable() || providerId.isEmpty()
         || !m_bridge->api().grouse_unstable_supported_models)
         return;
     const QByteArray p = providerId.toUtf8();
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, p] {
+    m_manager.runUnstableOnCore(QString(), [api, h, p] {
         api.grouse_unstable_supported_models(h, p.constData());
     });
 }
@@ -438,6 +478,9 @@ void CatalogController::refreshSupportedModels(const QString &providerId)
 
 void CatalogController::refreshToolGroups()
 {
+    if ((m_currentSessionId.isEmpty() && !m_activePeerLabel.isEmpty())
+        || (m_currentSessionId.isEmpty() ? !mainGooseSupported() : !gooseSupported()))
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     if (m_toolGroupsRefreshQueued)
@@ -455,6 +498,9 @@ void CatalogController::refreshToolGroups()
 
 void CatalogController::refreshToolGroupsNow()
 {
+    if ((m_currentSessionId.isEmpty() && !m_activePeerLabel.isEmpty())
+        || (m_currentSessionId.isEmpty() ? !mainGooseSupported() : !gooseSupported()))
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const CoreBridge::AimsApi api = m_bridge->api();
@@ -469,7 +515,7 @@ void CatalogController::refreshToolGroupsNow()
     // These are synchronous RPCs (`config/extensions/list`, `tools/list`,
     // `session/extensions/list`): on the UI thread opening the Tools panel froze
     // the whole window for seconds (grouse#112). Run them on the core worker.
-    m_manager.runOnCore([api, h, sid, hasSession] {
+    m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, hasSession] {
         if (!api.grouse_ready(h))
             return;
         if (!hasSession) {
@@ -490,7 +536,8 @@ void CatalogController::refreshToolGroupsNow()
 void CatalogController::discoverToolGroup(const QString &extName)
 {
     const ExtDef *d = extDef(extName);
-    if (!d || m_toolCatalog.contains(extName) || !m_bridge || !m_bridge->isAvailable()
+    if (!d || m_toolCatalog.contains(extName) || !gooseSupported()
+        || !m_bridge || !m_bridge->isAvailable()
         || m_currentSessionId.isEmpty())   // a peek without an open session can never be confirmed
         return;
     QJsonObject unfiltered = d->raw;
@@ -509,7 +556,7 @@ void CatalogController::discoverToolGroup(const QString &extName)
     const bool attached = m_discoveringAttached;
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, sid, ext, extKey, attached] {
+    m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, ext, extKey, attached] {
         if (attached)
             api.grouse_unstable_session_extensions_remove(h, sid.constData(), extKey.constData());
         api.grouse_unstable_session_extensions_add(h, sid.constData(), ext.constData());
@@ -518,7 +565,8 @@ void CatalogController::discoverToolGroup(const QString &extName)
 
 void CatalogController::setSessionExtensionEnabled(const QString &extName, bool enabled)
 {
-    if (!m_bridge || !m_bridge->isAvailable())
+    if (!gooseSupported() || m_currentSessionId.isEmpty()
+        || !m_bridge || !m_bridge->isAvailable())
         return;
     const ExtDef *d = extDef(extName);
     if (!d)
@@ -536,14 +584,14 @@ void CatalogController::setSessionExtensionEnabled(const QString &extName, bool 
         else
             m_sessionRestricted.insert(extName);
         const QByteArray addJson = QJsonDocument(d->raw).toJson(QJsonDocument::Compact);
-        m_manager.runOnCore([api, h, sid, addJson] {
+        m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, addJson] {
             api.grouse_unstable_session_extensions_add(h, sid.constData(), addJson.constData());
         });
     } else {
         m_sessionExts.removeAll(extName);
         m_sessionRestricted.remove(extName);
         const QByteArray extKey = d->key.toUtf8();
-        m_manager.runOnCore([api, h, sid, extKey] {
+        m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, extKey] {
             api.grouse_unstable_session_extensions_remove(h, sid.constData(), extKey.constData());
         });
     }
@@ -562,7 +610,7 @@ void CatalogController::setSessionToolEnabled(const QString &extName, const QStr
     // the cache (grouse#20). Browsing the catalog stays fine; only acting needs
     // a chat. Android has guarded all of these with `activeSessionId() ?: return`
     // from the start.
-    if (!sessionIsOpen())
+    if (!sessionIsOpen() || !gooseSupported())
         return;
     const QString prefix = d->key + QStringLiteral("__");
     if (!m_sessionExts.contains(extName)) {
@@ -577,7 +625,7 @@ void CatalogController::setSessionToolEnabled(const QString &extName, const QStr
         const QByteArray addJson = QJsonDocument(scoped).toJson(QJsonDocument::Compact);
         const CoreBridge::AimsApi api = m_bridge->api();
         void *h = m_bridge->handle();
-        m_manager.runOnCore([api, h, sid, addJson] {
+        m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, addJson] {
             api.grouse_unstable_session_extensions_add(h, sid.constData(), addJson.constData());
         });
         m_sessionExts << extName;
@@ -601,17 +649,21 @@ void CatalogController::setSessionToolEnabled(const QString &extName, const QStr
 
 void CatalogController::refreshGlobalExtensions()
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h] {
+    m_manager.runUnstableOnCore(QString(), [api, h] {
         api.grouse_unstable_list_global_extensions(h);
     });
 }
 
 void CatalogController::setGlobalExtensionEnabled(const QString &extKey, bool enabled)
 {
+    if (!mainGooseSupported())
+        return;
     if (!m_bridge || !m_bridge->isAvailable())
         return;
     // GLOBAL means the main server's config.yaml: a row that exists only in the chat's
@@ -624,13 +676,15 @@ void CatalogController::setGlobalExtensionEnabled(const QString &extKey, bool en
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     const int on = enabled ? 1 : 0;
-    m_manager.runOnCore([api, h, key, on] {
+    m_manager.runUnstableOnCore(QString(), [api, h, key, on] {
         api.grouse_unstable_set_extension_enabled(h, key.constData(), on);
     });
 }
 
 void CatalogController::setGlobalToolEnabled(const QString &extName, const QString &toolName, bool on)
 {
+    if (!mainGooseSupported())
+        return;
     const ExtDef *d = globalExtDef(extName);
     if (!d)
         return;
@@ -649,7 +703,7 @@ void CatalogController::setGlobalToolEnabled(const QString &extName, const QStri
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
     const int enabled = d->enabled ? 1 : 0;
-    m_manager.runOnCore([api, h, addJson, enabled] {
+    m_manager.runUnstableOnCore(QString(), [api, h, addJson, enabled] {
         api.grouse_unstable_add_extension(h, addJson.constData(), enabled);
     });
 }
@@ -844,7 +898,7 @@ void CatalogController::setSessionTools(const QString &extName, const QStringLis
     const ExtDef *d = extDef(extName);
     if (!d)
         return;
-    if (!sessionIsOpen())
+    if (!sessionIsOpen() || !gooseSupported())
         return;
     const QStringList full = m_toolCatalog.value(extName);
     const QStringList list =
@@ -868,7 +922,7 @@ void CatalogController::setSessionTools(const QString &extName, const QStringLis
     const QByteArray addJson = QJsonDocument(scoped).toJson(QJsonDocument::Compact);
     const CoreBridge::AimsApi api = m_bridge->api();
     void *h = m_bridge->handle();
-    m_manager.runOnCore([api, h, sid, extKey, addJson] {
+    m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, extKey, addJson] {
         api.grouse_unstable_session_extensions_remove(h, sid.constData(), extKey.constData());
         api.grouse_unstable_session_extensions_add(h, sid.constData(), addJson.constData());
     });
@@ -1000,7 +1054,7 @@ void CatalogController::onSessionExtensions(const QStringList &names, const QSet
                     const QByteArray extKey = target.toUtf8();
                     const CoreBridge::AimsApi api = m_bridge->api();
                     void *h = m_bridge->handle();
-                    m_manager.runOnCore([api, h, sid, extKey] {
+                    m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, extKey] {
                         api.grouse_unstable_session_extensions_remove(
                             h, sid.constData(), extKey.constData());
                         // The peek's tools reply left the unfiltered set in m_tools
@@ -1018,7 +1072,7 @@ void CatalogController::onSessionExtensions(const QStringList &names, const QSet
                 const QByteArray addJson = QJsonDocument(d->raw).toJson(QJsonDocument::Compact);
                 const CoreBridge::AimsApi api = m_bridge->api();
                 void *h = m_bridge->handle();
-                m_manager.runOnCore([api, h, sid, addJson] {
+                m_manager.runUnstableOnCore(QString::fromUtf8(sid), [api, h, sid, addJson] {
                     api.grouse_unstable_session_extensions_add(
                         h, sid.constData(), addJson.constData());
                 });
@@ -1042,6 +1096,8 @@ void CatalogController::onSessionExtensions(const QStringList &names, const QSet
 
 void CatalogController::buildPeekQueue()
 {
+    if (!gooseSupported())
+        return;
     if (!m_peekQueue.isEmpty() || !m_discoveringExt.isEmpty())
         return;                              // a sweep or a manual peek is running
     if (m_currentSessionId.isEmpty() || !m_activePeerLabel.isEmpty())
@@ -1065,6 +1121,10 @@ void CatalogController::doPeekStep()
     GROUSE_PHASE("phase peek");
     if (m_peekQueue.isEmpty())
         return;
+    if (!gooseSupported()) {
+        m_peekQueue.clear();
+        return;
+    }
     // Never interfere with an active turn — INCLUDING one started elsewhere
     // (m_activeRunId is the server's own echo, so scheduled runs steering into
     // this chat gate the sweep too), compaction, a manual peek, or a lost wire.

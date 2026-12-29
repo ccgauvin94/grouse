@@ -29,6 +29,14 @@ Kirigami.Page {
     /// outcome text and the exact wording live in one place with the others).
     signal closeItemRequested(string id, string title, string state)
 
+    // My Day and its threads are main-wire Goose surfaces. Do not borrow a
+    // Roam peer's capability snapshot when deciding whether to refresh them.
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
+
     // Which thread groups the user CLOSED. Open is the default, and the map therefore
     // records the exceptions: an inline board that arrives folded behind a chevron is
     // not inline, and "N items" is a number you cannot act on. A JS map rather than a
@@ -149,7 +157,7 @@ Kirigami.Page {
 
     /// Send My Day's one-liner into the assistant thread and clear the box.
     function sendAssistant(field) {
-        if (field.text.trim().length === 0)
+        if (!page.mainGooseSupported || field.text.trim().length === 0)
             return
         Mgr.askAssistant(field.text)
         field.text = ""
@@ -178,6 +186,7 @@ Kirigami.Page {
     /// with a one-line composer, so writing something down costs no navigation.
     component AssistantCard: Rectangle {
         id: card
+        visible: page.mainGooseSupported
         Layout.fillWidth: true
         implicitHeight: cardCol.implicitHeight + Theme.spacing.s4
         radius: Theme.radius.xl
@@ -219,11 +228,11 @@ Kirigami.Page {
                 Controls.Button {
                     objectName: "myDayNew"
                     text: qsTr("New…")
-                    onClicked: newDialog.open()
+                    onClicked: if (page.mainGooseSupported) newDialog.open()
                 }
                 Controls.Button {
                     text: qsTr("Open")
-                    onClicked: Mgr.openAssistant()
+                    onClicked: if (page.mainGooseSupported) Mgr.openAssistant()
                 }
             }
 
@@ -315,9 +324,10 @@ Kirigami.Page {
                 renderType: Text.NativeRendering
             }
             Controls.Button {
+                visible: page.mainGooseSupported
                 text: qsTr("Discuss")
                 flat: true
-                onClicked: Mgr.openThreadChat(header.label)
+                onClicked: if (page.mainGooseSupported) Mgr.openThreadChat(header.label)
             }
         }
         MouseArea {
@@ -341,7 +351,7 @@ Kirigami.Page {
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
         onOpened: { newText.text = ""; newText.forceActiveFocus() }
         onAccepted: {
-            if (newText.text.trim().length > 0)
+            if (page.mainGooseSupported && newText.text.trim().length > 0)
                 Mgr.newIssue(newText.text)
         }
         Controls.TextArea {
@@ -756,8 +766,8 @@ Kirigami.Page {
                 Controls.Button {
                     icon.name: "view-refresh"
                     text: qsTr("Refresh")
-                    enabled: !Mgr.tasksLoading
-                    onClicked: Mgr.refreshTasks()
+                    enabled: page.mainGooseSupported && !Mgr.tasksLoading
+                    onClicked: if (page.mainGooseSupported) Mgr.refreshTasks()
                 }
                 Controls.Button {
                     text: qsTr("Back to chat")
@@ -806,8 +816,9 @@ Kirigami.Page {
                             renderType: Text.NativeRendering
                         }
                         Controls.Button {
+                            visible: page.mainGooseSupported
                             text: qsTr("Retry")
-                            onClicked: Mgr.refreshTasks()
+                            onClicked: if (page.mainGooseSupported) Mgr.refreshTasks()
                         }
                     }
                 }

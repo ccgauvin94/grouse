@@ -215,6 +215,19 @@ struct PeerInner {
     active_run: Option<String>,
     /// The SDK connection handle, set once `initialize` succeeds.
     conn: Option<agent_client_protocol::ConnectionTo<Agent>>,
+    /// Capabilities negotiated with this peer, if initialize succeeded.
+    server_capabilities: Option<crate::session::ServerCapabilities>,
+    /// Whether this connection's initialize request carries Goose enrichment.
+    /// Discovery starts with false and is enabled only after a successful probe.
+    enrich_goose: bool,
+    /// True only for the immediate retry after a probe decision. It lets
+    /// `begin_attempt` preserve that decision without carrying an initialization
+    /// mode into later, independent reconnects.
+    enrichment_retry: bool,
+    /// Number of capability-mode changes in the current discovery sequence.
+    /// This is separate from the ordinary dial backoff budget: an endpoint that
+    /// changes identity must not be able to oscillate forever without backoff.
+    enrichment_retries: u8,
     /// Optional override for the open-success notification (the core host's
     /// central emitter). `None` emits `CoreListener::on_session_opened`
     /// directly from the bind, like every other peer-scoped event here.
@@ -249,6 +262,10 @@ impl PeerInner {
             session_cwds: HashMap::new(),
             active_run: None,
             conn: None,
+            server_capabilities: None,
+            enrich_goose: false,
+            enrichment_retry: false,
+            enrichment_retries: 0,
             on_session_opened: None,
             pending_permission: HashMap::new(),
             stream: None,
@@ -259,6 +276,56 @@ impl PeerInner {
 }
 
 impl RoamPeer {
+    /// Capabilities negotiated with this peer, if known.
+    pub(crate) fn server_capabilities(&self) -> Option<crate::session::ServerCapabilities> {
+        self.inner.lock().server_capabilities.clone()
+    }
+
+    /// Whether this peer negotiated the Goose `_goose/unstable/*` surface.
+    pub(crate) fn supports_goose(&self) -> bool {
+        self.server_capabilities()
+            .map(|caps| caps.supports_goose())
+            .unwrap_or(false)
+    }
+
+    /// A cwd known on this peer, used only for a new session when the caller
+    /// did not supply one. Prefer the open chat, then the newest listed chat;
+    /// never consult the main connection's configuration.
+    pub(crate) fn default_cwd(&self) -> Option<String> {
+        let inner = self.inner.lock();
+        if let Some(raw) = inner.open_session_id.as_ref() {
+            if let Some(cwd) = inner.session_cwds.get(raw).filter(|cwd| !cwd.is_empty()) {
+                return Some(cwd.clone());
+            }
+        }
+        for summary in &inner.sessions {
+            let raw = self.strip_prefix(&summary.id);
+            if let Some(cwd) = inner.session_cwds.get(&raw).filter(|cwd| !cwd.is_empty()) {
+                return Some(cwd.clone());
+            }
+        }
+        None
+    }
+
+    /// Start a new dial/initialize attempt. Capabilities belong to one
+    /// connection, so a failed dial or handshake must never leave the previous
+    /// peer's capabilities available to capability-gated code.
+    fn begin_attempt(&self) {
+        let mut inner = self.inner.lock();
+        let enrichment_retry = inner.enrichment_retry;
+        inner.ever_ready = false;
+        inner.server_capabilities = None;
+        // Only the immediate retry after a probe keeps its initialization
+        // choice and retry budget. Every independent dial starts again with
+        // standard ACP discovery; otherwise a later plain endpoint could inherit
+        // Goose metadata without a fresh probe.
+        if !enrichment_retry {
+            inner.enrich_goose = false;
+            inner.enrichment_retries = 0;
+        }
+        inner.enrichment_retry = false;
+    }
+
     /// Re-dial budget: the main connection's shape (500ms·2^n, 15s cap — see
     /// [`crate::Core`]'s `schedule_reconnect`), but where main gives up after
     /// 6 tries, a peer keeps trying far longer. A roam host is a laptop that
@@ -336,6 +403,18 @@ impl RoamPeer {
 /// belongs to a peer (`roam:<label>:` prefix) — the peer's connection answers
 /// tool/extension/config calls for its own sessions.
 impl RpcConn for RoamPeer {
+    fn supports_goose(&self) -> bool {
+        RoamPeer::supports_goose(self)
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(self.status(), ConnectionStatus::Ready)
+    }
+
+    fn working_dir_updated(&self, session_id: &str, cwd: &str) {
+        self.host.working_dir_updated(session_id, cwd);
+    }
+
     fn rpc(&self, method: &str, params: Value) -> Result<Value, AcpError> {
         RoamPeer::rpc(self, method, params)
     }
@@ -347,6 +426,9 @@ impl RpcConn for RoamPeer {
 
 impl crate::session::ChatEndpoint for RoamPeer {
     fn request(&self, method: &str, params: Value) -> BoxFuture<'static, Result<Value, AcpError>> {
+        if let Err(error) = crate::session::ensure_rpc_supported(method, self.supports_goose()) {
+            return Box::pin(async move { Err(error) });
+        }
         let conn = self.inner.lock().conn.clone();
         let msg = UntypedMessage::new(method, self.wire_params(params));
         match (conn, msg) {
@@ -380,12 +462,35 @@ impl crate::session::ChatEndpoint for RoamPeer {
         let raw = self.strip_prefix(display);
         self.inner.lock().session_cwds.get(&raw).cloned()
     }
+
+    fn server_capabilities(&self) -> Option<crate::session::ServerCapabilities> {
+        RoamPeer::server_capabilities(self)
+    }
+
+    fn supports_goose(&self) -> bool {
+        RoamPeer::supports_goose(self)
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(self.status(), ConnectionStatus::Ready)
+    }
+
+    fn supports_load_session(&self) -> bool {
+        self
+            .server_capabilities()
+            .is_some_and(|caps| caps.load_session)
+    }
+
+    fn supports_session_delete(&self) -> bool {
+        self
+            .server_capabilities()
+            .is_some_and(|caps| caps.session_delete)
+    }
 }
 
 // ---------------------------------------------------------------------------
 // SessionNotification translation helpers (the "same dispatch the spine uses")
 // ---------------------------------------------------------------------------
-
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -970,6 +1075,10 @@ pub(crate) mod tests {
         let listener = test_listener();
         let (peer, mut cmd_rx) =
             offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+        peer.inner
+            .lock()
+            .session_cwds
+            .insert("s1".to_string(), "/home/user".to_string());
         assert!(matches!(peer.status(), ConnectionStatus::Connecting));
         peer.open_session("s1".to_string(), "/home/user".to_string());
         match cmd_rx.try_recv() {
@@ -1015,7 +1124,7 @@ pub(crate) mod tests {
         // the peer's own remembered cwd must win.
         let listener = test_listener();
         let (peer, mut cmd_rx) =
-            offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+            offline_peer("laptop", listener.clone(), gate(Arc::new(AtomicBool::new(true))));
         peer.inner.lock().session_cwds.insert(
             "s1".to_string(),
             "/home/remote/work".to_string(),
@@ -1031,14 +1140,16 @@ pub(crate) mod tests {
             other => panic!("expected OpenSession command, got {other:?}"),
         }
 
-        // Unknown session: the caller's value remains the fallback.
+        // Unknown session: even a non-empty caller value is not authority on
+        // the peer. Refuse the open instead of rewriting its working_dir.
         peer.open_session("s2".to_string(), "/home/local/fallback".to_string());
-        match cmd_rx.try_recv() {
-            Ok(PeerCommand::OpenSession { cwd, .. }) => {
-                assert_eq!(cwd, "/home/local/fallback");
-            }
-            other => panic!("expected OpenSession command, got {other:?}"),
-        }
+        assert!(
+            cmd_rx.try_recv().is_err(),
+            "an unknown Roam session must not queue a load with a caller cwd"
+        );
+        assert!(listener.events.lock().iter().any(|event| {
+            event.starts_with("open_failed s2 ") && event.contains("no known working directory")
+        }));
     }
 
     #[test]
@@ -1141,6 +1252,98 @@ pub(crate) mod tests {
             "the dead run id must be cleared for the app: {events:?}"
         );
         assert!(peer.inner.lock().active_run.is_none());
+    }
+
+    #[test]
+    fn capabilities_are_cleared_between_roam_connections() {
+        let (peer, _cmd_rx) = offline_peer(
+            "laptop",
+            test_listener(),
+            gate(Arc::new(AtomicBool::new(true))),
+        );
+        let capabilities = crate::session::ServerCapabilities {
+            protocol_version: 1,
+            session_list: true,
+            ..Default::default()
+        };
+
+        // A new dial attempt starts with no capabilities, even if the dial or
+        // initialize fails before a fresh InitializeResponse can be stored.
+        peer.inner.lock().server_capabilities = Some(capabilities.clone());
+        peer.begin_attempt();
+        assert_eq!(peer.server_capabilities(), None);
+
+        // Teardown is the other boundary: no disconnected peer may expose the
+        // capabilities of the connection that just ended.
+        peer.inner.lock().server_capabilities = Some(capabilities);
+        peer.connection_ended(Err(
+            agent_client_protocol::Error::internal_error().data("roam stream ended"),
+        ));
+        assert_eq!(peer.server_capabilities(), None);
+    }
+
+    #[test]
+    fn enrichment_retry_preserves_only_the_immediate_redial() {
+        let (peer, _cmd_rx) = offline_peer(
+            "laptop",
+            test_listener(),
+            gate(Arc::new(AtomicBool::new(true))),
+        );
+        {
+            let mut inner = peer.inner.lock();
+            inner.enrich_goose = true;
+            inner.enrichment_retry = true;
+            inner.enrichment_retries = 1;
+        }
+        peer.begin_attempt();
+        {
+            let inner = peer.inner.lock();
+            assert!(inner.enrich_goose);
+            assert_eq!(inner.enrichment_retries, 1);
+            assert!(!inner.enrichment_retry);
+        }
+
+        // A later independent reconnect starts over with portable discovery;
+        // it cannot inherit the previous endpoint's enriched identity.
+        peer.begin_attempt();
+        {
+            let inner = peer.inner.lock();
+            assert!(!inner.enrich_goose);
+            assert_eq!(inner.enrichment_retries, 0);
+        }
+    }
+
+    #[test]
+    fn alternating_roam_identity_exhausts_the_capability_budget() {
+        let (peer, _cmd_rx) = offline_peer(
+            "laptop",
+            test_listener(),
+            gate(Arc::new(AtomicBool::new(true))),
+        );
+
+        let first = peer.request_enrichment_retry(true, false);
+        assert!(crate::session::is_goose_enrichment_retry(&first));
+        assert_eq!(
+            crate::session::goose_enrichment_retry_target_from_error(&first),
+            Some(true)
+        );
+        peer.begin_attempt();
+
+        let second = peer.request_enrichment_retry(false, true);
+        assert!(crate::session::is_goose_enrichment_retry(&second));
+        assert_eq!(
+            crate::session::goose_enrichment_retry_target_from_error(&second),
+            Some(false)
+        );
+        peer.begin_attempt();
+
+        let third = peer.request_enrichment_retry(true, false);
+        assert!(
+            crate::session::is_goose_enrichment_exhausted(&third),
+            "the third alternating mode change must be terminal, not another retry"
+        );
+        assert!(!crate::session::is_goose_enrichment_retry(&third));
+        assert_eq!(peer.server_capabilities(), None);
     }
 
     #[test]
@@ -1479,6 +1682,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn new_session_uses_the_peers_own_default_cwd() {
+        let listener = test_listener();
+        let (peer, mut cmd_rx) =
+            offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+        peer.apply_sessions(&list_response(&[("s1", "Title", "2026-01-01T00:00:00Z")]));
+
+        // This is the ordinary New Chat path: no caller cwd and no Main config.
+        peer.new_session(String::new());
+        match cmd_rx.try_recv() {
+            Ok(PeerCommand::NewSession { cwd, .. }) => assert_eq!(cwd, "/home/user"),
+            other => panic!("expected peer-default NewSession command, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn new_session_without_a_peer_cwd_is_refused() {
+        let listener = test_listener();
+        let (peer, mut cmd_rx) =
+            offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+        peer.new_session(String::new());
+        assert!(
+            cmd_rx.try_recv().is_err(),
+            "an empty cwd must not reach the peer's session/new command"
+        );
+    }
+
+    #[test]
     fn relist_queues_relist_command() {
         // Regression guard for the roam session-mutation fix: after a
         // rename/archive/delete lands on a peer, the core re-lists that peer's
@@ -1631,7 +1861,7 @@ pub(crate) mod tests {
         peer.host.record_freshness(key, "messages:1");
         let list = peer.inner.lock().sessions.clone();
         assert_eq!(
-            super::freshness_stamp(peer.host.as_ref(), &list, key),
+            super::freshness_stamp(peer.host.as_ref(), &list, key, peer.supports_goose()),
             "messages:1",
             "the core's stamp wins"
         );
@@ -1660,7 +1890,7 @@ pub(crate) mod tests {
         let plan = crate::session::plan_paint(
             &peer.cache,
             key,
-            &super::freshness_stamp(peer.host.as_ref(), &list, key),
+            &super::freshness_stamp(peer.host.as_ref(), &list, key, peer.supports_goose()),
             false,
             false,
         );
@@ -1709,14 +1939,18 @@ pub(crate) mod tests {
         let listener = test_listener();
         let (peer, _cmd_rx) =
             offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+        peer.inner.lock().server_capabilities = Some(crate::session::ServerCapabilities {
+            goose_support: Some(true),
+            ..Default::default()
+        });
         peer.apply_sessions(&list_response(&[("s1", "Old", "2026-01-01T00:00:00Z")]));
         let list = peer.inner.lock().sessions.clone();
         // The list row carries no `_meta.messageCount`, i.e. zero messages.
         assert_eq!(
-            super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:s1"),
+            super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:s1", true),
             "messages:0"
         );
-        assert_eq!(super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:nope"), "");
+        assert_eq!(super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:nope", peer.supports_goose()), "");
     }
 
     /// The FileEvent/open id helper: a raw wire id gets this peer's namespace,

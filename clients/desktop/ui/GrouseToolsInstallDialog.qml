@@ -13,6 +13,11 @@ Controls.Dialog {
     width: Math.min(680, parent && parent.Window.window ? parent.Window.window.width * 0.9 : 680)
     height: Math.min(570, maxDialogHeight)
 
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
     readonly property real maxDialogHeight: parent && parent.Window.window
         ? parent.Window.window.height * 0.9
         : 570
@@ -47,8 +52,9 @@ Controls.Dialog {
                 Layout.fillWidth: true
                 text: qsTr("Install stdio on this Goose server")
                 icon.name: "download"
-                enabled: Mgr.online
+                enabled: Mgr.online && dialog.mainGooseSupported
                 onClicked: {
+                    if (!dialog.mainGooseSupported) return
                     Mgr.installGrouseToolsStdio()
                     dialog.close()
                 }

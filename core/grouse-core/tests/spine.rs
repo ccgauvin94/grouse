@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! End-to-end spine tests against an in-process scripted WebSocket server
-//! (the only wire-level protocol coverage; the desktop is a thin client over
-//! the C ABI and has no C++ wire client to test).
+//! End-to-end spine tests against an in-process scripted WebSocket server.
+//! The desktop is a thin client over the C ABI and has no C++ wire client to
+//! test. The independent unstable-shim wire test lives in `unstable_wire.rs`
+//! so its process-global connection registry cannot race these tests.
 //!
 //! Every test builds its Core through `spine_harness()`, which owns a private
 //! cache dir and a strict protocol oracle; see `test_support`. The fake server
@@ -27,7 +28,7 @@ use test_support::*;
 #[test]
 fn strict_oracle_catches_misspelled_method_and_param() {
     let method_params = json!({ "sessionId": "sess-r" });
-    let method_reason = check_request("session/laod", &method_params).unwrap_err();
+    let method_reason = check_request("session/laod", &method_params, false).unwrap_err();
     assert!(
         method_reason.contains("unknown RPC method"),
         "{method_reason}"
@@ -38,7 +39,7 @@ fn strict_oracle_catches_misspelled_method_and_param() {
         "cwd": "/tmp",
         "mcpServers": []
     });
-    let param_reason = check_request("session/load", &typo_params).unwrap_err();
+    let param_reason = check_request("session/load", &typo_params, false).unwrap_err();
     assert!(param_reason.contains("sessionId"), "{param_reason}");
 
     let log = Mutex::new(Vec::new());
@@ -1200,27 +1201,33 @@ fn spine_e2e_connect_prompt_stream() {
         ]
     );
 
-    // The wire shape: initialize carried the goose client caps + the secret
-    // key rode the upgrade header.
+    // The wire shape: standard discovery first, then one enriched retry after
+    // the Goose probe succeeds. The secret key rides both upgrade headers.
     assert_eq!(
         server.secret_header.lock().as_deref(),
         Some("test-secret"),
         "the custom transport must send X-Secret-Key on the upgrade"
     );
     let init = server.frames_for("initialize");
-    assert_eq!(init.len(), 1, "exactly one initialize");
+    assert_eq!(init.len(), 2, "standard discovery plus one enriched retry");
     assert_eq!(
         init[0]
             .pointer("/params/protocolVersion")
             .and_then(Value::as_i64),
         Some(1)
     );
-    assert_eq!(
+    assert!(
         init[0]
+            .pointer("/params/clientCapabilities/_meta/goose")
+            .is_none(),
+        "the discovery handshake must be portable ACP"
+    );
+    assert_eq!(
+        init[1]
             .pointer("/params/clientCapabilities/_meta/goose/recipeParameterRequests")
             .and_then(Value::as_bool),
         Some(true),
-        "session/new would hard-fail for parameterized recipes without this cap"
+        "the enriched retry would hard-fail parameterized recipes without this cap"
     );
     let new_session = server.frames_for("session/new");
     assert_eq!(
@@ -2651,61 +2658,6 @@ fn a_verification_downgrade_does_not_duplicate_the_replayed_tail() {
 }
 
 // ---------------------------------------------------------------------------
-// ACP-only config surface: the four new unstable intents must go over the real
-// wire with goose's exact params, and only server-owned values may be emitted.
-// ---------------------------------------------------------------------------
-
-#[test]
-fn unstable_config_methods_round_trip_over_the_wire() {
-    let h = spine_harness();
-    let (server, port) = h.server();
-
-    let (ev_tx, ev_rx) = h.listener();
-    let core = h.core(ev_tx);
-    core.connect(server_config(port));
-    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "config test ready");
-
-    // No Core accessor exists: the C ABI constructs the shim independently of
-    // Core, so the wire test does the same and records its callbacks directly.
-    let (unstable, uev_rx) = h.unstable();
-    unstable.config_read_all();
-    unstable.config_read_ex("token".to_string(), true);
-    unstable.config_upsert_ex("token".to_string(), "new-token".to_string(), true);
-    unstable.config_remove("token".to_string(), true);
-
-    let frames = wait_for_frames(&server, "_goose/unstable/config/read-all", 1, "read-all");
-    assert_eq!(frames[0].get("params"), Some(&json!({})));
-    let frames = wait_for_frames(&server, "_goose/unstable/config/read", 1, "read_ex");
-    assert_eq!(frames[0].get("params"), Some(&json!({"key": "token", "isSecret": true})));
-    let frames = wait_for_frames(&server, "_goose/unstable/config/upsert", 1, "upsert_ex");
-    assert_eq!(
-        frames[0].get("params"),
-        Some(&json!({"key": "token", "value": "new-token", "isSecret": true}))
-    );
-    let frames = wait_for_frames(&server, "_goose/unstable/config/remove", 1, "remove");
-    assert_eq!(frames[0].get("params"), Some(&json!({"key": "token", "isSecret": true})));
-
-    let mut emitted = vec![wait_for_unstable(&uev_rx, |_| true, "the first config value")];
-    for _ in 0..3 {
-        emitted.push(
-            uev_rx.recv_timeout(Duration::from_secs(15)).expect("four config values"),
-        );
-    }
-    assert_eq!(
-        emitted,
-        vec![
-            UEv::ConfigValue("GOOSE_MODE".to_string(), "auto".to_string()),
-            UEv::ConfigValue("max_turns".to_string(), "200".to_string()),
-            UEv::ConfigValue("verbose".to_string(), "true".to_string()),
-            UEv::ConfigValue("secret:token".to_string(), "secret-token".to_string()),
-        ]
-    );
-    assert_eq!(uev_rx.try_iter().count(), 0, "no extra events or errors");
-
-    core.disconnect();
-}
-
-// ---------------------------------------------------------------------------
 // The reconnect loop backs off. Each try used to reset its own attempt count,
 // so an unreachable server was dialed every 500 ms for the life of the process.
 // ---------------------------------------------------------------------------
@@ -2715,12 +2667,14 @@ fn an_unreachable_server_is_retried_with_backoff() {
     let h = spine_harness();
     let (ev_tx, ev_rx) = h.listener();
     let core = h.core(ev_tx);
-    // A port nothing listens on: every dial is refused at once.
-    let port = {
-        let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
-        socket.local_addr().expect("its address").port()
-    };
-    core.connect(server_config(port));
+    // Reserve the port on 127.0.0.1 so a parallel fake server cannot claim it,
+    // then dial 127.0.0.2 where nothing listens. Holding the reservation also
+    // avoids the free-port race in the old bind/drop/dial sequence.
+    let reservation = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve a port");
+    let port = reservation.local_addr().expect("reserved address").port();
+    let mut config = server_config(port);
+    config.host = "127.0.0.2".to_string();
+    core.connect(config);
     // The first dial, then retries after 0.5 s, 1 s and 2 s: four by 3.5 s, and
     // the fifth is not due before 7.5 s. Without backoff this window holds nine.
     std::thread::sleep(Duration::from_millis(4500));

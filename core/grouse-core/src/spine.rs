@@ -82,11 +82,10 @@ pub(crate) use responders::{
     request_id_from_params, respond_permission, unregister_permission_answer,
     unregister_permission_answer_owned, ParkedPermission, PermissionAnswer, PermissionReject,
 };
-use responders::notify_listeners;
 #[allow(unused_imports)]
 pub(crate) use handshake::{
-    handshake_timed_out, initialize_params, session_list_params, session_new_params,
-    session_new_params_with_project_mode,
+    handshake_timed_out, initialize_params_for, session_list_params,
+    session_list_params_for_endpoint, session_new_params, session_new_params_with_project_mode,
 };
 pub(crate) use status::reconnect_delay_ms;
 pub(crate) use rpc::run_connection;
@@ -100,6 +99,19 @@ pub(crate) use rpc::run_connection;
 /// [`Conn`], or a stub in tests) exposes the synchronous RPC and the bound
 /// session.
 pub trait RpcConn: Send + Sync {
+    /// Whether this connection verified Goose unstable-method support.
+    fn supports_goose(&self) -> bool {
+        false
+    }
+    /// Whether the connection has completed its Ready handshake. Test doubles
+    /// retain the default; real transports override it.
+    fn is_ready(&self) -> bool {
+        true
+    }
+    /// Notify the owning Core after a successful working-directory rewrite.
+    /// Real connections forward through their DispatchHost; test doubles retain
+    /// the no-op default.
+    fn working_dir_updated(&self, _session_id: &str, _cwd: &str) {}
     /// Synchronous request/reply: `block_task` driven on the core runtime.
     fn rpc(&self, method: &str, params: Value) -> Result<Value, AcpError>;
     /// The session bound by `session/new` or `session/load`, if any.
@@ -264,6 +276,8 @@ struct ConnInner {
     spec: Mutex<Option<ConnectSpec>>,
     /// The live SDK connection handle, set by the handshake.
     connection: Mutex<Option<ConnectionTo<Agent>>>,
+    /// Capabilities negotiated with this server, if initialize succeeded.
+    server_capabilities: Mutex<Option<crate::session::ServerCapabilities>>,
     status: Mutex<ConnectionStatus>,
     session_id: Mutex<Option<String>>,
     /// Instruction version applied to the current session by the tag-only path.
@@ -277,6 +291,9 @@ struct ConnInner {
     features: AtomicBool,
     /// Opt-in project memory/instructions path, mirrored from Core.
     projects: AtomicBool,
+    /// Set after a successful plain-ACP load so Core can relist once and
+    /// refresh the cache's freshness token from the server's current metadata.
+    plain_relist: AtomicBool,
     /// Fresh-cache opens suppress the replayed stream; cleared on ready.
     suppress_replay: AtomicBool,
     /// Stale-cache opens ask for a bounded TAIL and merge it into the painted
@@ -358,6 +375,7 @@ impl Conn {
                 config,
                 spec: Mutex::new(Some(spec)),
                 connection: Mutex::new(None),
+                server_capabilities: Mutex::new(None),
                 status: Mutex::new(ConnectionStatus::Disconnected),
                 session_id: Mutex::new(None),
                 project_instruction_version: Mutex::new(None),
@@ -367,6 +385,7 @@ impl Conn {
                 closing: AtomicBool::new(false),
                 features: AtomicBool::new(true),
                 projects: AtomicBool::new(false),
+                plain_relist: AtomicBool::new(false),
                 suppress_replay: AtomicBool::new(false),
                 merge_replay: AtomicBool::new(false),
                 ready: Mutex::new(Some(ready_tx)),
@@ -420,23 +439,27 @@ mod tests {
                     seen.lock().push(format!("{owned}:{id}"));
                     Ok(())
                 }),
+                0,
             );
         }
         assert!(respond_permission(
             "spine-test-perm-b",
-            PermissionOutcome::Cancelled
+            PermissionOutcome::Cancelled,
+            None
         )
         .is_ok());
         assert_eq!(*seen.lock(), vec!["spine-test-perm-b:spine-test-perm-b".to_string()]);
         // The same id cannot be answered twice, and the other owner survives.
         assert!(respond_permission(
             "spine-test-perm-b",
-            PermissionOutcome::Cancelled
+            PermissionOutcome::Cancelled,
+            None
         )
         .is_err());
         assert!(respond_permission(
             "spine-test-perm-a",
-            PermissionOutcome::Cancelled
+            PermissionOutcome::Cancelled,
+            None
         )
         .is_ok());
         assert_eq!(seen.lock().len(), 2);
@@ -454,6 +477,7 @@ mod tests {
                 Ok(())
             }),
             None,
+            0,
         );
         assert!(accepted);
 
@@ -467,6 +491,7 @@ mod tests {
             "desk", // a roam peer with the same server-chosen id
             Arc::new(|_id, _outcome| Ok(())),
             Some(Arc::new(move |error| seen_reject.lock().push(error.to_string()))),
+            0,
         );
         assert!(!accepted, "a second wire must not overwrite the answer closure");
         assert!(rejected.lock()[0].contains("duplicate permission request"));
@@ -474,12 +499,38 @@ mod tests {
 
         // Answering still reaches the FIRST owner; the duplicate never got a
         // registry entry, so its prompt cannot be answered by mistake.
-        assert!(respond_permission("spine-test-dup-call", PermissionOutcome::Cancelled).is_ok());
+        assert!(respond_permission("spine-test-dup-call", PermissionOutcome::Cancelled, None).is_ok());
         assert_eq!(*first.lock(), vec!["spine-test-dup-call".to_string()]);
-        assert!(respond_permission("spine-test-dup-call", PermissionOutcome::Cancelled).is_err());
+        assert!(respond_permission("spine-test-dup-call", PermissionOutcome::Cancelled, None).is_err());
 
-        unregister_permission_answer("spine-test-dup-call");
+        unregister_permission_answer("spine-test-dup-call", 0);
         install_alert_hook(Arc::new(|_| {})); // leave no state for other tests
+    }
+
+    #[test]
+    fn permission_ids_are_scoped_by_core_owner() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        for (owner, label) in [(101, "a"), (202, "b")] {
+            let seen = seen.clone();
+            register_permission_answer(
+                "shared-permission".to_string(),
+                Arc::new(move |id, _outcome| {
+                    seen.lock().push(format!("{label}:{id}"));
+                    Ok(())
+                }),
+                owner,
+            );
+        }
+
+        assert!(respond_permission("shared-permission", PermissionOutcome::Cancelled, Some(101)).is_ok());
+        assert_eq!(*seen.lock(), vec!["a:shared-permission".to_string()]);
+        assert!(respond_permission("shared-permission", PermissionOutcome::Cancelled, Some(202)).is_ok());
+        assert_eq!(
+            *seen.lock(),
+            vec!["a:shared-permission".to_string(), "b:shared-permission".to_string()]
+        );
+        unregister_permission_answer("shared-permission", 101);
+        unregister_permission_answer("shared-permission", 202);
     }
 
     #[test]
@@ -504,7 +555,7 @@ mod tests {
         assert_ne!(first, second, "two forms must never share one reply key");
         assert_ne!(first, elicitation);
         // An unknown key is an error, never a reply to the last form.
-        assert!(!answer_request(PendingRequest::RecipeParams, &first, json!({})));
+        assert!(!answer_request(PendingRequest::RecipeParams, &first, json!({}), None));
     }
 
     #[test]
@@ -517,7 +568,7 @@ mod tests {
 
     #[test]
     fn initialize_declares_mcp_apps_host_capability() {
-        let p = initialize_params();
+        let p = initialize_params_for(true);
         assert_eq!(
             p.pointer(
                 "/clientCapabilities/_meta/goose/mcpHostCapabilities/\
@@ -548,7 +599,7 @@ mod tests {
             initial_recipe_id: None,
             initial_project_id: None,
         };
-        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"), true, false);
+        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"), true, false, true);
         assert_eq!(
             p.pointer("/_meta/client").and_then(Value::as_str),
             Some("grouse-desktop")
@@ -563,7 +614,7 @@ mod tests {
         );
 
         // Absent/empty ids are omitted, never emitted as `""`.
-        let p = session_new_params(&cfg, None, Some(""), None, true, false);
+        let p = session_new_params(&cfg, None, Some(""), None, true, false, true);
         assert!(p.pointer("/_meta/recipeId").is_none());
         assert!(p.pointer("/_meta/projectId").is_none());
     }
@@ -590,6 +641,7 @@ mod tests {
             None,
             true,
             true,
+            true,
         );
         assert!(tagged.pointer("/_meta/projectId").is_none());
         assert_eq!(
@@ -605,6 +657,7 @@ mod tests {
             None,
             true,
             false,
+            true,
         );
         assert_eq!(
             legacy.pointer("/_meta/projectId").and_then(Value::as_str),

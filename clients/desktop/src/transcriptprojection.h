@@ -66,6 +66,7 @@ private:
     QString &m_tailRendered;
     QString &m_itemOldestId;
     bool &m_itemHasOlder;
+    bool &m_itemCached;
     QList<QVariantMap> &m_olderPending;
     bool &m_loadingOlder;
     // The oldest position the client holds when the page was asked for. A row below

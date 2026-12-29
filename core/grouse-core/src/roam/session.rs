@@ -23,7 +23,7 @@ impl RoamPeer {
 
     /// Open/reload a peer session. `force` ignores cache freshness and takes a
     /// full replay (the desktop's "reload from the start").
-    pub fn open_session_with(&self, session_id: String, cwd: String, force: bool) {
+    pub fn open_session_with(&self, session_id: String, _cwd: String, force: bool) {
         match self.status() {
             // Syncing is accepted for the same reason Connecting is: the command queue
             // lives on the PEER, so a command sent now is buffered and runs when the
@@ -37,20 +37,35 @@ impl RoamPeer {
         }
         // The wire id is raw; the display id carries this peer's namespace.
         let raw = self.strip_prefix(&session_id);
-        // The peer's OWN cwd beats the caller's: `open_on_peer` in lib.rs only
-        // has the main connection's `last_config`, which is empty on a
-        // roam-only client and wrong when the remote goose rewrote
-        // `working_dir`. `session/load` silently rewrites it from what we send,
-        // so using the main cwd would move the peer's session. The caller's
-        // value is still the fallback for a session we know nothing about.
+        // Only the peer's own session metadata is authoritative for a load.
+        // `session/load` rewrites working_dir from the value sent, so a caller
+        // supplied path (especially the main connection's) must never be used
+        // as a fallback for an unknown session.
         let cwd = <Self as ChatEndpoint>::session_cwd(self, &session_id)
-            .filter(|known| !known.is_empty())
-            .unwrap_or(cwd);
+            .filter(|known| !known.is_empty());
+        let Some(cwd) = cwd else {
+            self.listener.on_session_open_failed(
+                session_id,
+                "no known working directory for this Roam session".to_string(),
+            );
+            return;
+        };
         let _ = self.cmd_tx.send(PeerCommand::OpenSession {
             session_id: raw,
             cwd,
             force,
         });
+    }
+
+    /// Update the peer-owned cwd metadata after a successful working-dir rewrite.
+    /// Hidden file hosts are invalidated by Core at the same time, so the next
+    /// host is created in the new directory rather than reused at the old one.
+    pub(crate) fn update_session_cwd(&self, display: &str, cwd: &str) {
+        let raw = self.strip_prefix(display);
+        self.inner
+            .lock()
+            .session_cwds
+            .insert(raw, cwd.to_string());
     }
 
     /// Create a fresh session on this peer. The peer's goose has no default
@@ -69,6 +84,24 @@ impl RoamPeer {
         match self.status() {
             ConnectionStatus::Ready | ConnectionStatus::Connecting => {}
             _ => return,
+        }
+        let requested = cwd.trim().to_string();
+        let cwd = if requested.is_empty() {
+            // Normal New Chat actions use a cwd already known on THIS peer.
+            // If there is none, refuse rather than borrowing Main's path or
+            // inventing a remote directory.
+            self.default_cwd().unwrap_or_default()
+        } else {
+            requested
+        };
+        if cwd.is_empty() {
+            self.listener.on_status(ConnectionStatus::Alert {
+                message: format!(
+                    "roam peer '{}' has no known working directory; choose one explicitly for a new session",
+                    self.label
+                ),
+            });
+            return;
         }
         let _ = self.cmd_tx.send(PeerCommand::NewSession { cwd, mode });
     }
@@ -150,6 +183,7 @@ impl RoamPeer {
     /// session. Call from a UI/intent thread, not from inside the dispatch
     /// loop.
     pub fn rpc(&self, method: &str, params: Value) -> Result<Value, AcpError> {
+        crate::session::ensure_rpc_supported(method, self.supports_goose())?;
         let conn = { self.inner.lock().conn.clone() }
             .ok_or_else(|| AcpError::internal_error().data("roam peer not connected"))?;
         let msg = UntypedMessage::new(method, self.wire_params(params))?;
@@ -278,12 +312,22 @@ impl RoamPeer {
         cwd: String,
         force: bool,
     ) -> Result<(), AcpError> {
+        let key = self.cache_key(&raw);
+        if cwd.is_empty() {
+            let message = "a Roam session/load requires a known absolute working directory";
+            if self.hub.is_displayed(&key) {
+                self.listener.on_session_open_failed(
+                    format!("roam:{}:{}", self.label, raw),
+                    format!("session/load failed: {message}"),
+                );
+            }
+            return Err(AcpError::invalid_params().data(message));
+        }
         // Paint the cache and make this session the displayed one BEFORE the
         // load: replay chunks may arrive ahead of the reply, and they must land
         // in the store the UI is watching. This is the same paint policy the
         // main connection applies (one implementation, `session::plan_paint`).
         self.save_open_transcript();
-        let key = self.cache_key(&raw);
         // A TURN IN FLIGHT makes the peer's copy incomplete by construction: goose
         // persists a message when it finishes, so no replay can contain the reply
         // being streamed — and a replay that replaces the store deletes it (and
@@ -295,7 +339,7 @@ impl RoamPeer {
             String::new()
         } else {
             let list = self.inner.lock().sessions.clone();
-            freshness_stamp(self.host.as_ref(), &list, &key)
+            freshness_stamp(self.host.as_ref(), &list, &key, self.supports_goose())
         };
         {
             let mut inner = self.inner.lock();
@@ -419,12 +463,16 @@ impl RoamPeer {
         mode: Option<&str>,
         notify_new: bool,
     ) -> Result<(), AcpError> {
+        if cwd.is_empty() {
+            return Err(AcpError::invalid_params()
+                .data("a Roam session/new requires a known absolute working directory"));
+        }
         // The remote goose's session/new deserializer REQUIRES mcpServers
         // (a missing field is a hard protocol error, not a default) — the
         // shared builder sends it for every transport.
         // A peer session has no grouse tags to write: the mode is a client convention and
         // this is the peer's own goose. `features` off is the same packet.
-        let params = crate::session::session_new_params("grouse", cwd, None, None, mode, false);
+        let params = crate::session::session_new_params("grouse", cwd, None, None, mode, false, self.supports_goose());
         let reply = cx
             .send_request(UntypedMessage::new("session/new", params)?)
             .block_task()
@@ -467,16 +515,25 @@ impl RoamPeer {
         self.report_session_opened(&key);
         // The created session must enter the peer's list or the app's drawer
         // never learns it exists (and cannot route a chat to it). Re-list.
-        let relist = tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            list_all_peer_sessions(cx, &[]),
-        )
-        .await;
-        if let Ok(Ok(list)) = relist {
-            // The new chat is empty, so the mode walk cannot see it yet —
-            // `open_session_mode` (set below) is what the synthetic row reads.
-            let modes = peer_session_modes(cx).await;
-            self.apply_sessions_with_modes(&list, &modes);
+        if self
+            .server_capabilities()
+            .is_some_and(|caps| caps.session_list)
+        {
+            let relist = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                list_all_peer_sessions(cx, &[], self.supports_goose()),
+            )
+            .await;
+            if let Ok(Ok(list)) = relist {
+                // The new chat is empty, so the mode walk cannot see it yet —
+                // `open_session_mode` (set below) is what the synthetic row reads.
+                let modes = if self.supports_goose() {
+                    peer_session_modes(cx, true).await
+                } else {
+                    HashMap::new()
+                };
+                self.apply_sessions_with_modes(&list, &modes);
+            }
         }
         Ok(())
     }
@@ -639,9 +696,20 @@ impl RoamPeer {
             }
             // The cache-freshness baseline lives in the core, shared with the
             // main list. A peer's own list is the only place these counts
-            // arrive, so publish them without emitting a touch event.
+            // arrive, so publish them without emitting a touch event. Read the
+            // capability from the lock already held here; calling
+            // `supports_goose()` would re-lock the non-reentrant peer mutex.
+            let goose = inner
+                .server_capabilities
+                .as_ref()
+                .map(|caps| caps.supports_goose())
+                .unwrap_or(false);
             for summary in &sessions {
-                let token = crate::session::freshness_token(summary.message_count);
+                let token = crate::session::freshness_token_for_session(
+                    summary.message_count,
+                    &summary.updated_at,
+                    goose,
+                );
                 self.host.record_freshness(&summary.id, &token);
                 // The mode too: a peer chat's turn ends like any other, and the
                 // advisor decides whether to review it from this.

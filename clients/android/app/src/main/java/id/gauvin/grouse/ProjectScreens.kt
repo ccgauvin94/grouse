@@ -110,6 +110,7 @@ import kotlinx.serialization.json.contentOrNull
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
+    val gooseAvailable = cm.mainCapabilities?.gooseSupport == true
     LaunchedEffect(Unit) { cm.refreshSidebar() }
     var actionsFor by remember { mutableStateOf<SessionInfo?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -172,12 +173,12 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
     // and this screen disagreed — most visibly on the assistant project.
     val proj = cm.projects.value.firstOrNull { it.name.equals(project, true) }
     val projectId = proj?.id
-    LaunchedEffect(projectId, cm.projectsEnabled.value) {
+    LaunchedEffect(projectId, cm.projectsEnabled.value, gooseAvailable) {
         instr = null
         memory = null
         instrNote = null
         memoryNote = null
-        if (cm.projectsEnabled.value && projectId != null) {
+        if (gooseAvailable && cm.projectsEnabled.value && projectId != null) {
             instrBusy = true
             memoryBusy = true
             cm.loadProjectInstructionsForEditor(projectId) { error ->
@@ -263,7 +264,7 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                         )
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(enabled = !instrBusy && proj != null && (
+                            TextButton(enabled = gooseAvailable && !instrBusy && proj != null && (
                                 if (cm.projectsEnabled.value) {
                                     instrText != projectId?.let { cm.projectInstructions[it] }.orEmpty()
                                 } else {
@@ -294,7 +295,7 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                     }
                 }
             }
-            if (cm.projectsEnabled.value && projectId != null) item {
+            if (gooseAvailable && cm.projectsEnabled.value && projectId != null) item {
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
                         Text("Memory", style = MaterialTheme.typography.titleSmall)
@@ -309,7 +310,7 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
-                                enabled = !memoryBusy && memoryText !=
+                                enabled = gooseAvailable && !memoryBusy && memoryText !=
                                     projectId.let { id -> cm.projectMemory[cm.projectMemoryKey(id, "notes")] }.orEmpty(),
                                 onClick = {
                                     memoryBusy = true
@@ -347,7 +348,7 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                     // Filing is by project id. A project is a TAG, not a directory -- creating
                     // a session in a path named after it produced "invalid directory path" for
                     // every project made since projects went virtual.
-                    .clickable {
+                    .clickable(enabled = gooseAvailable) {
                         projectId?.let { cm.newChatInProject(it); goToChat() }
                     }) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -386,7 +387,7 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                 }
             }
             item {
-                TextButton(onClick = { confirmDelete = true },
+                TextButton(enabled = gooseAvailable, onClick = { confirmDelete = true },
                     modifier = Modifier.padding(top = 18.dp, bottom = 24.dp)) {
                     Text(stringResource(R.string.delete_project), color = MaterialTheme.colorScheme.error)
                 }

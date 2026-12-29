@@ -18,6 +18,11 @@ Controls.Dialog {
     width: Math.min(520, parent && parent.Window.window ? parent.Window.window.width * 0.9 : 520)
     height: Math.min(560, maxDialogHeight)
 
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
     readonly property real maxDialogHeight: parent && parent.Window.window
         ? parent.Window.window.height * 0.9
         : 560
@@ -28,7 +33,13 @@ Controls.Dialog {
     readonly property real maxFormHeight: Math.max(Kirigami.Units.gridUnit * 10,
                                                    maxDialogHeight - dialogChrome)
 
-    onOpened: Mgr.refreshGlobalExtensions()
+    onOpened: {
+        if (!dialog.mainGooseSupported) {
+            dialog.close()
+            return
+        }
+        Mgr.refreshGlobalExtensions()
+    }
 
     contentItem: Controls.ScrollView {
         implicitHeight: Math.min(560, dialog.maxFormHeight)
@@ -97,7 +108,9 @@ Controls.Dialog {
                     Controls.Switch {
                         id: extensionSwitch
                         Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
-                        onToggled: Mgr.setGlobalExtensionEnabled(edel.eKey, checked)
+                        enabled: dialog.mainGooseSupported
+                        onToggled: if (dialog.mainGooseSupported)
+                            Mgr.setGlobalExtensionEnabled(edel.eKey, checked)
                     }
                     Binding {
                         target: extensionSwitch
@@ -130,8 +143,9 @@ Controls.Dialog {
                             Controls.Switch {
                                 id: toolSwitch
                                 Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
-                                enabled: edel.eEnabled
-                                onToggled: Mgr.setGlobalToolEnabled(edel.eKey, modelData.name, checked)
+                                enabled: dialog.mainGooseSupported && edel.eEnabled
+                                onToggled: if (dialog.mainGooseSupported)
+                                    Mgr.setGlobalToolEnabled(edel.eKey, modelData.name, checked)
                             }
                             Binding {
                                 target: toolSwitch

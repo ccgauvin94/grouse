@@ -255,7 +255,9 @@ fun cronInEnglish(cron: String): String {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipeScreen(cm: ConnectionManager, nav: NavController, recipeId: String, onOpenChat: () -> Unit) {
-    LaunchedEffect(cm.online.value) { if (cm.online.value) cm.refreshSchedules() }
+    LaunchedEffect(cm.online.value, cm.mainCapabilities?.gooseSupport) {
+        if (cm.online.value && cm.gooseSupported(null)) cm.refreshSchedules()
+    }
     val r = cm.recipes.value.firstOrNull { it.id == recipeId }
     val job = r?.let { rec -> cm.schedules.value.firstOrNull { it.source.endsWith(rec.filePath) || rec.filePath.endsWith(it.source) } }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -523,9 +525,11 @@ private fun RecipeModelSheet(
     onPick: (String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    LaunchedEffect(Unit) { cm.refreshModelSheet() }
+    LaunchedEffect(Unit) { cm.refreshRecipeModelSheet() }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        val config = cm.config.value
+        // Recipes and their provider inventory are Main-global. If a peer chat is
+        // still displayed, do not mix that chat's config/models into this picker.
+        val config = if (cm.currentEndpointPeer == null) cm.config.value else emptyList()
         val activeProvider = config.firstOrNull { it.id == "provider" }?.currentValue.orEmpty()
         val modelLabels = config.firstOrNull { it.id == "model" }?.choices
             ?.associate { it.value to it.label }.orEmpty()
@@ -541,7 +545,12 @@ private fun RecipeModelSheet(
         val providerIds = if (browsing.isNotBlank() && browsing !in usable) usable + browsing
                           else usable
         val providerNames = cm.providers.value.associate { it.id to it.name }
-        val models = recipeModelChoices(browsing, cm.providers.value, config, cm.knownModels.value)
+        val models = recipeModelChoices(
+            browsing,
+            cm.providers.value,
+            config,
+            if (cm.currentEndpointPeer == null) cm.knownModels.value else emptySet(),
+        )
         fun labelOf(m: String) = if (browsing == activeProvider) modelLabels[m] ?: m else m
         val shown = models.filter {
             query.isBlank() || it.contains(query, true) || labelOf(it).contains(query, true)

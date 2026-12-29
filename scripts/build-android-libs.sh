@@ -124,6 +124,9 @@ done
 #    inside the workspace or it fails before generating anything.
 (cd core && uniffi-bindgen generate --library target/debug/libgrouse_core.so \
     --language kotlin --out-dir "$STAGE/bindings" --no-format)
+# The generator emits trailing spaces on some Kotlin lines. Normalize them in
+# the staged output so regeneration is reproducible and git diff --check is clean.
+find "$STAGE/bindings" -type f -name '*.kt' -exec sed -i 's/[[:space:]]*$//' {} +
 
 # 4. Swap into place: the generated bindings live next to the crate, and the
 #    aar module compiles a staged copy alongside the .so files. --out-dir

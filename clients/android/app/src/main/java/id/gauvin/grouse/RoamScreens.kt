@@ -199,7 +199,8 @@ fun RoamBrowse(cm: ConnectionManager, nav: NavController, onOpen: () -> Unit,
         .filter { it.sessionId.startsWith("roam:") }
         .mapNotNull { s ->
             val p = ConnectionManager.roamPeer(s.sessionId) ?: return@mapNotNull null
-            if (status[p]?.contentEquals("ready") != true) null else p to s
+            val caps = cm.capabilitiesForEndpoint("roam:$p")
+            if (status[p]?.contentEquals("ready") != true || caps?.sessionList != true) null else p to s
         }
         .groupBy({ it.first }, { it.second })
     // The endpoint NAME is the group for a roam chat, so searching "laptop" surfaces that
@@ -614,6 +615,8 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
     )
     val st = cm.roamStatus[label]
     val ready = st == "ready"
+    val gooseAvailable = cm.capabilitiesForEndpoint("roam:$label")?.gooseSupport == true
+    val historyAvailable = cm.capabilitiesForEndpoint("roam:$label")?.sessionList == true
     val statusColor = when {
         ready -> MaterialTheme.statusColors.online
         st?.startsWith("connecting") == true -> MaterialTheme.statusColors.connecting
@@ -621,12 +624,12 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
         else -> MaterialTheme.colorScheme.outline
     }
     val sessions = cm.sessions.value
-        .filter { ConnectionManager.roamPeer(it.sessionId) == label }
+        .filter { ConnectionManager.roamPeer(it.sessionId) == label && historyAvailable }
 
     // The advisor pin lives on the ENDPOINT's config, so this page reads it rather than
     // trusting a value from the main server. Only a live endpoint can answer.
-    LaunchedEffect(label, ready) { if (ready) cm.readAdvisorFor(label) }
-    if (advisorSheet) AdvisorModelSheet(cm, peer = label) { advisorSheet = false }
+    LaunchedEffect(label, ready, gooseAvailable) { if (ready && gooseAvailable) cm.readAdvisorFor(label) }
+    if (advisorSheet && gooseAvailable) AdvisorModelSheet(cm, peer = label) { advisorSheet = false }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -669,11 +672,13 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
                     // Same row shape as Settings → Dev: one line saying provider · model,
                     // or "Chat's model" when this endpoint holds no pin. Opening it reads
                     // the endpoint's own keys again.
-                    val (advProvider, advModel) = cm.advisorFor(label)
-                    SettingsNavRow(
-                        label = "Advisor model",
-                        subtitle = advisorModelLabel(advProvider, advModel),
-                    ) { advisorSheet = true }
+                    if (gooseAvailable) {
+                        val (advProvider, advModel) = cm.advisorFor(label)
+                        SettingsNavRow(
+                            label = "Advisor model",
+                            subtitle = advisorModelLabel(advProvider, advModel),
+                        ) { advisorSheet = true }
+                    }
                 }
             }
             item {
@@ -681,7 +686,9 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 4.dp))
             }
-            if (sessions.isEmpty()) {
+            if (!historyAvailable) {
+                item { SettingCaption("Session history is not available on this endpoint.") }
+            } else if (sessions.isEmpty()) {
                 item { SettingCaption("No chats on this endpoint yet.") }
             } else {
                 sessions.sortedWith(
@@ -730,10 +737,10 @@ fun RoamEndpointScreen(cm: ConnectionManager, nav: NavController, label: String)
 
 /** Prompt for a working dir to create a new chat on a roam peer. goose natively
  *  honors the cwd on session/new (a `serve --roam` host defaults to $HOME
- *  otherwise); blank falls back to the config cwd in the core. */
+ *  otherwise); blank uses only a cwd known on this peer, never Main's config. */
 @Composable
 private fun RoamNewChatDialog(cm: ConnectionManager, peerName: String, onDone: () -> Unit) {
-    var cwd by rememberSaveable { mutableStateOf(cm.workingDir()) }
+    var cwd by rememberSaveable { mutableStateOf("") }
     var labelProblem by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDone,

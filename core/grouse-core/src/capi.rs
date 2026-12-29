@@ -180,7 +180,15 @@ use crate::{
 /// 37: `grouse_project_sessions` — enumerate the local index for save-time fan-out.
 /// 38: `grouse_unstable_project_tool_call` — synchronous project tool calls for
 /// thin desktop clients running on the core worker.
-pub const GROUSE_ABI_VERSION: u32 = 38;
+///
+/// 39: `grouse_capabilities` — read-only JSON snapshot of the session endpoint's
+/// negotiated `EndpointCapabilities` (goose_support, session_list,
+/// load_session, session_delete, protocol_version, agent_name, agent_version).
+/// No listener slot changed; a desktop built for 39 calls the symbol
+/// unconditionally, so an older `.so` must be refused at load.
+/// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
+/// to 39 with the declaration.
+pub const GROUSE_ABI_VERSION: u32 = 39;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -1000,6 +1008,7 @@ pub extern "C" fn grouse_core_create(
             table: listener,
             user_data,
         }));
+        unstable.set_owner(core.clone());
         Box::into_raw(Box::new(CoreHandle { core, unstable })) as *mut c_void
     }))
     .unwrap_or_else(|_| {
@@ -1654,6 +1663,20 @@ pub extern "C" fn grouse_connected(h: *mut c_void) -> i32 {
     catch_unwind(AssertUnwindSafe(|| handle(h).core.connected() as i32)).unwrap_or(0)
 }
 
+/// Read-only snapshot of the negotiated capabilities for `session_id` as a
+/// JSON `EndpointCapabilities` object. An empty/NULL id selects the MAIN wire.
+/// Empty/default (`{}` fields false, protocol version 0) is returned before the
+/// first handshake. Clients read this on Ready/session open to degrade the UI
+/// per endpoint.
+#[no_mangle]
+pub extern "C" fn grouse_capabilities(h: *mut c_void, session_id: *const c_char) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let session_id = unsafe { c_param(session_id) }.unwrap_or("").to_string();
+        c_json(&handle(h).core.capabilities(session_id))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// Rewrite each tool run's label with a short model-written line (issue #13).
 #[no_mangle]
 pub extern "C" fn grouse_set_run_summaries(h: *mut c_void, on: i32) {
@@ -1861,7 +1884,7 @@ pub extern "C" fn grouse_roam_new_session(h: *mut c_void, label: *const c_char) 
 }
 
 /// New chat on a roam peer in a caller-chosen working dir (long-press on the
-/// new-chat button). NULL/empty `cwd` falls back to the config cwd.
+/// new-chat button). NULL/empty `cwd` uses only a cwd known on that peer.
 /// A roam peer's new chat, in a mode (`grouse.mode`: dev / chat / null).
 #[no_mangle]
 pub extern "C" fn grouse_roam_new_session_with_mode(

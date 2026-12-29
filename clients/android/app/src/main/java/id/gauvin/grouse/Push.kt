@@ -166,7 +166,10 @@ class GoosePushService : PushService() {
         // (Push.refresh) and lands here again. NOTE: this is the only publication path; the
         // external-registry POST that used to sit here was removed 2026-09-15 — Grouse clients
         // must not depend on server-side plumbing we invented (Grouse/Goose contract).
-        ConnectionManager.get(this).publishPushEndpoint(endpoint.url)
+        val cm = ConnectionManager.get(this)
+        // Publication is Main operator config, not a peer chat's config. The manager
+        // repeats this guard for every caller; keep the service path explicit too.
+        if (cm.mainCapabilities?.gooseSupport == true) cm.publishPushEndpoint(endpoint.url)
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {}

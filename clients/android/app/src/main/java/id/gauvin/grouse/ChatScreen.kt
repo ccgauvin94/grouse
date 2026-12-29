@@ -827,6 +827,14 @@ fun ChatScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Un
                 // label, and what has been handed over, painted above the conversation
                 // instead of left to a tool call the user cannot see.
                 cm.currentThreadLabel?.let { label -> ThreadPanel(cm, label) }
+                if (cm.itemCached.value) {
+                    Text(
+                        text = "Cached transcript · updating…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    )
+                }
                 ChatTranscript(
                     cm = cm,
                     listState = listState,
@@ -1692,7 +1700,8 @@ internal fun ComposerSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-            val attachmentsEnabled = cm.features.value && cm.grouseToolsEnabled.value
+            val gooseAvailable = cm.currentGooseSupported
+            val attachmentsEnabled = gooseAvailable && cm.features.value && cm.grouseToolsEnabled.value
             // Attach squares, Claude-style: three equal tiles across the top.
             Row(Modifier.fillMaxWidth()) {
                 listOf(
@@ -1740,8 +1749,9 @@ internal fun ComposerSheet(
             Spacer(Modifier.height(8.dp))
 
             // Tools for this chat (session-scoped toggles + per-extension tool lists).
-            LaunchedEffect(Unit) {
-                if (cm.extensions.value.isEmpty()) cm.loadExtensions()
+            if (gooseAvailable) LaunchedEffect(Unit) {
+                // The session catalog belongs to this chat's owner. Do not populate it
+                // from Main's global extension list while a peer chat is displayed.
                 cm.refreshSessionSheet()
                 // A peer session's explicit calls race its session/load replay —
                 // one fetch can return empty (the SDK's routing settles after
@@ -1755,7 +1765,7 @@ internal fun ComposerSheet(
             // this chat doing, and what may it use. Same mark, same name as the app-bar "…"
             // menu and the header glyph: one feature, one symbol, wherever it is entered.
             val laneCount = cm.activity.value.count { it.running }
-            OutlinedButton(
+            if (gooseAvailable) OutlinedButton(
                 onClick = { onDismiss(); onActivity() },
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1775,12 +1785,12 @@ internal fun ComposerSheet(
             }
             Spacer(Modifier.height(8.dp))
 
-            ToolManagementBody(cm, title = "Tools")
+            if (gooseAvailable) ToolManagementBody(cm, title = "Tools")
             Spacer(Modifier.height(4.dp))
             HorizontalDivider()
             Spacer(Modifier.height(8.dp))
             // Compact conversation — was in the Tune panel; the + sheet is its home now.
-            OutlinedButton(onClick = { cm.compact() }, enabled = !cm.compacting.value,
+            if (gooseAvailable) OutlinedButton(onClick = { cm.compact() }, enabled = !cm.compacting.value,
                 modifier = Modifier.fillMaxWidth()) {
                 if (cm.compacting.value) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

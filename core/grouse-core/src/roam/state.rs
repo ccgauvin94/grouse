@@ -205,6 +205,7 @@ pub(crate) fn freshness_stamp(
     host: &dyn crate::session::DispatchHost,
     list: &[SessionSummary],
     key: &str,
+    goose: bool,
 ) -> String {
     let stamp = host.freshness(key);
     if !stamp.is_empty() {
@@ -212,7 +213,13 @@ pub(crate) fn freshness_stamp(
     }
     list.iter()
         .find(|s| s.id == key)
-        .map(|s| crate::session::freshness_token(s.message_count))
+        .map(|s| {
+            crate::session::freshness_token_for_session(
+                s.message_count,
+                &s.updated_at,
+                goose,
+            )
+        })
         .unwrap_or_default()
 }
 

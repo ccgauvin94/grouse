@@ -127,6 +127,7 @@ bool CoreBridge::resolve()
     RESOLVE(grouse_status);
     RESOLVE(grouse_ready);
     RESOLVE(grouse_connected);
+    RESOLVE(grouse_capabilities);
     RESOLVE(grouse_set_run_summaries);
     RESOLVE(grouse_set_features);
     RESOLVE(grouse_features);
@@ -250,7 +251,7 @@ bool CoreBridge::resolve()
     // ABI 30 adds grouse_unstable_providers_refresh{, _for} (grouse#93).
     // ABI 31 adds slash_command records; ABI 32 adds grouse_artifacts (the
     // artifacts shelf, grouse#123).
-    static constexpr unsigned kExpectedAbiVersion = 38;
+    static constexpr unsigned kExpectedAbiVersion = 39;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -264,7 +265,7 @@ bool CoreBridge::resolve()
     // left an otherwise accepted .so one NULL call away from a crash (the first
     // user of an unchecked Q_INVOKABLE). The size assertion makes a future
     // member without a REQUIRE line a build error instead of a runtime gap.
-    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 137,
+    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 138,
                   "AimsApi gained a symbol: add it to the resolve + REQUIRE lists");
     QStringList missing;
 #define REQUIRE(name) do { if (!a.name) missing << QStringLiteral(#name); } while (0)
@@ -276,7 +277,7 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_cancel); REQUIRE(grouse_set_config_option); REQUIRE(grouse_rename_session); REQUIRE(grouse_open_thread);
     REQUIRE(grouse_open_issue); REQUIRE(grouse_new_issue); REQUIRE(grouse_prepared_send);
     REQUIRE(grouse_current_thread_label); REQUIRE(grouse_archive_session); REQUIRE(grouse_unarchive_session); REQUIRE(grouse_delete_session);
-    REQUIRE(grouse_respond_permission); REQUIRE(grouse_status); REQUIRE(grouse_ready); REQUIRE(grouse_connected);
+    REQUIRE(grouse_respond_permission); REQUIRE(grouse_status); REQUIRE(grouse_ready); REQUIRE(grouse_connected); REQUIRE(grouse_capabilities);
     REQUIRE(grouse_set_features); REQUIRE(grouse_features); REQUIRE(grouse_set_assistant_stack); REQUIRE(grouse_assistant_stack); REQUIRE(grouse_set_run_summaries); REQUIRE(grouse_set_image_rescale); REQUIRE(grouse_image_rescale); REQUIRE(grouse_tasks_refresh);
     REQUIRE(grouse_activity); REQUIRE(grouse_tasks_paint); REQUIRE(grouse_task_close); REQUIRE(grouse_task_snooze);
     REQUIRE(grouse_task_react); REQUIRE(grouse_decision_answer); REQUIRE(grouse_prepared_decide); REQUIRE(grouse_assistant_project); REQUIRE(grouse_run_summaries); REQUIRE(grouse_active_session_id);

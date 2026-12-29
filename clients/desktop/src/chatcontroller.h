@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QHash>
 #include <functional>
 #include <QList>
@@ -113,6 +114,12 @@ public:
     void enqueue(const PendingSend &p);
     void bindSessionAfterAttach();
     bool mainWireConnected() const;
+    /// Read-only per-endpoint capability snapshot (EMPTY before the first
+    /// handshake). Populated from `grouse_capabilities` on Ready/session open;
+    /// clients use it to hide Goose-only and history/list/delete controls the
+    /// endpoint does not advertise.
+    QJsonObject endpointCapabilities() const { return m_endpointCaps; }
+    void refreshEndpointCapabilities();
 
     // --- attachments ---------------------------------------------------------
     QStringList pickAttachmentFiles();
@@ -165,6 +172,9 @@ private:
     QList<PendingSend> &m_pendingQueue;
     int &m_sendSeq;
     QHash<QString, QList<QVariantList>> &m_pendingAttachments;
+    /// Per-endpoint capability snapshot (EMPTY until the first Ready). See
+    /// `endpointCapabilities()`.
+    QJsonObject m_endpointCaps;
 
     // Thin forwards to the QML facade / other extracted units.
     QString host() const;
@@ -201,6 +211,7 @@ private:
     void finishTail(int lookback = 4);
     /// The chat this controller has open (empty when none).
     QString openedSessionId() const { return m_currentSessionId; }
+    QString capabilitySessionId() const;
     void loadToolCache(const QString &sessionId);
     void publishToolGroups();
     QString sessionPeerLabel(const QString &sessionId) const;
