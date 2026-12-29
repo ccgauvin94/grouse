@@ -49,7 +49,8 @@ interface for the Kotlin app and a C ABI for the desktop app. The UIs are native
 thin; protocol behavior is not duplicated in them.
 
 - `core/grouse-core`: ACP client built on the goose SDK. Connection, sessions,
-  prompts, tools, permissions, transcript, caches.
+  prompts, tools, permissions, transcript, caches. See the proposed
+  [portable ACP architecture](docs/ACP-AGNOSTIC-CLIENT.md) for the base/Goose/Grouse split.
 - `core/grouse-roam-core`: roam transport (iroh).
 - `core/grouse-unstable`: `_goose/unstable/*` shim for server methods not yet in the
   SDK.
