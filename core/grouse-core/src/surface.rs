@@ -52,9 +52,9 @@ macro_rules! record_surface {
 
 use crate::attachments::{FileEvent, UploadedFile};
 use crate::{
-    AdvisorNote, ActiveWork, Artifact, ConfigChoice, ConfigOption, Item, ItemKind, PermissionOption,
-    PermissionRequest, ProjectSummary, PromptBlock, SessionOwner, SessionSummary, SlashCommand,
-    SubagentStep, ToolCall, TranscriptOp,
+    AdvisorNote, ActiveWork, Artifact, ConfigChoice, ConfigOption, EndpointCapabilities, Item,
+    ItemKind, PermissionOption, PermissionRequest, ProjectSummary, PromptBlock, SessionOwner,
+    SessionSummary, SlashCommand, SubagentStep, ToolCall, TranscriptOp, TranscriptWindow,
 };
 
 /// The same for an enum whose variants all carry fields (`{ .. }` matches them).
@@ -191,11 +191,36 @@ record_surface!(
 );
 
 record_surface!(
+    TranscriptWindow,
+    WINDOW_FIELDS,
+    "window":
+    oldest_id,
+    newest_id,
+    has_older,
+    cached,
+);
+
+record_surface!(
     SessionOwner,
     OWNER_FIELDS,
     "owner":
     kind,
     label,
+);
+
+// The per-endpoint capability snapshot clients read on Ready/session open to
+// degrade the UI (hide Goose-only and history/list/delete controls).
+record_surface!(
+    EndpointCapabilities,
+    CAPABILITIES_FIELDS,
+    "capabilities":
+    goose_support,
+    session_list,
+    load_session,
+    session_delete,
+    protocol_version,
+    agent_name,
+    agent_version,
 );
 
 record_surface!(
@@ -452,7 +477,9 @@ pub fn all() -> Vec<&'static str> {
         WORK_FIELDS,
         FILE_FIELDS,
         SESSION_FIELDS,
+        WINDOW_FIELDS,
         OWNER_FIELDS,
+        CAPABILITIES_FIELDS,
         CONFIG_FIELDS,
         CHOICE_FIELDS,
         PERMISSION_FIELDS,
@@ -503,7 +530,9 @@ mod tests {
             (STEP_FIELDS, 2),
             (FILE_FIELDS, 5),
             (SESSION_FIELDS, 11),
+            (WINDOW_FIELDS, 4),
             (OWNER_FIELDS, 2),
+            (CAPABILITIES_FIELDS, 7),
             (CONFIG_FIELDS, 4),
             (CHOICE_FIELDS, 2),
             (PERMISSION_FIELDS, 6),

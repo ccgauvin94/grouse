@@ -478,6 +478,7 @@ fn named_background(st: &State, id: &str) -> bool {
         .is_some_and(|name| crate::is_background_work(Some(name.as_str())))
 }
 
+#[derive(Clone)]
 struct State {
     bubbles: Vec<Bubble>,
     /// The bubble the live text stream is currently accumulating into. `None`
@@ -546,6 +547,10 @@ struct State {
     /// `None` = unknown, so the release repaints. The release sends the
     /// DIFFERENCE between this and the store, not a `Reset`.
     held_view: Option<Vec<Item>>,
+    /// Full pre-replay state, including the older prefix and cursor. The visible
+    /// `held_view` is sufficient for a successful delta, but rollback must restore
+    /// the whole store so a failed paged load cannot discard history.
+    held_snapshot: Option<Box<State>>,
     /// The session these rows belong to, stamped on `Reset` ops.
     session_id: String,
     /// Index of the OLDEST bubble the client currently holds. The store keeps
@@ -563,6 +568,13 @@ struct State {
     /// at the store's own origin — without it a tail-first open looks like the
     /// whole conversation after 60 rows.
     server_more: bool,
+    /// True when the rows on screen were painted from the on-disk cache and no
+    /// authoritative replay or live chunk has settled them yet. Set by the
+    /// cache paint (`replace_rich_cached` / `replace_rich_for_merge`), cleared
+    /// by an authoritative replay release (`release_held_replay`), a live
+    /// mutation, or a wholesale clear. The client-visible `cached`
+    /// flag on `TranscriptOp::Window` / `TranscriptWindow` reads this.
+    cached: bool,
     /// Bumped on every wholesale rebuild (`clear`, `replace_rich`,
     /// `replace_inner`). A background page captures it before it starts and
     /// drops its rows if it moved: the page was built from a transcript that
@@ -763,6 +775,7 @@ impl State {
         self.stream_msg_id.clear();
         self.emitted_from = 0;
         self.provisional = false;
+        self.cached = false;
         self.merging = false;
         self.merge_anchored = false;
         self.merge_overlap = false;
@@ -1340,10 +1353,12 @@ impl TranscriptStore {
                 merge_base: 0,
                 client_painted: false,
                 held_view: None,
+                held_snapshot: None,
                 session_id: String::new(),
                 emitted_from: 0,
                 has_older: false,
                 server_more: false,
+                cached: false,
                 generation: 0,
                 next_uid: 0,
                 next_seq: SEQ_START,
@@ -1440,11 +1455,13 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             st.anchor_merge(message_id.unwrap_or(""));
             let mut ops = Vec::new();
+            let was_cached = st.cached;
             if st.supersede_provisional() {
                 ops.push(TranscriptOp::Reset {
                     session_id: st.session_id.clone(),
                 });
             }
+            self.settle_live(&mut st, was_cached);
             // A prompt we echoed locally, now named by the server: adopt that
             // row instead of appending a second copy of the question. Only an
             // exact text match counts, oldest first — the server names prompts
@@ -1699,11 +1716,13 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             st.anchor_merge("");
             let mut ops = Vec::new();
+            let was_cached = st.cached;
             if st.supersede_provisional() {
                 ops.push(TranscriptOp::Reset {
                     session_id: st.session_id.clone(),
                 });
             }
+            self.settle_live(&mut st, was_cached);
             // Finalize the reply the previous turn left open.
             if let Some(prev) = st.stream_idx {
                 if let Some(b) = st.bubbles.get(prev) {
@@ -1829,11 +1848,13 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             st.anchor_merge(tool_call_id);
             let mut ops = Vec::new();
+            let was_cached = st.cached;
             if st.supersede_provisional() {
                 ops.push(TranscriptOp::Reset {
                     session_id: st.session_id.clone(),
                 });
             }
+            self.settle_live(&mut st, was_cached);
             // A share ends the text stream, exactly as a tool call does.
             if let Some(prev) = st.stream_idx {
                 if let Some(b) = st.bubbles.get(prev) {
@@ -1886,11 +1907,13 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             st.anchor_merge(tool_call_id);
             let mut ops = Vec::new();
+            let was_cached = st.cached;
             if st.supersede_provisional() {
                 ops.push(TranscriptOp::Reset {
                     session_id: st.session_id.clone(),
                 });
             }
+            self.settle_live(&mut st, was_cached);
             // The thinking this call absorbs: every `Thought` row directly above
             // it (plus a replayed one). Folding it in here, per call, is what
             // makes a 20-call loop read as ONE run with the loop inside it,
@@ -2044,11 +2067,13 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             st.anchor_merge(id);
             let mut ops = Vec::new();
+            let was_cached = st.cached;
             if st.supersede_provisional() {
                 ops.push(TranscriptOp::Reset {
                     session_id: st.session_id.clone(),
                 });
             }
+            self.settle_live(&mut st, was_cached);
             let idx = st
                 .tool_by_id
                 .get(id)
@@ -2100,11 +2125,13 @@ impl TranscriptStore {
             let mut st = self.state.lock();
             st.anchor_merge(id);
             let mut ops = Vec::new();
+            let was_cached = st.cached;
             if st.supersede_provisional() {
                 ops.push(TranscriptOp::Reset {
                     session_id: st.session_id.clone(),
                 });
             }
+            self.settle_live(&mut st, was_cached);
             // O(1) lookup via the tool_by_id index (S-RC-4) — the previous
             // newest-backwards scan was O(n) per update, quadratic over a long
             // chat. Fall back to a scan only if the index is somehow stale.
@@ -2323,6 +2350,7 @@ impl TranscriptStore {
             TranscriptOp::Window {
                 oldest_id: String::new(),
                 has_older: false,
+                cached: false,
             },
         ]);
     }
@@ -2358,7 +2386,7 @@ impl TranscriptStore {
     /// overlap. Gated like every other emission, so a background chat's cursor
     /// stays off the wire.
     pub fn publish_window(&self) {
-        let (oldest, has_older) = {
+        let (oldest, has_older, cached) = {
             let st = self.state.lock();
             (
                 st.bubbles
@@ -2366,12 +2394,14 @@ impl TranscriptStore {
                     .map(bubble_uid)
                     .unwrap_or_default(),
                 st.has_older,
+                st.cached,
             )
         };
         self.listener
             .on_item(TranscriptOp::Window {
                 oldest_id: oldest,
                 has_older,
+                cached,
             });
     }
 
@@ -2529,6 +2559,7 @@ impl TranscriptStore {
                 .unwrap_or_default(),
             newest_id: st.bubbles.last().map(bubble_uid).unwrap_or_default(),
             has_older: st.has_older,
+            cached: st.cached,
         }
     }
 
@@ -2536,7 +2567,7 @@ impl TranscriptStore {
     /// `Upsert`s, then a refreshed `Window`. The client prepends them, so they
     /// keep the transcript's order (see docs/TRANSCRIPT_MODEL.md).
     pub fn load_older(&self, count: usize) {
-        let (session_id, batch, oldest, has_older) = {
+        let (session_id, batch, oldest, has_older, cached) = {
             let mut st = self.state.lock();
             let from = st.emitted_from.saturating_sub(count);
             // An empty batch (nothing older) is NOT an early return: the client's
@@ -2549,7 +2580,8 @@ impl TranscriptStore {
             st.has_older = from > 0 || st.server_more;
             let oldest = st.bubbles.get(from).map(bubble_uid).unwrap_or_default();
             let has_older = st.has_older;
-            (st.session_id.clone(), batch, oldest, has_older)
+            let cached = st.cached;
+            (st.session_id.clone(), batch, oldest, has_older, cached)
         };
         let _ = session_id; // no Reset: the client keeps its window and prepends
         for item in batch {
@@ -2558,6 +2590,7 @@ impl TranscriptStore {
         self.listener.on_item(TranscriptOp::Window {
             oldest_id: oldest,
             has_older,
+            cached,
         });
     }
 
@@ -2704,7 +2737,9 @@ impl TranscriptStore {
     pub fn supersede_provisional(&self) {
         let (dropped, session_id) = {
             let mut st = self.state.lock();
+            let was_cached = st.cached;
             let dropped = st.supersede_provisional();
+            self.settle_live(&mut st, was_cached);
             (dropped, st.session_id.clone())
         };
         if dropped {
@@ -2712,6 +2747,15 @@ impl TranscriptStore {
             // Upserts arrive. Suppressed while the replay is held: the release
             // emits its own Reset as part of the single windowed paint.
             self.emit_ops(vec![TranscriptOp::Reset { session_id }]);
+        }
+    }
+
+    /// Live rows settle a cache paint; replay rows hold it until the release.
+    fn settle_live(&self, st: &mut State, was_cached: bool) {
+        if self.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            st.cached = was_cached;
+        } else {
+            st.cached = false;
         }
     }
 
@@ -2735,6 +2779,17 @@ impl TranscriptStore {
     /// rows still land in the store, the cache and the window.
     pub fn hold_emissions(&self, hold: bool) {
         let mut st = self.state.lock();
+        // Keep a full pre-replay snapshot for rollback. The visible held_view is
+        // enough for a successful delta, but not for restoring an older prefix
+        // or the load_older cursor after a failed paged load.
+        if hold {
+            let mut snapshot = st.clone();
+            snapshot.held_snapshot = None;
+            snapshot.held_view = None;
+            st.held_snapshot = Some(Box::new(snapshot));
+        } else {
+            st.held_snapshot = None;
+        }
         // What the client is looking at as the hold begins, so the release can
         // send only what changed. Taken under the state lock with the flag flip,
         // so no emission can slip between the snapshot and the hold.
@@ -2801,13 +2856,83 @@ impl TranscriptStore {
     /// the client lands on the most recent messages and walks back with
     /// `load_older`. A no-op when nothing was held.
     pub fn release_held_replay(&self) {
+        self.release_held_replay_with_status(true);
+    }
+
+    /// Release a held replay, recording whether it actually settled. Failed or
+    /// cancelled loads must leave the visible cached/stale state intact.
+    pub fn release_held_replay_with_status(&self, settled: bool) {
         if self.hold.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let snapshot = self.state.lock().held_snapshot.take();
+            if !settled {
+                // A rejected or cancelled load may already have streamed a
+                // partial replay. Restore the complete pre-load state, not just
+                // the visible window: older pages and the load_older cursor are
+                // part of the client's view too.
+                if let Some(snapshot) = snapshot {
+                    self.restore_replay_snapshot(*snapshot);
+                    return;
+                }
+                // Defensive fallback for a store whose hold predates snapshots.
+                let was_cached = self.state.lock().cached;
+                let held = self.state.lock().held_view.take();
+                if let Some(items) = held {
+                    self.replace_rich_impl(items, was_cached, was_cached);
+                }
+                return;
+            }
+
             // Client-only rows (advisor notes) are in the store but can never be in a
             // replay: put them back first, or `paint_changes` sends the client a
             // Remove for a note it is still showing.
             self.state.lock().reinstate_client_rows();
-            self.paint_changes();
+            let was_cached = {
+                let mut st = self.state.lock();
+                let was_cached = st.cached;
+                st.cached = false;
+                was_cached
+            };
+            self.paint_changes(was_cached);
         }
+    }
+
+    /// Restore the complete pre-replay store and repaint exactly the window the
+    /// client had when the load began. If the reader switched chats during the
+    /// load, restore silently instead of painting into the other chat.
+    fn restore_replay_snapshot(&self, snapshot: State) {
+        let show = self.state.lock().client_painted;
+        let window = snapshot.emitted_items();
+        let oldest = window.first().map(|item| item.id.clone()).unwrap_or_default();
+        let has_older = snapshot.has_older;
+        let cached = snapshot.cached;
+        let session_id = snapshot.session_id.clone();
+        {
+            let mut st = self.state.lock();
+            *st = snapshot;
+            // ReplayGuard::drop has already disarmed the live merge gate. Do
+            // not resurrect its anchor from the snapshot: a later load must not
+            // truncate at an anchor from this abandoned replay.
+            st.merging = false;
+            st.merge_anchored = false;
+            st.merge_overlap = false;
+            st.merge_dropped.clear();
+            st.merge_at = 0;
+            st.client_painted = show;
+            st.held_view = None;
+            st.held_snapshot = None;
+        }
+        if !show {
+            return;
+        }
+        self.listener.on_item(TranscriptOp::Reset { session_id });
+        for item in window {
+            self.listener.on_item(TranscriptOp::Upsert { item });
+        }
+        self.listener.on_item(TranscriptOp::Window {
+            oldest_id: oldest,
+            has_older,
+            cached,
+        });
     }
 
     /// Bring the client from what it showed when the hold began
@@ -2822,7 +2947,7 @@ impl TranscriptStore {
     /// rows are unknown or empty, when its oldest row is gone (nothing left to anchor
     /// the delta on), or when the rows from that anchor to the end are more
     /// than a few windows (a delta that size is a repaint anyway).
-    fn paint_changes(&self) {
+    fn paint_changes(&self, previous_cached: bool) {
         let ops = {
             let mut st = self.state.lock();
             let Some(old) = st.held_view.take() else {
@@ -2886,10 +3011,11 @@ impl TranscriptStore {
             );
             let oldest = new.first().map(|i| i.id.clone()).unwrap_or_default();
             let old_oldest = old.first().map(|i| i.id.clone()).unwrap_or_default();
-            if oldest != old_oldest || has_older != st.has_older {
+            if oldest != old_oldest || has_older != st.has_older || st.cached != previous_cached {
                 ops.push(TranscriptOp::Window {
                     oldest_id: oldest,
                     has_older,
+                    cached: st.cached,
                 });
             }
             st.has_older = has_older;
@@ -2907,6 +3033,19 @@ impl TranscriptStore {
     /// reconnect, where the store still holds the pre-drop transcript).
     pub fn mark_provisional(&self) {
         self.state.lock().provisional = true;
+    }
+
+    /// Downgrade an armed replay merge to a provisional cached paint before a
+    /// full ACP rebuild. The rows stay visible and the cached/stale flag is
+    /// preserved, but no merge anchor can survive into the full response.
+    pub(crate) fn downgrade_merge_to_provisional(&self) {
+        let mut st = self.state.lock();
+        st.merging = false;
+        st.merge_anchored = false;
+        st.merge_overlap = false;
+        st.merge_dropped.clear();
+        st.merge_at = 0;
+        st.provisional = true;
     }
 
     /// Snapshot of the accumulated transcript (flat `Message` projection).
@@ -3014,7 +3153,7 @@ impl TranscriptStore {
 
     /// The rich counterpart of [`Self::replace_for_merge`].
     pub fn replace_rich_for_merge(&self, items: Vec<Item>) {
-        self.replace_rich(items, false);
+        self.replace_rich_cached(items, false);
         let mut st = self.state.lock();
         st.merge_base = st.bubbles.len();
         st.merging = true;
@@ -3113,7 +3252,7 @@ impl TranscriptStore {
     /// wholesale replaced — and when a session is opened while a turn is being
     /// written into it, where the store (not the server) is the newest copy.
     pub(crate) fn repaint_window(&self) {
-        let (session_id, window, oldest, has_older) = {
+        let (session_id, window, oldest, has_older, cached) = {
             let mut st = self.state.lock();
             st.emitted_from = st.bubbles.len().saturating_sub(CLIENT_WINDOW);
             let has_older = st.emitted_from > 0 || st.server_more;
@@ -3124,7 +3263,8 @@ impl TranscriptStore {
                 .collect();
             let oldest = window.first().map(|i| i.id.clone()).unwrap_or_default();
             note_painted(&mut st, &window, self.hold.load(std::sync::atomic::Ordering::SeqCst));
-            (st.session_id.clone(), window, oldest, has_older)
+            let cached = st.cached;
+            (st.session_id.clone(), window, oldest, has_older, cached)
         };
         self.listener.on_item(TranscriptOp::Reset { session_id });
         for item in window {
@@ -3133,6 +3273,7 @@ impl TranscriptStore {
         self.listener.on_item(TranscriptOp::Window {
             oldest_id: oldest,
             has_older,
+            cached,
         });
     }
 
@@ -3140,6 +3281,16 @@ impl TranscriptStore {
     /// clear + rebuild, emitting Clear + `Reset` + one `Upsert` per item + a
     /// `Window`. Full fidelity — charts, MCP apps and toolgroups survive.
     pub fn replace_rich(&self, items: Vec<Item>, provisional: bool) {
+        self.replace_rich_impl(items, provisional, false);
+    }
+
+    /// Paint rows read from the on-disk cache. The flag is installed before
+    /// the closing Window, including an identical no-op repaint.
+    pub(crate) fn replace_rich_cached(&self, items: Vec<Item>, provisional: bool) {
+        self.replace_rich_impl(items, provisional, true);
+    }
+
+    fn replace_rich_impl(&self, items: Vec<Item>, provisional: bool, cached: bool) {
         // Drop whitespace-only agent/thought items before the identical-paint
         // check below so it compares like with like: `bubble_from_item` drops
         // them too, and a stale cache carrying them must not defeat the no-op.
@@ -3170,17 +3321,22 @@ impl TranscriptStore {
                 }
                 // Only a no-op while the client still shows this store: after
                 // a switch to another chat and back it shows nothing of it.
-                matches && n == items.len() && st.client_painted
+                matches
+                    && n == items.len()
+                    && st.bubbles.len() == items.len()
+                    && st.client_painted
             };
             cursor_changed = if same {
                 st.provisional = provisional;
+                let cached_changed = st.cached != cached;
+                st.cached = cached;
                 // The server's backlog can move without any row changing (a
                 // tail-first open learns `replaySkipped` after the paint). Use
                 // the same rule as every other cursor update: `emitted_from`
                 // OR the server still owes history. Dropping the `server_more`
                 // half made a reopened chat look like its own origin.
                 let has_older = st.emitted_from > 0 || st.server_more;
-                let changed = st.has_older != has_older;
+                let changed = st.has_older != has_older || cached_changed;
                 st.has_older = has_older;
                 changed
             } else {
@@ -3198,14 +3354,16 @@ impl TranscriptStore {
             self.emit_ops(vec![TranscriptOp::Window {
                 oldest_id: oldest,
                 has_older,
+                cached,
             }]);
         }
         if same {
             return;
         }
-        let (session_id, window, oldest, has_older) = {
+        let (session_id, window, oldest, has_older, cached) = {
             let mut st = self.state.lock();
             st.reset();
+            st.cached = cached;
             for it in &items {
                 if let Some(b) = bubble_from_item(it) {
                     st.bubbles.push(b);
@@ -3260,7 +3418,7 @@ impl TranscriptStore {
                 .collect();
             let oldest = window.first().map(|i| i.id.clone()).unwrap_or_default();
             note_painted(&mut *st, &window, self.hold.load(std::sync::atomic::Ordering::SeqCst));
-            (st.session_id.clone(), window, oldest, has_older)
+            (st.session_id.clone(), window, oldest, has_older, cached)
         };
         self.listener.on_item(TranscriptOp::Reset { session_id });
         for item in window {
@@ -3269,6 +3427,7 @@ impl TranscriptStore {
         self.listener.on_item(TranscriptOp::Window {
             oldest_id: oldest,
             has_older,
+            cached,
         });
     }
 
@@ -3281,7 +3440,7 @@ impl TranscriptStore {
                 !((m.role == "agent" || m.role == "thought") && m.content.trim().is_empty())
             })
             .collect();
-        let (session_id, oldest, items, has_older) = {
+        let (session_id, oldest, items, has_older, cached) = {
             let mut st = self.state.lock();
             let same = {
                 let cur = st.bubbles.iter().map(Bubble::project);
@@ -3365,7 +3524,8 @@ impl TranscriptStore {
                 .collect();
             let oldest = items.first().map(|i| i.id.clone()).unwrap_or_default();
             note_painted(&mut st, &items, self.hold.load(std::sync::atomic::Ordering::SeqCst));
-            (st.session_id.clone(), oldest, items, has_older)
+            let cached = st.cached;
+            (st.session_id.clone(), oldest, items, has_older, cached)
         };
         self.listener.on_item(TranscriptOp::Reset { session_id });
         for item in items {
@@ -3374,6 +3534,7 @@ impl TranscriptStore {
         self.listener.on_item(TranscriptOp::Window {
             oldest_id: oldest,
             has_older,
+            cached,
         });
     }
 
@@ -3431,6 +3592,7 @@ mod tests {
             Op::Window {
                 oldest_id,
                 has_older,
+                ..
             } => format!("window:{oldest_id}:{has_older}"),
         }
     }
@@ -5201,7 +5363,9 @@ mod tests {
         replay_turn(&store, "call_0");
         assert!(!store.end_merge(), "the tail overlapped the cache");
         store.release_held_replay();
-        assert_eq!(*ops.lock(), Vec::<String>::new(), "nothing changed, nothing to paint");
+        // The rows are unchanged, but the client still needs the Window that
+        // clears the cache-paint indicator.
+        assert_eq!(*ops.lock(), vec!["window:m_u1:false".to_string()]);
         assert_eq!(
             store.rich_transcript(),
             cached,
@@ -5218,8 +5382,11 @@ mod tests {
         store.release_held_replay();
         assert_eq!(
             *ops.lock(),
-            vec!["upsert:m_a2:Agent:Written by another client.:".to_string()],
-            "only the new row reaches the client: no Reset, no repaint"
+            vec![
+                "upsert:m_a2:Agent:Written by another client.:".to_string(),
+                "window:m_u1:false".to_string(),
+            ],
+            "the new row and the cache-state clearing Window reach the client"
         );
     }
 
@@ -5297,7 +5464,11 @@ mod tests {
         store.append_chunk("agent", &message, Some("m_c1"), false);
         assert!(!store.end_merge(), "the replay met the cached card");
         store.release_held_replay();
-        assert_eq!(*ops.lock(), Vec::<String>::new(), "nothing changed, nothing redrawn");
+        assert_eq!(
+            *ops.lock(),
+            vec!["window:m_c1:false".to_string()],
+            "the rows are unchanged, but the cached indicator is cleared"
+        );
         assert_eq!(store.rich_transcript(), painted);
     }
 
@@ -5357,6 +5528,91 @@ mod tests {
         let got = ops.lock().clone();
         assert_eq!(got.first().map(String::as_str), Some("reset"), "{got:?}");
         assert_eq!(got.iter().filter(|op| op.starts_with("upsert:")).count(), 3, "{got:?}");
+    }
+
+    #[test]
+    fn cache_paint_marks_the_window_until_live_content_settles() {
+        let (l, _ops) = listener();
+        let store = TranscriptStore::new(l);
+        store.set_session("s1");
+        store.replace_rich_cached(
+            vec![text_item("m1", ItemKind::Agent, "from disk")],
+            false,
+        );
+        assert!(store.window().cached, "the cache paint is visible as cached");
+        store.append_chunk("agent", "live", Some("m2"), false);
+        assert!(!store.window().cached, "a live chunk settles the paint");
+    }
+
+    #[test]
+    fn replay_hold_keeps_cached_until_the_authoritative_release() {
+        let (l, _ops) = listener();
+        let store = TranscriptStore::new(l);
+        store.set_session("s1");
+        store.replace_rich_cached(
+            vec![text_item("m1", ItemKind::Agent, "from disk")],
+            false,
+        );
+        store.hold_emissions(true);
+        store.append_chunk("agent", "replayed", Some("m2"), false);
+        assert!(store.window().cached, "replay ingestion is not settlement");
+        store.release_held_replay();
+        assert!(!store.window().cached, "the release clears the cache state");
+    }
+
+    #[test]
+    fn failed_replay_restores_an_originally_empty_view() {
+        let (l, ops) = listener();
+        let store = TranscriptStore::new(l);
+        store.set_session("s1");
+        // A cold open has painted an empty view. The hold snapshot must
+        // distinguish that real view from an unknown one.
+        store.repaint_window();
+        ops.lock().clear();
+        store.hold_emissions(true);
+        store.append_chunk("agent", "partial replay", Some("partial-1"), false);
+
+        store.release_held_replay_with_status(false);
+
+        assert!(
+            store.rich_transcript().is_empty(),
+            "a failed load must not leave partial rows in the restored store"
+        );
+        let emitted = ops.lock().clone();
+        assert!(
+            !emitted.iter().any(|op| op.contains("partial")),
+            "partial replay rows must not be repainted as authoritative: {emitted:?}"
+        );
+        assert_eq!(emitted.first().map(String::as_str), Some("reset"));
+        assert!(emitted.last().is_some_and(|op| op.starts_with("window:")));
+        assert!(!store.window().cached);
+    }
+
+    #[test]
+    fn failed_paged_replay_restores_the_full_transcript_and_cursor() {
+        let (l, ops) = listener();
+        let store = TranscriptStore::new(l);
+        store.set_session("s1");
+        let items: Vec<Item> = (0..70)
+            .map(|n| text_item(&format!("m{n}"), ItemKind::Agent, &format!("row {n}")))
+            .collect();
+        store.replace_rich(items, false);
+        let before = store.rich_transcript();
+        let before_window = store.window();
+        assert!(before_window.has_older);
+        ops.lock().clear();
+
+        store.hold_emissions(true);
+        store.append_chunk("agent", "partial replay", Some("partial-1"), false);
+        store.release_held_replay_with_status(false);
+
+        assert_eq!(store.rich_transcript(), before);
+        assert_eq!(store.window().oldest_id, before_window.oldest_id);
+        assert_eq!(store.window().has_older, before_window.has_older);
+        assert!(
+            !ops.lock().iter().any(|op| op.contains("partial")),
+            "partial rows must not be painted during paged rollback"
+        );
     }
 
     #[test]

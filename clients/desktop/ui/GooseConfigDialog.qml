@@ -27,12 +27,19 @@ Controls.Dialog {
                                                    maxDialogHeight - dialogChrome)
 
     property string selectedKey: ""
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
     property bool selectedSecret: false
     property bool awaitingRead: false
     property bool deleteArmed: false
     property string detailHint: ""
 
-    function refreshGooseConfig() { Mgr.refreshGooseConfig() }
+    function refreshGooseConfig() {
+        if (dialog.mainGooseSupported) Mgr.refreshGooseConfig()
+    }
 
     function filteredRows(rows, text) {
         const needle = text.trim().toLowerCase()
@@ -62,6 +69,7 @@ Controls.Dialog {
     }
 
     function addKey() {
+        if (!dialog.mainGooseSupported) return
         const key = newKeyField.text.trim()
         if (!key.length)
             return
@@ -79,6 +87,7 @@ Controls.Dialog {
     }
 
     function save() {
+        if (!dialog.mainGooseSupported) return
         if (!selectedKey.length || (selectedSecret && !valueField.text.length))
             return
         Mgr.setGooseConfig(selectedKey, valueField.text, selectedSecret)
@@ -88,6 +97,7 @@ Controls.Dialog {
     }
 
     function remove() {
+        if (!dialog.mainGooseSupported) return
         if (!selectedKey.length)
             return
         Mgr.removeGooseConfig(selectedKey, selectedSecret)
@@ -97,7 +107,13 @@ Controls.Dialog {
         detailHint = qsTr("Removed.")
     }
 
-    onOpened: dialog.refreshGooseConfig()
+    onOpened: {
+        if (!dialog.mainGooseSupported) {
+            dialog.close()
+            return
+        }
+        dialog.refreshGooseConfig()
+    }
     onClosed: {
         selectedKey = ""
         selectedSecret = false
@@ -148,6 +164,7 @@ Controls.Dialog {
             Controls.Button {
                 text: qsTr("Refresh")
                 icon.name: "view-refresh"
+                enabled: dialog.mainGooseSupported
                 onClicked: dialog.refreshGooseConfig()
             }
         }
@@ -222,18 +239,19 @@ Controls.Dialog {
             Controls.Button {
                 text: qsTr("Save")
                 icon.name: "document-save"
-                enabled: dialog.selectedKey.length > 0
+                enabled: dialog.mainGooseSupported && dialog.selectedKey.length > 0
                          && (!dialog.selectedSecret || valueField.text.length > 0)
                 onClicked: dialog.save()
             }
             Controls.Button {
                 text: dialog.deleteArmed ? qsTr("Cancel delete") : qsTr("Delete…")
                 icon.name: dialog.deleteArmed ? "dialog-cancel" : "edit-delete"
-                enabled: dialog.selectedKey.length > 0
+                enabled: dialog.mainGooseSupported && dialog.selectedKey.length > 0
                 onClicked: dialog.deleteArmed = !dialog.deleteArmed
             }
             Controls.Button {
                 visible: dialog.deleteArmed
+                enabled: dialog.mainGooseSupported
                 text: qsTr("Confirm delete")
                 onClicked: dialog.remove()
             }

@@ -173,7 +173,7 @@ internal fun ChatOverlays(
 
     // The "…" menu. session/list only returns chats that have messages, so a brand-new
     // chat is not in cm.sessions yet — build a row from the id rather than come up empty.
-    if (showChatMenu) {
+    if (showChatMenu && cm.currentSession.value?.let { cm.hasSessionActions(it) } == true) {
         val sid = cm.currentSession.value
         val info = cm.sessions.value.firstOrNull { it.sessionId == sid }
             ?: sid?.let {
@@ -205,7 +205,7 @@ internal fun ChatOverlays(
     if (showModelSheet) {
         ModelSheet(
             cm.config.value,
-            cm.providerChoices(
+            cm.currentProviderChoices(
                 cm.config.value.firstOrNull { it.id == "provider" }?.currentValue.orEmpty()
             ),
             if (ConnectionManager.roamPeer(cm.currentSession.value) != null) emptySet()

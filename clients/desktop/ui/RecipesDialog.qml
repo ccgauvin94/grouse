@@ -31,6 +31,11 @@ Controls.Dialog {
     // "Running ..." after a run-now press (the reply is the finish, not the start).
     property string note: ""
     property bool discardRequested: false
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
 
     readonly property bool dirty: dialog.cronText.trim() !== dialog.selOrigCron
                                   || dialog.selDraftModel !== dialog.selOrigModel
@@ -72,6 +77,10 @@ Controls.Dialog {
     readonly property alias instructionsEditor: instrArea
 
     onOpened: {
+        if (!dialog.mainGooseSupported) {
+            dialog.close()
+            return
+        }
         dialog.discardRequested = false
         Mgr.refreshRecipes()
         // Inventory AND the active provider's live model list (grouse#93).
@@ -389,9 +398,10 @@ Controls.Dialog {
                 Controls.ToolButton {
                     icon.name: "view-refresh"
                     display: Controls.AbstractButton.IconOnly
+                    enabled: dialog.mainGooseSupported
                     Controls.ToolTip.visible: hovered
                     Controls.ToolTip.text: qsTr("Refresh recipes")
-                    onClicked: Mgr.refreshRecipes()
+                    onClicked: if (dialog.mainGooseSupported) Mgr.refreshRecipes()
                 }
             }
 
@@ -486,6 +496,7 @@ Controls.Dialog {
         Controls.ScrollView {
             id: detailScroll
             visible: !!dialog.sel
+            enabled: dialog.mainGooseSupported
             Layout.fillWidth: true
             // Absorb the remainder and never demand a minimum: a floor here is what
             // pushed the row past the dialog's width in the first place.
@@ -867,6 +878,7 @@ Controls.Dialog {
             standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
             closePolicy: Controls.Popup.CloseOnEscape
             onAccepted: {
+                if (!dialog.mainGooseSupported) return
                 Mgr.deleteRecipe(targetId)
                 if (targetId === dialog.selectedId) dialog.selectById("")
             }

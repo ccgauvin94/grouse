@@ -66,6 +66,50 @@ Controls.ApplicationWindow {
     property bool newChatDevMode: false
     onSidebarTabChanged: if (sidebarTab !== "main") newChatDevMode = false
 
+    // endpointCapabilities belongs to the chat on screen. Main-wire surfaces
+    // must not borrow a Roam peer's capabilities; while a peer is active the
+    // main endpoint is not identifiable from the existing QML surface, so the
+    // conservative answer is false and the C++ backstop remains in place.
+    // An absent property is the older/test facade shape; retain its legacy
+    // behavior. A present but empty map means "not negotiated yet" and fails
+    // closed instead.
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
+
+    function peerForSession(sessionId) {
+        const id = String(sessionId || "")
+        if (id.indexOf("roam:") !== 0) return ""
+        const rest = id.substring(5)
+        const colon = rest.indexOf(":")
+        return colon > 0 ? rest.substring(0, colon) : ""
+    }
+    function currentRoamPeer() {
+        return root.roamSessionActive ? root.peerForSession(Mgr.currentSessionId) : ""
+    }
+    function peerGooseSupported(label) {
+        // A peer row has no capability role. Only the currently displayed peer
+        // can be checked without inventing a new facade API; unknown peers stay
+        // behind the facade's per-peer guard.
+        return root.currentRoamPeer() === label && root.gooseSupported
+    }
+    function sessionGooseSupported(sessionId) {
+        const peer = root.peerForSession(sessionId)
+        if (peer.length > 0)
+            return root.currentRoamPeer() === peer && root.gooseSupported
+        return !root.roamSessionActive && root.gooseSupported
+    }
+    function sessionDeleteSupported(sessionId) {
+        const peer = root.peerForSession(sessionId)
+        const supported = peer.length > 0
+            ? root.currentRoamPeer() === peer
+            : !root.roamSessionActive
+        return supported && (Mgr.endpointCapabilities === undefined
+                || Mgr.endpointCapabilities.session_delete === true)
+    }
+
     // ---- pending server requests: route to their owning chat (grouse#104) ----
     // A request whose chat is the one on screen opens its dialog; a request for another
     // chat (or arriving while My Day / landing is showing) surfaces as a small top
@@ -170,7 +214,8 @@ Controls.ApplicationWindow {
     function landingProviderChoices() {
         const o = root.landingFindOption("provider")
         // Same configured-only rule as the in-chat strip (Manager owns it).
-        return o ? Mgr.filterConfiguredProviders(o.choices, o.currentValue) : []
+        return o ? (root.gooseSupported
+            ? Mgr.filterConfiguredProviders(o.choices, o.currentValue) : o.choices) : []
     }
     function landingModelChoices() {
         const o = root.landingFindOption("model")
@@ -422,7 +467,7 @@ Controls.ApplicationWindow {
                                     Layout.rightMargin: Kirigami.Units.smallSpacing * 2
                                 }
                                 Controls.ToolButton {
-                                    visible: del.isProjects
+                                    visible: del.isProjects && root.mainGooseSupported
                                     text: qsTr("New project")
                                     display: Controls.AbstractButton.IconOnly
                                     icon.name: "project-development-new"
@@ -448,13 +493,13 @@ Controls.ApplicationWindow {
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 onClicked: (e) => {
                                     if (e.button === Qt.RightButton) {
-                                        if (del.isProject) {
+                                        if (del.isProject && root.mainGooseSupported) {
                                             projectMenu.targetId = section.substring(5)
                                             projectMenu.targetName = title
                                             var pos = headerMouse.mapToItem(root.contentItem, e.x, e.y)
                                             projectMenu.popup(pos.x, pos.y)
                                         }
-                                    } else if (del.isProject) {
+                                    } else if (del.isProject && root.mainGooseSupported) {
                                         projectDialog.openFor(section.substring(5), title)
                                     }
                                 }
@@ -833,14 +878,18 @@ Controls.ApplicationWindow {
                                                 Controls.MenuItem {
                                                     text: qsTr("New dev chat")
                                                     icon.name: "applications-development"
-                                                    onTriggered: Mgr.newRoamSessionWithMode(label, "", "dev")
+                                                    visible: root.peerGooseSupported(label)
+                                                    onTriggered: if (root.peerGooseSupported(label))
+                                                        Mgr.newRoamSessionWithMode(label, "", "dev")
                                                 }
                                                 Controls.MenuSeparator {}
                                                 Controls.MenuItem {
                                                     text: qsTr("New chat in a directory…")
                                                     onTriggered: {
                                                         roamNewChatDialog.targetLabel = label
-                                                        roamNewChatDialog.suggestedCwd = Mgr.workingDir
+                                                        // Do not suggest Main's path on a remote peer; blank resolves
+                // only from peer-owned session metadata in the core.
+                roamNewChatDialog.suggestedCwd = ""
                                                         roamNewChatDialog.mode = ""
                                                         roamNewChatDialog.open()
                                                     }
@@ -870,6 +919,7 @@ Controls.ApplicationWindow {
                                                 Controls.MenuItem {
                                                     text: qsTr("Advisor model…")
                                                     icon.name: "settings-configure"
+                                                    visible: root.peerGooseSupported(label)
                                                     onTriggered: peerAdvisorDialog.openFor(label, connected)
                                                 }
                                                 Controls.MenuItem {
@@ -993,7 +1043,9 @@ Controls.ApplicationWindow {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: Mgr.online
+                    // Skills/Recipes are goose `_goose/unstable/*` surfaces; a
+                    // plain ACP endpoint gets neither (L0 portable foundation).
+                    visible: Mgr.online && root.mainGooseSupported
                     spacing: Kirigami.Units.smallSpacing
                     // Equal halves: Skills, Recipes. Scheduler is folded into the
                     // Recipes dialog (a schedule is a recipe setting, not its own screen).
@@ -1018,10 +1070,10 @@ Controls.ApplicationWindow {
                         text: qsTr("Assistant")
                         icon.name: "view-calendar-day"
                         Layout.fillWidth: true
-                        visible: Mgr.features && Mgr.grouseTools && Mgr.assistantStack
+                        visible: Mgr.features && Mgr.grouseTools && Mgr.assistantStack && root.mainGooseSupported
                         // The Assistant chat with its board pinned above; the full list
                         // is the board's "All".
-                        onClicked: Mgr.openAssistant()
+                        onClicked: if (root.mainGooseSupported) Mgr.openAssistant()
                     }
 
                     // A mode is written at `session/new` and cannot be changed after,
@@ -1049,6 +1101,9 @@ Controls.ApplicationWindow {
                         }
                         SlidingIconToggle {
                             id: newChatKindToggle
+                            // Dev mode is a goose advisor persona; plain ACP
+                            // endpoints keep only the ordinary New chat button.
+                            visible: root.mainGooseSupported
                             checked: root.newChatDevMode
                             offIconSource: "qrc:/icons/chat-symbolic.svg"
                             onIconSource: "qrc:/icons/dev-mode-symbolic.svg"
@@ -1090,7 +1145,7 @@ Controls.ApplicationWindow {
             ChatPage {
                 id: chatPage
                 anchors.fill: parent
-                visible: !Mgr.landingPage && !Mgr.myDayVisible
+                visible: !Mgr.landingPage && (!Mgr.myDayVisible || !root.mainGooseSupported)
                 // Clear is destructive: the panel asks, the window confirms.
                 onClearRequested: clearConfirm.open()
             }
@@ -1101,7 +1156,7 @@ Controls.ApplicationWindow {
             MyDayPage {
                 id: myDayPage
                 anchors.fill: parent
-                visible: Mgr.myDayVisible
+                visible: Mgr.myDayVisible && root.mainGooseSupported
                 onCloseItemRequested: (id, title, state) => closeItemDialog.openItem(id, title, state)
             }
 
@@ -1251,6 +1306,13 @@ Controls.ApplicationWindow {
         function onMyDayVisibleChanged() {
             root.syncPendingRequests()
         }
+        function onEndpointCapabilitiesChanged() {
+            if (!root.mainGooseSupported) {
+                root.newChatDevMode = false
+                if (Mgr.myDayVisible)
+                    Mgr.closeMyDay()
+            }
+        }
         // Roam is opt-in; if it is switched off while its pane is showing, fall
         // back to Main rather than leave an orphaned hidden tab selected.
         function onRoamEnabledChanged() {
@@ -1297,6 +1359,7 @@ Controls.ApplicationWindow {
         // The inventory is an INVOKABLE answer, so it is pushed in rather than bound:
         // a binding would be evaluated once, before the peer has answered.
         function openFor(label, online) {
+            if (!root.peerGooseSupported(label)) return
             peer = label
             endpointConnected = online === true
             inventory = Mgr.peerProviderInventory(label)
@@ -1321,7 +1384,7 @@ Controls.ApplicationWindow {
                 text: qsTr("Start this chat over? Goose will not see the messages above.")
             }
         }
-        onAccepted: Mgr.sendPrompt("/clear")
+        onAccepted: if (root.sessionGooseSupported(Mgr.currentSessionId)) Mgr.sendPrompt("/clear")
     }
 
     ConnectDialog {
@@ -1331,10 +1394,10 @@ Controls.ApplicationWindow {
 
     SettingsDialog {
         id: settingsDialog
-        onOpenGlobalTools: globalExtensionsDialog.open()
+        onOpenGlobalTools: if (root.mainGooseSupported) globalExtensionsDialog.open()
         onOpenTurnLog: if (Mgr.debugTools) turnLogDialog.open()
-        onOpenGooseConfig: gooseConfigDialog.open()
-        onOpenGrouseToolsInstall: grouseToolsInstallDialog.open()
+        onOpenGooseConfig: if (root.mainGooseSupported) gooseConfigDialog.open()
+        onOpenGrouseToolsInstall: if (root.mainGooseSupported) grouseToolsInstallDialog.open()
     }
 
     GrouseToolsInstallDialog {
@@ -1399,6 +1462,9 @@ Controls.ApplicationWindow {
         MenuItem {
             text: qsTr("Rename…")
             icon.name: "edit-rename"
+            // Rename/archive/project/export ride `_goose/unstable/*`; hide them
+            // on a plain ACP endpoint rather than issue a rejected probe.
+            visible: root.sessionGooseSupported(sessionMenu.targetSessionId)
             onTriggered: {
                 renameDialog.sessionId = sessionMenu.targetSessionId
                 renameDialog.sessionName = sessionMenu.targetTitle
@@ -1409,24 +1475,25 @@ Controls.ApplicationWindow {
             // One door, two directions: an archived chat's menu offers the way back.
             text: qsTr("Archive")
             icon.name: "content-loading"
-            visible: !sessionMenu.targetArchived
+            visible: root.sessionGooseSupported(sessionMenu.targetSessionId) && !sessionMenu.targetArchived
             onTriggered: Mgr.archiveSession(sessionMenu.targetSessionId)
         }
         MenuItem {
             text: qsTr("Restore from archive")
             icon.name: "edit-undo"
-            visible: sessionMenu.targetArchived
+            visible: root.sessionGooseSupported(sessionMenu.targetSessionId) && sessionMenu.targetArchived
             onTriggered: Mgr.unarchiveSession(sessionMenu.targetSessionId)
         }
         MenuItem {
             text: qsTr("Move to project…")
             icon.name: "folder-move"
-            visible: !sessionMenu.targetSessionId.startsWith("roam:")
+            visible: root.sessionGooseSupported(sessionMenu.targetSessionId) && !sessionMenu.targetSessionId.startsWith("roam:")
             onTriggered: moveToProjectDialog.open()
         }
         MenuItem {
             text: qsTr("Export…")
             icon.name: "document-export"
+            visible: root.sessionGooseSupported(sessionMenu.targetSessionId)
             onTriggered: {
                 var fname = (sessionMenu.targetTitle.replace(/[\\\/:*?"<>|]/g, "_") || "session") + ".json"
                 var dir = (Mgr.workingDir || "").replace(/\/$/, "")
@@ -1441,6 +1508,9 @@ Controls.ApplicationWindow {
         MenuItem {
             text: qsTr("Delete")
             icon.name: "edit-delete"
+            // session/delete is plain ACP but optional; hide it when the
+            // endpoint does not advertise session_delete.
+            visible: root.sessionDeleteSupported(sessionMenu.targetSessionId)
             onTriggered: deleteConfirm.dialogOpen()
         }
     }
@@ -1459,13 +1529,15 @@ Controls.ApplicationWindow {
         MenuItem {
             text: qsTr("New Chat in this project")
             icon.name: "document-new"
-            onTriggered: Mgr.newChatInProject(projectMenu.targetId)
+            visible: root.mainGooseSupported
+            onTriggered: if (root.mainGooseSupported) Mgr.newChatInProject(projectMenu.targetId)
         }
         MenuSeparator {}
         MenuItem {
             text: qsTr("Delete project…")
             icon.name: "edit-delete"
-            onTriggered: deleteProjectConfirm.dialogOpen()
+            visible: root.mainGooseSupported
+            onTriggered: if (root.mainGooseSupported) deleteProjectConfirm.dialogOpen()
         }
     }
 
@@ -1475,7 +1547,8 @@ Controls.ApplicationWindow {
         title: qsTr("Move to project")
         modal: true
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
-        onAccepted: Mgr.moveSessionToProject(sessionMenu.targetSessionId, moveProjectCombo.currentValue)
+        onAccepted: if (root.sessionGooseSupported(sessionMenu.targetSessionId))
+            Mgr.moveSessionToProject(sessionMenu.targetSessionId, moveProjectCombo.currentValue)
         // Push the project list on every open: the dialogs are declared instances,
         // so a ListModel's Component.onCompleted would run once at startup — before
         // the sources/list reply has landed — and stay empty forever.
@@ -1510,7 +1583,7 @@ Controls.ApplicationWindow {
         modal: true
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
         onOpened: Qt.callLater(function() { projectNameField.forceActiveFocus() })
-        onAccepted: Mgr.createProject(projectNameField.text)
+        onAccepted: if (root.mainGooseSupported) Mgr.createProject(projectNameField.text)
         contentItem: ColumnLayout {
             spacing: Kirigami.Units.smallSpacing
             Controls.Label { text: qsTr("Name (lowercase letters, digits, hyphens):") }
@@ -1524,7 +1597,7 @@ Controls.ApplicationWindow {
 
     // New chat on a roam peer in a chosen working dir (long-press on that
     // peer's "+ New chat"). goose natively honors the cwd on session/new; a
-    // blank entry falls back to the config working dir.
+    // blank entry uses only a cwd known on that peer, never Main's config.
     Controls.Dialog {
         id: roamNewChatDialog
         title: qsTr("New Chat on peer")
@@ -1535,8 +1608,13 @@ Controls.ApplicationWindow {
         // "" (chat) or "dev" — written as the session's tag by THAT peer's goose, and
         // fixed for the session's life, which is why the choice lives at creation.
         property string mode: ""
-        onAccepted: Mgr.newRoamSessionWithMode(targetLabel, roamCwdField.text, mode)
+        onAccepted: {
+            if (mode === "dev" && !root.peerGooseSupported(targetLabel)) return
+            Mgr.newRoamSessionWithMode(targetLabel, roamCwdField.text, mode)
+        }
         onOpened: {
+            if (!root.peerGooseSupported(targetLabel))
+                roamNewChatDialog.mode = ""
             roamCwdField.text = suggestedCwd
             roamDevBox.checked = roamNewChatDialog.mode === "dev"
             roamCwdField.selectAll()
@@ -1553,6 +1631,7 @@ Controls.ApplicationWindow {
             }
             Controls.CheckBox {
                 id: roamDevBox
+                visible: root.peerGooseSupported(roamNewChatDialog.targetLabel)
                 text: qsTr("Dev session")
                 // Assigned in onOpened, NOT bound to `mode`: the toggle writes `mode`,
                 // so a binding here would re-enter its own signal.
@@ -1580,7 +1659,7 @@ Controls.ApplicationWindow {
                 Layout.fillWidth: true
             }
         }
-        onAccepted: Mgr.deleteProject(projectMenu.targetId)
+        onAccepted: if (root.mainGooseSupported) Mgr.deleteProject(projectMenu.targetId)
     }
 
     // Right-click actions on a recipe.
@@ -1597,11 +1676,13 @@ Controls.ApplicationWindow {
         MenuItem {
             text: qsTr("Start session")
             icon.name: "media-playback-start"
-            onTriggered: Mgr.runRecipe(recipeMenu.targetId)
+            visible: root.mainGooseSupported
+            onTriggered: if (root.mainGooseSupported) Mgr.runRecipe(recipeMenu.targetId)
         }
         MenuItem {
             text: qsTr("Schedule…")
             icon.name: "appointment-new"
+            visible: root.mainGooseSupported
             onTriggered: {
                 scheduleDialog.recipeId = recipeMenu.targetId
                 scheduleDialog.recipeTitle = recipeMenu.targetTitle
@@ -1611,13 +1692,15 @@ Controls.ApplicationWindow {
         MenuItem {
             text: qsTr("Unschedule")
             icon.name: "edit-delete"
-            onTriggered: Mgr.scheduleRecipe(recipeMenu.targetId, "")
+            visible: root.mainGooseSupported
+            onTriggered: if (root.mainGooseSupported) Mgr.scheduleRecipe(recipeMenu.targetId, "")
         }
-        MenuSeparator {}
+        MenuSeparator { visible: root.mainGooseSupported }
         MenuItem {
             text: qsTr("Delete")
             icon.name: "edit-delete"
-            onTriggered: deleteRecipeConfirm.dialogOpen()
+            visible: root.mainGooseSupported
+            onTriggered: if (root.mainGooseSupported) deleteRecipeConfirm.dialogOpen()
         }
     }
 
@@ -1631,7 +1714,8 @@ Controls.ApplicationWindow {
         modal: true
         standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
         onOpened: Qt.callLater(function() { scheduleCronField.forceActiveFocus() })
-        onAccepted: Mgr.scheduleRecipe(scheduleDialog.recipeId, scheduleCronField.text.trim())
+        onAccepted: if (root.mainGooseSupported)
+            Mgr.scheduleRecipe(scheduleDialog.recipeId, scheduleCronField.text.trim())
         contentItem: ColumnLayout {
             spacing: Kirigami.Units.smallSpacing
             Controls.Label { text: qsTr("Cron expression (6-field: sec min hour day month weekday):") }
@@ -1661,7 +1745,7 @@ Controls.ApplicationWindow {
                 Layout.fillWidth: true
             }
         }
-        onAccepted: Mgr.deleteRecipe(recipeMenu.targetId)
+        onAccepted: if (root.mainGooseSupported) Mgr.deleteRecipe(recipeMenu.targetId)
     }
 
     // Reuse the connect/rename-style dialog: a small modal prompt for the new title.

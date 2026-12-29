@@ -257,7 +257,7 @@ impl SessionGate {
                 format!("Upsert id={} kind={:?} seq={}", item.id, item.kind, item.seq)
             }
             Op::Remove { id } => format!("Remove id={id}"),
-            Op::Window { oldest_id, has_older } => {
+            Op::Window { oldest_id, has_older, .. } => {
                 format!("Window oldest={oldest_id} has_older={has_older}")
             }
             // Chunk streams are sampled out: a background chat would flood the ring.

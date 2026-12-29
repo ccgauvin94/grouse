@@ -175,6 +175,30 @@ pub struct SessionOwner {
     pub label: String,
 }
 
+/// A read-only snapshot of the capabilities one endpoint negotiated at
+/// `initialize`. Clients use it to degrade the UI per endpoint: hide Goose-only
+/// controls (`goose_support`) and history/list/delete controls when the
+/// standard ACP capabilities are absent (`session_list`, `load_session`,
+/// `session_delete`). Populated on Ready/session open; empty (all `false`,
+/// `protocol_version` 0) before the first handshake.
+#[derive(uniffi::Record, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EndpointCapabilities {
+    /// The endpoint speaks the Goose unstable extension methods.
+    pub goose_support: bool,
+    /// ACP `session/list` is advertised.
+    pub session_list: bool,
+    /// ACP `session/load` is advertised.
+    pub load_session: bool,
+    /// ACP `session/delete` is advertised.
+    pub session_delete: bool,
+    /// The negotiated ACP protocol version (0 when unknown).
+    pub protocol_version: u16,
+    /// The agent's advertised name, if any.
+    pub agent_name: Option<String>,
+    /// The agent's advertised version, if any.
+    pub agent_version: Option<String>,
+}
+
 /// Roam labels name a namespace inside `roam:<label>:<id>`. A label containing
 /// `:` swallows the separator and lets two peers address the same display id
 /// (`home` + `home:nas` + raw id `nas:s1` both produce `roam:home:nas:s1`), so
@@ -550,7 +574,10 @@ pub enum TranscriptOp {
     Remove { id: String },
     /// The pagination cursor: the oldest item the client holds, and whether the
     /// core can still produce older items (`load_older`).
-    Window { oldest_id: String, has_older: bool },
+    /// `cached` is true when the rows on screen were painted from the on-disk
+    /// cache and no authoritative replay or live chunk has settled them yet —
+    /// the client can show a "cached/stale" indicator until it clears.
+    Window { oldest_id: String, has_older: bool, cached: bool },
 }
 
 /// The core's window over the active session's transcript
@@ -562,6 +589,10 @@ pub struct TranscriptWindow {
     pub oldest_id: String,
     pub newest_id: String,
     pub has_older: bool,
+    /// True when the rows on screen were painted from the on-disk cache and no
+    /// authoritative replay or live chunk has settled them yet. The client can
+    /// show a "cached/stale" indicator until this clears.
+    pub cached: bool,
 }
 
 /// How hard a session reload works (grouse#18).
@@ -1375,7 +1406,7 @@ struct CoreState {
     summarizer_replies: HashMap<String, String>,
     /// One reusable hidden summarizer per endpoint (`""` = main, else the peer
     /// label): `(display id, wire id)`. Truncated after every use.
-    summarizer_sessions: HashMap<String, (String, String)>,
+    summarizer_sessions: HashMap<String, (String, String, String)>,
     /// The `(provider, model)` operator pin last applied to each cached hidden
     /// summarizer session (same slot keys as `summarizer_sessions`). The pin is
     /// RE-READ before every review: a config change (e.g. the Advisor model row on a
@@ -1516,9 +1547,12 @@ struct CoreInner {
     /// on: `_meta.hidden`, `session/set_mode auto`. A deterministic `tools/call`
     /// is refused on a chat session in approve/smart_approve mode ("app tool
     /// calls require auto mode"), and a download must never depend on the mode
-    /// the user picked for that conversation. Keyed by the endpoint's label ("" =
-    /// the main wire) — a roam chat's files live on that peer's filesystem.
-    file_sessions: Mutex<HashMap<String, String>>,
+    /// the user picked for that conversation. Keyed by endpoint and target
+    /// session, since Main and Roam sessions can have different cwds.
+    /// Hidden host wire id and the cwd it was created with. The cwd is checked
+    /// on every reuse so a session moved between directories cannot inherit an
+    /// old host.
+    file_sessions: Mutex<HashMap<String, (String, String)>>,
     /// Every thread label's own conversation, as assistant-state reports it
     /// (`thread_sessions`, schema v6). Kept here rather than in a client because a
     /// per-client map FORKED the conversation: measured 2026-11-01, "Thread: Global
@@ -1643,6 +1677,12 @@ async fn walk_session_list(
     conn: &crate::spine::Conn,
     tags: &[(String, String)],
 ) -> Option<Vec<Value>> {
+    if !conn
+        .server_capabilities()
+        .is_some_and(|caps| caps.session_list)
+    {
+        return None;
+    }
     let mut rows: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut cursor: Option<String> = None;
@@ -1651,7 +1691,11 @@ async fn walk_session_list(
         let Ok(reply) = conn
             .rpc_async(
                 "session/list",
-                crate::spine::session_list_params(cursor.as_deref(), tags),
+                crate::spine::session_list_params_for_endpoint(
+                    cursor.as_deref(),
+                    tags,
+                    conn.supports_goose(),
+                ),
             )
             .await
         else {
@@ -1845,9 +1889,9 @@ impl Core {
         // takes the full replay (see `plan_cache_paint`).
         let store = self.inner.hub.display(&session_id);
         match paint.items {
-            Some(items) if suppress => store.replace_rich(items, false),
+            Some(items) if suppress => store.replace_rich_cached(items, false),
             Some(items) if merge => store.replace_rich_for_merge(items),
-            Some(items) => store.replace_rich(items, true),
+            Some(items) => store.replace_rich_cached(items, true),
             None => store.clear(),
         };
         let (_, ready_rx) = self.connect_impl(
@@ -2038,6 +2082,10 @@ impl Core {
             self.note("project instructions refused — projects or grouse-tools is disabled");
             return;
         }
+        if project_id.trim().is_empty() {
+            self.note("project instructions refused — project id is empty");
+            return;
+        }
         let associated = self
             .inner
             .cache
@@ -2052,16 +2100,20 @@ impl Core {
             self.note("project instructions refused — no owning connection");
             return;
         };
+        if !owner.supports_goose() {
+            self.note("project instructions refused — endpoint has no Goose support");
+            return;
+        }
+        let host_key = crate::hidden::file_host_key(owner.as_ref(), &session_id);
         let this = self.clone();
         crate::roam::runtime().spawn(async move {
-            let endpoint = owner.label().unwrap_or_default();
             let drop_hidden = |core: &Core| {
-                core.inner.file_sessions.lock().remove(&endpoint);
-                core.hidden_failed(&format!("file:{endpoint}"));
+                core.inner.file_sessions.lock().remove(&host_key);
+                core.hidden_failed(&format!("file:{host_key}"));
             };
             // Client-initiated tool calls require auto mode. Read through the
             // same hidden host as attachments, never through the visible chat.
-            let hidden = match this.file_wire(&owner).await {
+            let hidden = match this.file_wire(&owner, &session_id).await {
                 Ok(wire) => wire,
                 Err(error) => {
                     // file_wire already records creation failures and backoff.
@@ -2554,6 +2606,15 @@ impl Core {
         let Some(conn) = self.inner.conn.lock().clone() else {
             return;
         };
+        if !conn
+            .server_capabilities()
+            .is_some_and(|caps| caps.session_list)
+        {
+            // No history capability: show an empty sidebar rather than calling
+            // session/list or leaving stale rows looking authoritative.
+            self.on_sessions_reply(json!({ "sessions": [] }));
+            return;
+        }
         let core = self.clone();
         crate::roam::runtime().spawn(async move {
             let Some(rows) = walk_session_list(&conn, &[]).await else {
@@ -2563,8 +2624,16 @@ impl Core {
             // never returns one, so the only truthful read is to ask which sessions
             // carry each value. Two extra walks on a refresh, none on anything else —
             // and only when there is a list to decorate.
+            //
+            // A plain ACP endpoint has no tag filtering: skip the per-mode walks
+            // entirely rather than sending `session/list` calls with a `_meta.tags`
+            // filter the server does not understand.
+            let goose = conn
+                .server_capabilities()
+                .map(|caps| caps.supports_goose())
+                .unwrap_or(false);
             let mut modes = serde_json::Map::new();
-            if !rows.is_empty() {
+            if goose && !rows.is_empty() {
                 for value in crate::session::MODE_VALUES
                     .iter()
                     .filter(|value| **value != crate::session::DEFAULT_MODE)
@@ -2796,7 +2865,7 @@ impl Core {
             let mut uploaded = Vec::with_capacity(files.len());
             for file in files {
                 let name = file.name();
-                match this.upload_one(&owner, file).await {
+                match this.upload_one(&owner, &target, file).await {
                     Ok(done) => uploaded.push(done),
                     Err(message) => {
                         this.alert(format!(
@@ -2900,6 +2969,13 @@ impl Core {
     /// Delete a session outright (irreversible); re-lists. If it was the open
     /// chat, the transcript view is dropped too.
     pub fn delete_session(&self, session_id: String) {
+        let Some(owner) = self.owner_for(&session_id) else {
+            return;
+        };
+        if !owner.supports_session_delete() {
+            self.alert("session deletion is not supported by this ACP endpoint");
+            return;
+        }
         if self.inner.hub.is_displayed(&session_id) {
             if let Some(store) = self.store() {
                 store.clear();
@@ -3078,23 +3154,24 @@ impl Core {
         if session_id.starts_with(crate::session::ROAM_PREFIX) {
             self.paint_saved(&store, &session_id);
         }
-        // Peer sessions are not in the main session list; the working dir is
-        // the only known-good cwd (session/load rewrites working_dir when the
-        // cwd differs, so the caller's pick wins on the peer side).
-        let cwd = self
-            .inner
-            .state
-            .lock()
-            .last_config
-            .as_ref()
-            .map(|config| config.cwd.clone())
+        // Never substitute the main machine's cwd for a Roam session. The
+        // peer's own session/list metadata is the only safe source here.
+        let cwd = crate::session::ChatEndpoint::session_cwd(peer.as_ref(), &session_id)
             .unwrap_or_default();
+        if cwd.is_empty() {
+            self.on_session_open_failed(
+                session_id,
+                "no known working directory for this Roam session".to_string(),
+            );
+            return;
+        }
         peer.open_session(session_id, cwd);
     }
 
     /// Create a fresh session on a roam peer; the peer becomes the chat owner
-    /// until a Main session is opened. Uses the only known-good cwd, exactly
-    /// like `roam_open_session` (the remote goose has no default working dir).
+    /// until a Main session is opened. With no explicit cwd, the peer uses a
+    /// cwd already known from its own sessions; if none exists, creation is
+    /// refused rather than borrowing Main's cwd.
     pub fn roam_new_session(&self, label: String) {
         if let Err(reason) = check_roam_label(&label) {
             self.alert(format!("roam new session rejected: {reason}"));
@@ -3109,22 +3186,16 @@ impl Core {
             .cloned();
         let Some(peer) = peer else { return };
         *self.inner.active_peer_label.write() = Some(label);
-        let cwd = self
-            .inner
-            .state
-            .lock()
-            .last_config
-            .as_ref()
-            .map(|config| config.cwd.clone())
-            .unwrap_or_default();
-        peer.new_session(cwd);
+        // Do not borrow the main server's cwd for a remote session/new. The
+        // peer rejects an empty cwd before queuing the request.
+        peer.new_session(String::new());
     }
 
     /// Create a fresh session on a roam peer in a caller-chosen working dir.
     /// goose natively honors the cwd on `session/new` (a `serve --roam` host
     /// otherwise defaults to $HOME); the UI long-presses the new-chat button
-    /// on a roam endpoint to supply it. Blank/whitespace falls back to the
-    /// same config cwd `roam_new_session` uses.
+    /// on a roam endpoint to supply it. Blank/whitespace uses a cwd already
+    /// known on the peer; the main connection's cwd is never a fallback.
     pub fn roam_new_session_in(&self, label: String, cwd: String) {
         if let Err(reason) = check_roam_label(&label) {
             self.alert(format!("roam new session rejected: {reason}"));
@@ -3139,19 +3210,9 @@ impl Core {
             .cloned();
         let Some(peer) = peer else { return };
         *self.inner.active_peer_label.write() = Some(label);
-        let trimmed = cwd.trim();
-        let cwd = if trimmed.is_empty() {
-            self.inner
-                .state
-                .lock()
-                .last_config
-                .as_ref()
-                .map(|config| config.cwd.clone())
-                .unwrap_or_default()
-        } else {
-            trimmed.to_string()
-        };
-        peer.new_session(cwd);
+        // An explicitly supplied cwd is allowed for session/new; a blank one
+        // resolves only from the peer's own metadata, never Main's cwd.
+        peer.new_session(cwd.trim().to_string());
     }
 
     /// A fresh session on a roam peer, in a mode (`grouse.mode`: dev). The tag rides
@@ -3176,19 +3237,9 @@ impl Core {
             .cloned();
         let Some(peer) = peer else { return };
         *self.inner.active_peer_label.write() = Some(label);
-        let trimmed = cwd.trim();
-        let cwd = if trimmed.is_empty() {
-            self.inner
-                .state
-                .lock()
-                .last_config
-                .as_ref()
-                .map(|config| config.cwd.clone())
-                .unwrap_or_default()
-        } else {
-            trimmed.to_string()
-        };
-        peer.new_session_in_mode(cwd, mode);
+        // As with the other peer creation APIs, only an explicit cwd is sent;
+        // blank input is rejected locally instead of borrowing Main's path.
+        peer.new_session_in_mode(cwd.trim().to_string(), mode);
     }
 
     /// Answer a permission request (CONTRACT §5); routes to the active peer
@@ -3198,7 +3249,13 @@ impl Core {
         // prompt raised on the main wire must stay answerable while a roam chat
         // is on screen (and vice versa). Only fall back to ownership-by-screen
         // for responders that predate that registry.
-        if crate::spine::respond_permission(&tool_call_id, outcome.clone()).is_ok() {
+        if crate::spine::respond_permission(
+            &tool_call_id,
+            outcome.clone(),
+            Some(self as *const Core as usize),
+        )
+        .is_ok()
+        {
             return;
         }
         if let Some(peer) = self.active_peer() {
@@ -3235,6 +3292,36 @@ impl Core {
             .lock()
             .as_ref()
             .is_some_and(|conn| conn.is_ready())
+    }
+
+    /// Read-only snapshot of the negotiated capabilities for `session_id`
+    /// (`EndpointCapabilities`). An empty id selects the MAIN wire. Empty/
+    /// default is returned before the first handshake or when disconnected.
+    /// Clients use this on Ready/session open to hide or disable Goose-only
+    /// controls and history/list/delete controls the endpoint does not advertise.
+    pub fn capabilities(&self, session_id: String) -> EndpointCapabilities {
+        let caps = if session_id.is_empty() {
+            self.inner
+                .conn
+                .lock()
+                .clone()
+                .and_then(|conn| conn.server_capabilities())
+        } else {
+            self.owner_for(&session_id)
+                .and_then(|owner| owner.server_capabilities())
+        };
+        let Some(caps) = caps else {
+            return EndpointCapabilities::default();
+        };
+        EndpointCapabilities {
+            goose_support: caps.supports_goose(),
+            session_list: caps.session_list,
+            load_session: caps.load_session,
+            session_delete: caps.session_delete,
+            protocol_version: caps.protocol_version,
+            agent_name: caps.agent_name,
+            agent_version: caps.agent_version,
+        }
     }
 
     /// Whether a turn is still outstanding for `session_id` — the core's
@@ -3472,6 +3559,18 @@ impl Core {
         true
     }
 
+    /// My Day and the other main-wire assistant tools have no portable ACP
+    /// fallback. Check the negotiated endpoint before spawning work or minting
+    /// a hidden session; the user feature switches alone do not prove that the
+    /// server implements Goose's unstable methods.
+    fn main_goose_supported(&self) -> bool {
+        self.inner
+            .conn
+            .lock()
+            .as_ref()
+            .is_some_and(|conn| conn.is_ready() && conn.supports_goose())
+    }
+
     // -- My Day: assistant-state items over a deterministic tools/call -------
     //
     // No model turn: the tab must open in milliseconds, and a tool call is the
@@ -3481,7 +3580,7 @@ impl Core {
 
     /// Re-read the open and closed task lists; the answer arrives on `on_tasks`.
     pub fn tasks_refresh(&self) {
-        if !self.assistant_wanted() {
+        if !self.assistant_wanted() || !self.main_goose_supported() {
             return;
         }
         let this = self.clone();
@@ -3861,6 +3960,7 @@ impl Core {
                 oldest_id: String::new(),
                 newest_id: String::new(),
                 has_older: false,
+                cached: false,
             })
     }
 
@@ -4066,7 +4166,7 @@ impl Core {
             // The file knows whether it reaches the start of the conversation,
             // so the "older messages" cursor is right from this first paint.
             store.set_server_more(!complete);
-            store.replace_rich(items, false);
+            store.replace_rich_cached(items, false);
         }
     }
 
@@ -4121,6 +4221,17 @@ impl Core {
     /// open) → `_goose/unstable/session/info` probe → the user's working dir.
     /// Never guess (CONTRACT §4 footgun note).
     fn resolve_cwd(&self, session_id: &str) -> String {
+        self.resolve_cwd_impl(session_id, true)
+    }
+
+    /// Resolve a session cwd for a hidden tool host. Unlike an ordinary main
+    /// session open, this must never invent a cwd from `last_config`: each
+    /// target session needs its own authoritative path.
+    pub(crate) fn resolve_cwd_for_hidden(&self, session_id: &str) -> String {
+        self.resolve_cwd_impl(session_id, false)
+    }
+
+    fn resolve_cwd_impl(&self, session_id: &str, allow_config_fallback: bool) -> String {
         if let Some(cwd) = self
             .inner
             .state
@@ -4133,8 +4244,51 @@ impl Core {
                 return cwd;
             }
         }
-        if let Some(conn) = self.inner.conn.lock().clone() {
-            let probe = conn.rpc(
+
+        // A Roam session belongs to its peer, never to whichever main wire is
+        // currently connected. Use the peer's own cwd map and RPC endpoint;
+        // passing the display id is intentional: RoamPeer strips its namespace
+        // at the transport boundary.
+        let peer = self.peer_for_session(session_id);
+        if let Some(peer) = peer.as_ref() {
+            if let Some(cwd) =
+                crate::session::ChatEndpoint::session_cwd(peer.as_ref(), session_id)
+            {
+                if !cwd.is_empty() {
+                    return cwd;
+                }
+            }
+        }
+        let owner: Option<Arc<dyn crate::spine::RpcConn>> = match peer {
+            Some(peer) => Some(peer),
+            None => self
+                .inner
+                .conn
+                .lock()
+                .clone()
+                .map(|conn| conn as Arc<dyn crate::spine::RpcConn>),
+        };
+        if let Some(owner) = owner {
+            // A plain ACP endpoint has no `_goose/unstable/session/info`.
+            // Prefer the session/list cwd checked above; only when that is
+            // unavailable use the last-known configured cwd rather than issuing
+            // a rejected probe.
+            if !owner.supports_goose() {
+                return if session_id.starts_with(crate::session::ROAM_PREFIX)
+                    || !allow_config_fallback
+                {
+                    String::new()
+                } else {
+                    self.inner
+                        .state
+                        .lock()
+                        .last_config
+                        .as_ref()
+                        .map(|config| config.cwd.clone())
+                        .unwrap_or_default()
+                };
+            }
+            let probe = owner.rpc(
                 "_goose/unstable/session/info",
                 json!({ "sessionId": session_id }),
             );
@@ -4150,6 +4304,9 @@ impl Core {
                     }
                 }
             }
+        }
+        if session_id.starts_with(crate::session::ROAM_PREFIX) || !allow_config_fallback {
+            return String::new();
         }
         self.inner
             .state
@@ -4946,19 +5103,40 @@ impl Core {
             }
             session.has_new = self.inner.hub.has_new(&session.id);
         }
+        let goose = self
+            .inner
+            .conn
+            .lock()
+            .as_ref()
+            .is_some_and(|conn| conn.supports_goose());
         {
             let mut state = self.inner.state.lock();
             state.sessions = sessions.clone();
             for (sid, cwd) in cwds.clone() {
                 state.session_cwds.insert(sid, cwd);
             }
-            // The freshness baseline is the message count, never `updatedAt`
-            // (see `session::freshness_token`).
+            // Goose uses its message count. Plain ACP falls back to the
+            // standard last-activity timestamp when no count was supplied.
             for session in &sessions {
-                let token = crate::session::freshness_token(session.message_count);
+                let token = crate::session::freshness_token_for_session(
+                    session.message_count,
+                    &session.updated_at,
+                    goose,
+                );
                 if !token.is_empty() {
                     state.session_freshness.insert(session.id.clone(), token);
                 }
+            }
+        }
+        // A plain session/list is the authoritative freshness source when no
+        // session/info probe exists. Restamp only a non-empty active transcript;
+        // never let an empty background store delete a useful cache.
+        if let Some(key) = self.active_session_id() {
+            let plain = self
+                .owner_for(&key)
+                .is_some_and(|owner| !owner.supports_goose());
+            if plain && !self.store_for(&key).is_empty() {
+                self.save_cache_for(&key);
             }
         }
         // The drawer's names + cwds persist so a cold start renders them
@@ -5231,7 +5409,27 @@ impl Core {
         // own `session/info` verification.
         self.inner
             .listener
-            .on_session_touched(session_id.clone(), title, updated_at);
+            .on_session_touched(session_id.clone(), title, updated_at.clone());
+        if !updated_at.is_empty()
+            && self
+                .owner_for(&session_id)
+                .is_some_and(|owner| !owner.supports_goose())
+        {
+            // Plain ACP has no session/info probe. Use the standard touch
+            // timestamp only when no message-count token is already known;
+            // a newer session/list count must not be overwritten by this
+            // weaker fallback.
+            let mut state = self.inner.state.lock();
+            let has_count = state
+                .session_freshness
+                .get(&session_id)
+                .is_some_and(|token| token.starts_with("messages:"));
+            if !has_count {
+                state
+                    .session_freshness
+                    .insert(session_id.clone(), updated_at);
+            }
+        }
         if self.active_session_id().as_deref() == Some(session_id.as_str()) {
             self.schedule_touch_debounce(session_id);
         } else {
@@ -5280,6 +5478,9 @@ impl Core {
         let Some(owner) = self.owner_for(&session_id) else {
             return;
         };
+        if !owner.supports_goose() {
+            return;
+        }
         let params = json!({ "sessionId": owner.wire_id(&session_id) });
         let core = self.clone();
         crate::roam::runtime().spawn(async move {
@@ -5384,6 +5585,10 @@ impl Core {
         let cwd = owner
             .session_cwd(session_id)
             .unwrap_or_else(|| self.resolve_cwd(session_id));
+        if cwd.is_empty() && session_id.starts_with(crate::session::ROAM_PREFIX) {
+            self.alert("cannot resync a Roam session without a known working directory");
+            return;
+        }
         let key = session_id.to_string();
         // The replay must be APPLIED. A previous live load can leave its
         // suppression armed (open a fresh cache → suppress), and without this
@@ -5413,6 +5618,13 @@ impl Core {
                     let options = crate::session::parse_config_options(&reply);
                     core.record_session_model(&key, &options);
                     core.on_config_reply(options);
+                    // Finalize this exact session, not whichever session the
+                    // main connection happens to have bound (a Roam resync can
+                    // be for a peer chat). refresh_stamp persists the probed
+                    // freshness on Goose; the immediate save covers plain ACP,
+                    // where no session/info probe exists.
+                    core.save_cache_for(&key);
+                    core.refresh_stamp(&key, true);
                     core.emit_status(ConnectionStatus::Ready);
                     if let Some(peer) = core.peer_for_session(&key) {
                         peer.relist();
@@ -6044,7 +6256,11 @@ impl crate::session::DispatchHost for Core {
                 request.title
             ));
             // The same routing the UI's answer takes: by tool_call_id, whichever wire owns it.
-            if let Err(error) = crate::spine::respond_permission(&id, PermissionOutcome::Cancelled) {
+            if let Err(error) = crate::spine::respond_permission(
+                &id,
+                PermissionOutcome::Cancelled,
+                Some(self as *const Core as usize),
+            ) {
                 self.note(format!("side channel {key}: could not refuse — {error}"));
             }
             return;
@@ -6173,6 +6389,12 @@ impl crate::session::DispatchHost for Core {
     fn endpoint_ready(&self, _label: Option<&str>) {
         self.flush_pending();
         self.retry_pending_advisor_reviews();
+    }
+    fn owner_id(&self) -> usize {
+        self as *const crate::Core as usize
+    }
+    fn working_dir_updated(&self, session_id: &str, cwd: &str) {
+        self.on_working_dir_updated(session_id, cwd);
     }
     fn cache_session(&self, key: &str) {
         self.save_cache_for(key);
@@ -7446,6 +7668,51 @@ mod tests {
         match cmd_rx.try_recv() {
             Ok(crate::roam::PeerCommand::Relist) => {}
             other => panic!("list_sessions must re-list the peer's sessions, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn roam_new_session_never_borrows_the_main_working_directory() {
+        let (core, _events) = core();
+        core.inner.state.lock().last_config = Some(ServerConfig {
+            host: "main".to_string(),
+            port: 1,
+            secret_key: String::new(),
+            use_tls: false,
+            accept_invalid_certs: false,
+            ca_cert_pem: None,
+            cwd: "/main/must-not-leak".to_string(),
+            auto_connect: false,
+            client_id: "test".to_string(),
+            initial_recipe_id: None,
+            initial_project_id: None,
+        });
+        let listener = crate::roam::tests::test_listener();
+        let (peer, mut cmd_rx) = crate::roam::tests::offline_peer(
+            "laptop",
+            listener,
+            std::sync::Arc::new(|| true),
+        );
+        core.inner.peers.lock().push(peer);
+
+        core.roam_new_session("laptop".to_string());
+        core.roam_new_session_in("laptop".to_string(), String::new());
+        core.roam_new_session_with_mode(
+            "laptop".to_string(),
+            "  ".to_string(),
+            Some("dev".to_string()),
+        );
+        assert!(
+            cmd_rx.try_recv().is_err(),
+            "blank peer creation must not fall back to the Main cwd"
+        );
+
+        core.roam_new_session_in("laptop".to_string(), "/peer/explicit".to_string());
+        match cmd_rx.try_recv() {
+            Ok(crate::roam::PeerCommand::NewSession { cwd, .. }) => {
+                assert_eq!(cwd, "/peer/explicit");
+            }
+            other => panic!("expected an explicit peer cwd, got {other:?}"),
         }
     }
 

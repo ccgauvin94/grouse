@@ -19,7 +19,7 @@
 /// text arrives, so `e.g.` mid-stream does not split. Fenced code (```/~~~) is
 /// tracked line-wise and never spoken. A trailing partial unit is emitted by
 /// [`SpeakStream::flush`].
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SpeakStream {
     /// Raw text not yet consumed up to a boundary.
     raw: String,

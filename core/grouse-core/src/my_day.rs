@@ -16,6 +16,15 @@ impl Core {
         if !self.grouse_tools_wanted() {
             return Err("grouse-tools is disabled in Grouse settings".to_string());
         }
+        if !self
+            .inner
+            .conn
+            .lock()
+            .as_ref()
+            .is_some_and(|conn| conn.is_ready() && conn.supports_goose())
+        {
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+        }
         let (conn, wire) = self.tasks_wire().await?;
         let reply = self.call_grouse_tool(conn.as_ref(), build(&wire)).await;
         match reply {
@@ -49,6 +58,10 @@ impl Core {
         if !self.grouse_tools_wanted() {
             return Err(crate::spine::AcpError::invalid_params()
                 .data("grouse-tools is disabled in Grouse settings"));
+        }
+        if !conn.is_ready() || !conn.supports_goose() {
+            return Err(crate::spine::AcpError::method_not_found()
+                .data("_goose/unstable/tools/call requires a Goose-compatible endpoint"));
         }
         let Some((canonical, group)) = crate::grouse_tools::canonical_params(&params) else {
             return Err(crate::spine::AcpError::invalid_params()
@@ -103,6 +116,9 @@ impl Core {
     /// The same document carries the thread map, and a refresh is also the moment to
     /// mint the conversations a new thread has not got yet — see `threads_sync`.
     pub(crate) async fn tasks_refresh_now(&self) {
+        if !self.main_goose_supported() {
+            return;
+        }
         // One refresh at a time: this path creates thread conversations, and a
         // concurrent second pass would create them again (see the field's comment).
         let _one_at_a_time = self.inner.tasks_refresh_lock.lock().await;
@@ -265,6 +281,9 @@ impl Core {
         if !conn.is_ready() {
             return Err("not connected".into());
         }
+        if !conn.supports_goose() {
+            return Err("thread creation requires a Goose-compatible endpoint".into());
+        }
         let project = self.assistant_project();
         let id = conn
             .new_session_detached(Some(&project), tags)
@@ -326,6 +345,9 @@ impl Core {
         let Some(conn) = self.inner.conn.lock().clone() else {
             return;
         };
+        if !conn.supports_goose() {
+            return;
+        }
         let params = crate::tasks::thread_prompt_params(session_id, &text);
         if let Err(e) = conn
             .rpc_async("_goose/unstable/session/system-prompt/set", params)

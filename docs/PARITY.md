@@ -85,7 +85,7 @@ the notification records and the roam card-pin getters are not macro-enumerated
 fields. It is still user-visible, so it is ratcheted here as free-form `ui.*` rows
 with the same evidence and exclusion rules as any other row.
 
-excluded = 36
+excluded = 38
 
 | surface | android | desktop |
 |---|---|---|
@@ -176,6 +176,10 @@ excluded = 36
 | `op.AppendOutput` | yes: ConnectionManager.kt#TranscriptOp.AppendOutput | yes: src/transcriptprojection.cpp#QStringLiteral("AppendOutput") |
 | `op.Remove` | yes: ConnectionManager.kt#TranscriptOp.Remove | yes: src/transcriptprojection.cpp#QStringLiteral("Remove") |
 | `op.Window` | yes: ConnectionManager.kt#TranscriptOp.Window | yes: src/transcriptprojection.cpp#QStringLiteral("Window") |
+| `window.oldest_id` | yes: ConnectionManager.kt#op.oldestId | yes: src/transcriptprojection.cpp#oldest_id |
+| `window.newest_id` | excluded: the clients page backward from oldest_id and do not render newest_id | excluded: the desktop likewise pages from oldest_id and does not render newest_id |
+| `window.has_older` | yes: ConnectionManager.kt#itemHasOlder | yes: src/manager.h#itemHasOlder |
+| `window.cached` | yes: ConnectionManager.kt#itemCached | yes: src/manager.h#itemCached |
 | `kind.User` | yes: ConnectionManager.kt#ItemKind.USER | yes: src/transcriptprojection.cpp#QLatin1String("User") |
 | `kind.Agent` | yes: ConnectionManager.kt#ItemKind.AGENT | yes: src/transcriptprojection.cpp#QStringLiteral("agent") |
 | `kind.Thought` | yes: ConnectionManager.kt#ItemKind.THOUGHT | yes: src/transcriptprojection.cpp#QLatin1String("Thought") |
@@ -279,3 +283,11 @@ excluded = 36
 | `ui.elicitation-description` | yes: ConnectionManager.kt#schema["description"] + ChatScreen.kt#optionDescription | yes: ui/FormDialog.qml#function optionDescription |
 | `ui.side-panel-resize` | excluded: the phone has no docked per-chat side panel; context, tools and activity are separate surfaces there | yes: ui/ChatSidePanel.qml#function adjustedWeights+src/settingsstore.cpp#QVariantMap SettingsStore::panelSectionWeights |
 | `ui.pane-width-memory` | excluded: the phone's sessions live in a full-width drawer with no resizable pane to remember | yes: ui/main.qml#Mgr.setSidebarWidth+ui/ChatPage.qml#Mgr.setSidePanelWidth |
+| `ui.endpoint-capability-degradation` | yes: ConnectionManager.kt#capabilitiesByEndpoint+Drawer.kt#gooseAvailable+ChatScreen.kt#gooseAvailable | yes: ui/main.qml#Mgr.endpointCapabilities+ui/ChatPage.qml#Mgr.endpointCapabilities+src/manager.cpp#Manager::endpointCapabilities |
+| `capabilities.goose_support` | yes: ConnectionManager.kt#gooseSupported | yes: src/manager.cpp#Manager::endpointCapabilities |
+| `capabilities.session_list` | yes: ConnectionManager.kt#capabilitiesForSession+Drawer.kt#historyAvailable | yes: src/manager.cpp#Manager::endpointCapabilities |
+| `capabilities.load_session` | yes: ConnectionManager.kt#capabilitiesForSession+ChatTranscript.kt#loadSession | yes: src/manager.cpp#Manager::endpointCapabilities |
+| `capabilities.session_delete` | yes: ConnectionManager.kt#sessionDelete+Drawer.kt#canDelete | yes: src/manager.cpp#Manager::endpointCapabilities |
+| `capabilities.protocol_version` | yes: ConnectionManager.kt#capabilitiesByEndpoint | yes: src/manager.cpp#Manager::endpointCapabilities |
+| `capabilities.agent_name` | yes: ConnectionManager.kt#capabilitiesByEndpoint | yes: src/manager.cpp#Manager::endpointCapabilities |
+| `capabilities.agent_version` | yes: ConnectionManager.kt#capabilitiesByEndpoint | yes: src/manager.cpp#Manager::endpointCapabilities |

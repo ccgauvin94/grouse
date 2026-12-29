@@ -185,6 +185,12 @@ class Manager : public QObject
      *  from one `providers/list` answer and cannot disagree. */
     Q_PROPERTY(QVariantList providerInventory READ providerInventory NOTIFY providersChanged)
     Q_PROPERTY(QVariant supportedModels READ supportedModels NOTIFY supportedModelsChanged)
+    /** The current session endpoint's negotiated capabilities snapshot:
+     *  {goose_support, session_list, load_session, session_delete,
+     *   protocol_version, agent_name, agent_version}. EMPTY before the first
+     *  handshake. QML hides/disables Goose-only and history/list/delete
+     *  controls the endpoint does not advertise (L0 portable foundation). */
+    Q_PROPERTY(QVariantMap endpointCapabilities READ endpointCapabilities NOTIFY endpointCapabilitiesChanged)
     Q_PROPERTY(QVariant skills READ skills NOTIFY skillsChanged)
     /** The FIRST pending structured-input form (MCP elicitation, ACP form mode,
      *  or a recipe's declared parameters) — an EMPTY map when nothing is waiting.
@@ -296,6 +302,17 @@ public:
     QString status() const { return m_status; }
     bool online() const { return m_online; }
     bool wireUpForCurrentChat() const;
+    /** Endpoint capabilities snapshot (see Q_PROPERTY above). Empty map until
+     *  the first Ready; refreshed on Ready and session open. */
+    QVariantMap endpointCapabilities() const;
+    /** Read the negotiated capabilities for a session, or for the main wire when
+     *  sessionId is empty. A synthetic roam:<peer>: id is accepted for peer-only
+     *  settings; it resolves the existing peer without opening a session. */
+    QJsonObject capabilitiesForSession(const QString &sessionId) const;
+    bool gooseSupportedForSession(const QString &sessionId) const;
+    bool gooseSupportedForPeer(const QString &peer) const;
+    bool gooseSupportedForCurrentChat() const;
+    bool mainGooseSupported() const;
     bool prompting() const { return m_prompting; }
     QObject* messageModel() const;
     QVariant sessions() const { return m_sessions; }
@@ -367,10 +384,10 @@ public:
      *  for chat (prompt/tools/extensions route to it until a Main session is
      *  opened). */
     Q_INVOKABLE void openRoamSession(const QString &label, const QString &sessionId, const QString &cwd);
-    /** Create a new chat on a roam peer (uses the config working dir). */
+    /** Create a new chat on a roam peer (uses a cwd known on that peer). */
     Q_INVOKABLE void newRoamSession(const QString &label);
-    /** Create a new chat on a roam peer in a caller-chosen dir; blank falls
-     *  back to the config working dir. */
+    /** Create a new chat on a roam peer in a caller-chosen dir; blank uses only
+     *  a cwd known on that peer, never the Main config working dir. */
     Q_INVOKABLE void newRoamSessionIn(const QString &label, const QString &cwd);
     /// A peer's new chat in a mode (`grouse.mode`: dev); empty = ordinary chat.
     Q_INVOKABLE void newRoamSessionWithMode(const QString &label, const QString &cwd,
@@ -651,6 +668,9 @@ public:
     /// already bind to it.
     Q_PROPERTY(bool itemHasOlder READ itemHasOlder NOTIFY itemWindowChanged)
     bool itemHasOlder() const { return m_itemHasOlder; }
+    /// True while the visible transcript is a disk-cache paint awaiting settlement.
+    Q_PROPERTY(bool itemCached READ itemCached NOTIFY itemWindowChanged)
+    bool itemCached() const { return m_itemCached; }
 
     /// Ask the core for older items (docs/TRANSCRIPT_MODEL.md). Outcomes arrive
     /// as `on_item` Upserts + a refreshed `Window`; there is no client buffer.
@@ -955,6 +975,8 @@ signals:
     void statusChanged();
     void onlineChanged();
     void wireUpChanged();
+    /** The endpoint capabilities snapshot changed (Ready or session open). */
+    void endpointCapabilitiesChanged();
     void promptingChanged();
     void messagesChanged();
     /** A transcript paint landed in the model (flushPaint -> applyRows), or the
@@ -1324,6 +1346,9 @@ private:
     QThreadPool *m_io = nullptr;
     /// Run `work` on the core worker (in click order — the pool is single-threaded).
     void runOnCore(std::function<void()> work);
+    /// Goose-only work must be checked again on the worker: a session switch or
+    /// reconnect may have changed the endpoint since the UI queued the call.
+    void runUnstableOnCore(const QString &sessionId, std::function<void()> work);
     void callProjectTool(
         const QString &tool,
         const QVariantMap &arguments,
@@ -1438,6 +1463,7 @@ private:
     QString m_pendingExportPath;            // where to write the next session/export reply
     QString m_itemOldestId;                 // item-window cursor (docs/TRANSCRIPT_MODEL.md)
     bool m_itemHasOlder = false;
+    bool m_itemCached = false;
     QList<QVariantMap> m_olderPending;      // older items collected during a loadOlder
     bool m_loadingOlder = false;
     // The core owns the prompt row and carries an attachment COUNT only, so the

@@ -111,6 +111,8 @@ public:
         int (*grouse_ready)(void *h);
         /// MAIN wire is up, even with no session bound (attach/reconnect).
         int (*grouse_connected)(void *h);
+        /// Read-only JSON snapshot of the session endpoint's EndpointCapabilities.
+        char *(*grouse_capabilities)(void *h, const char *session_id);
         // model-written run labels (issue #13)
         void (*grouse_set_run_summaries)(void *h, int on);
     // Outbound image rescale (CONTRACT §8.1): core policy, UI toggle.

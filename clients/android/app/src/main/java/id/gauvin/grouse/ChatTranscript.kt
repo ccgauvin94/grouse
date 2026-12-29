@@ -544,13 +544,15 @@ internal fun ColumnScope.ChatTranscript(
                     LinkState.Retrying -> "Reconnecting… pull up to reload"
                     LinkState.Connected -> null
                 }
-                ReloadHandle(
-                    hint = reloadHint,
-                    atBottom = atBottom,
-                    onChanges = { cm.refreshCurrent() },
-                    onFull = { cm.reloadCurrentFromStart() },
-                    onTail = { onFollowChange(true); scope.launch { listState.animateScrollToItem(0) } },
-                )
+                if (cm.currentCapabilities?.loadSession == true) {
+                    ReloadHandle(
+                        hint = reloadHint,
+                        atBottom = atBottom,
+                        onChanges = { cm.refreshCurrent() },
+                        onFull = { cm.reloadCurrentFromStart() },
+                        onTail = { onFollowChange(true); scope.launch { listState.animateScrollToItem(0) } },
+                    )
+                }
 
     ChatDelegateStrip(cm, listState)
 }

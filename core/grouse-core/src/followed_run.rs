@@ -151,6 +151,9 @@ impl Core {
     /// failed, or this server does not report runs at all.
     async fn probe_run(&self, key: &str) -> Option<RunProbe> {
         let owner = self.owner_for(key)?;
+        if !owner.supports_goose() {
+            return None;
+        }
         let params = json!({ "sessionId": owner.wire_id(key) });
         let reply =
             crate::session::request(owner.as_ref(), "_goose/unstable/session/info", params)
@@ -297,6 +300,9 @@ impl Core {
             let Some(owner) = self.owner_for(&id) else {
                 continue;
             };
+            if !owner.supports_goose() {
+                continue;
+            }
             let params = json!({ "sessionId": owner.wire_id(&id) });
             let core = self.clone();
             crate::roam::runtime().spawn(async move {

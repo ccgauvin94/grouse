@@ -27,6 +27,15 @@ Controls.Dialog {
 
     property string heading: qsTr("Model")
 
+    // The choices themselves are ACP ConfigOptions and remain usable on plain
+    // endpoints. Only the Goose provider/live-model catalog refresh is gated;
+    // a Roam chat must not make its peer look like the main endpoint.
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
+
     /// ConfigOption choices: [{value, name}] for the provider, the model of the
     /// CURRENT provider, and extended-thinking effort (empty when unsupported).
     property var providerChoices: []
@@ -58,7 +67,8 @@ Controls.Dialog {
         customField.text = dialog.currentModel;
         // Refresh both halves of the catalog as the sheet opens: the provider
         // inventory and the active provider's live models (grouse#93).
-        Mgr.refreshModelCatalog();
+        if (dialog.mainGooseSupported)
+            Mgr.refreshModelCatalog();
     }
 
     /// Which provider's models to draw: the tapped one, else the applied one if it
@@ -101,7 +111,7 @@ Controls.Dialog {
                       ? String(b.name) : key
             });
         }
-        var live = dialog.liveModels || [];
+        var live = dialog.mainGooseSupported ? (dialog.liveModels || []) : [];
         for (var j = 0; j < live.length; j++) {
             var raw = live[j];
             var lv = raw && raw.value !== undefined ? raw.value : raw;

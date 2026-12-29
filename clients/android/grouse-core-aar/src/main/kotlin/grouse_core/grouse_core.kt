@@ -344,7 +344,7 @@ internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
         }
     }
 }
-// Initial value and increment amount for handles. 
+// Initial value and increment amount for handles.
 // These ensure that Kotlin-generated handles always have the lowest bit set
 private const val UNIFFI_HANDLEMAP_INITIAL = 1.toLong()
 private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
@@ -354,7 +354,7 @@ private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
 // This is used pass an opaque 64-bit handle representing a foreign object to the Rust code.
 internal class UniffiHandleMap<T: Any> {
     private val map = ConcurrentHashMap<Long, T>()
-    // Start 
+    // Start
     private val counter = java.util.concurrent.atomic.AtomicLong(UNIFFI_HANDLEMAP_INITIAL)
 
     val size: Int
@@ -1073,6 +1073,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_cancel(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_capabilities(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_config(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_connect(
@@ -1112,6 +1114,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_core_load_cached_transcript(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_load_older(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_main_goose_supported(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_new_issue(
     ): Int
@@ -1327,6 +1331,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_set_extension_enabled(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_set_owner(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_set_project_gates(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_set_projects_enabled(
@@ -1456,357 +1462,363 @@ internal object IntegrityCheckingUniffiLib {
     external fun ffi_grouse_core_uniffi_contract_version(
     ): Int
 
-        
+
 }
 
 internal object UniffiLib {
-    
+
     // The Cleaner for the whole library
     internal val CLEANER: UniffiCleaner by lazy {
         UniffiCleaner.create()
     }
-    
+
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "grouse_core"))
         uniffiCallbackInterfaceFileSource.register(this)
         uniffiCallbackInterfaceCoreListener.register(this)
         uniffiCallbackInterfaceGrouseUnstableListener.register(this)
-        
+
     }
-    external fun uniffi_grouse_core_fn_clone_core(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_clone_core(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_grouse_core_fn_free_core(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_free_core(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_constructor_core_new(`listener`: Long,`cacheDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_constructor_core_new(`listener`: Long,`cacheDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_grouse_core_fn_method_core_active_session_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_active_session_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_activity(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_activity(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_advisor(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_advisor(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_all_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_all_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_apply_project_instructions(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_apply_project_instructions(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_archive_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_archive_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_artifacts(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_artifacts(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_assistant_project(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_assistant_project(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_assistant_stack(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_assistant_stack(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_assistant_wanted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_assistant_wanted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_cancel(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_cancel(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_config(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_capabilities(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_connect(`ptr`: Long,`config`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_config(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_connect(`ptr`: Long,`config`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_connect_attach(`ptr`: Long,`config`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_connect_attach(`ptr`: Long,`config`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_connect_resume(`ptr`: Long,`config`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_connect_resume(`ptr`: Long,`config`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_connected(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_connected(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_current_thread_label(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_current_thread_label(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_decision_answer(`ptr`: Long,`id`: RustBuffer.ByValue,`option`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_decision_answer(`ptr`: Long,`id`: RustBuffer.ByValue,`option`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_delete_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_delete_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_disconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_disconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_features(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_features(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_features_wanted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_features_wanted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_fetch_file(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`sha256`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_fetch_file(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`sha256`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_flush_caches(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_flush_caches(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_grouse_tools_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_grouse_tools_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_hidden_work(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_hidden_work(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_image_rescale(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_image_rescale(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_item(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_item(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_list_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_list_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_load_cached_transcript(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_load_cached_transcript(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_load_older(`ptr`: Long,`count`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_load_older(`ptr`: Long,`count`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_new_issue(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_new_session(`ptr`: Long,`recipeId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_new_session_with_mode(`ptr`: Long,`recipeId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_open_issue(`ptr`: Long,`itemId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_open_on_peer(`ptr`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_open_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_open_session_inner(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`forceReplay`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_open_thread(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_prepared_decide(`ptr`: Long,`id`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`verdict`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_prepared_send(`ptr`: Long,`id`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`cc`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_probe_active_runs(`ptr`: Long,`sessionIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_project_sessions(`ptr`: Long,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_projects_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_main_goose_supported(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_ready(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_new_issue(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_new_session(`ptr`: Long,`recipeId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_new_session_with_mode(`ptr`: Long,`recipeId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_open_issue(`ptr`: Long,`itemId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_open_on_peer(`ptr`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_open_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_open_session_inner(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`forceReplay`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_open_thread(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_prepared_decide(`ptr`: Long,`id`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`verdict`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_prepared_send(`ptr`: Long,`id`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`cc`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_probe_active_runs(`ptr`: Long,`sessionIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_project_sessions(`ptr`: Long,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_projects_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_record_project_assignment(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_refresh_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_rename_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_respond_permission(`ptr`: Long,`toolCallId`: RustBuffer.ByValue,`outcome`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_rich_transcript(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_roam_connect(`ptr`: Long,`card`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_roam_disconnect(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_roam_network_changed(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_roam_new_session(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_roam_new_session_in(`ptr`: Long,`label`: RustBuffer.ByValue,`cwd`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_roam_new_session_with_mode(`ptr`: Long,`label`: RustBuffer.ByValue,`cwd`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_roam_open_session(`ptr`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_run_summaries(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_ready(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_send_prompt(`ptr`: Long,`prompt`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_record_project_assignment(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_send_prompt_inner(`ptr`: Long,`prompt`: RustBuffer.ByValue,`files`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_refresh_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_send_prompt_with_files(`ptr`: Long,`prompt`: RustBuffer.ByValue,`files`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_rename_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_send_prompt_with_paths(`ptr`: Long,`prompt`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_respond_permission(`ptr`: Long,`toolCallId`: RustBuffer.ByValue,`outcome`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_sensitivity(`ptr`: Long,`level`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_session_owner(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_rich_transcript(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_set_advisor(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_roam_connect(`ptr`: Long,`card`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_set_assistant_stack(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_roam_disconnect(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_set_config_option(`ptr`: Long,`configId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_roam_network_changed(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_set_features(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_roam_new_session(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_set_grouse_tools(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_roam_new_session_in(`ptr`: Long,`label`: RustBuffer.ByValue,`cwd`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_set_image_rescale(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_roam_new_session_with_mode(`ptr`: Long,`label`: RustBuffer.ByValue,`cwd`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_set_projects_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_roam_open_session(`ptr`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_set_run_summaries(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_status(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_supersede_advisor(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_task_close(`ptr`: Long,`id`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,`resolution`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_task_react(`ptr`: Long,`id`: RustBuffer.ByValue,`reaction`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_task_snooze(`ptr`: Long,`id`: RustBuffer.ByValue,`until`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_grouse_core_fn_method_core_tasks_paint(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_run_summaries(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_tasks_refresh(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_send_prompt(`ptr`: Long,`prompt`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_thread_timeline(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_send_prompt_inner(`ptr`: Long,`prompt`: RustBuffer.ByValue,`files`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_timeline_chat(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_send_prompt_with_files(`ptr`: Long,`prompt`: RustBuffer.ByValue,`files`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_send_prompt_with_paths(`ptr`: Long,`prompt`: RustBuffer.ByValue,`paths`: RustBuffer.ByValue,`expect`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_sensitivity(`ptr`: Long,`level`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_session_owner(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_transcript(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_turn_diag(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_set_advisor(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_assistant_stack(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_config_option(`ptr`: Long,`configId`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_features(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_grouse_tools(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_image_rescale(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_projects_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_set_run_summaries(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_status(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_turn_in_flight(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_supersede_advisor(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_task_close(`ptr`: Long,`id`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,`resolution`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_task_react(`ptr`: Long,`id`: RustBuffer.ByValue,`reaction`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_task_snooze(`ptr`: Long,`id`: RustBuffer.ByValue,`until`: RustBuffer.ByValue,`reason`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_tasks_paint(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_core_turn_log(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_core_unarchive_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_tasks_refresh(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_core_window(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_thread_timeline(`ptr`: Long,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_timeline_chat(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_clone_filesource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_core_transcript(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_turn_diag(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_turn_in_flight(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+    external fun uniffi_grouse_core_fn_method_core_turn_log(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_method_core_unarchive_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_window(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): RustBuffer.ByValue
+    external fun uniffi_grouse_core_fn_clone_filesource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_grouse_core_fn_free_filesource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_free_filesource(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_init_callback_vtable_filesource(`vtable`: UniffiVTableCallbackInterfaceFileSource,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_filesource_name(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_filesource_name(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_filesource_mime(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_filesource_mime(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_method_filesource_size(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_filesource_size(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_grouse_core_fn_method_filesource_read(`ptr`: Long,`offset`: Long,`len`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_filesource_read(`ptr`: Long,`offset`: Long,`len`: Int,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_clone_grouseunstable(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_clone_grouseunstable(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_grouse_core_fn_free_grouseunstable(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_free_grouseunstable(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_constructor_grouseunstable_new(`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_constructor_grouseunstable_new(`listener`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_grouse_core_fn_method_grouseunstable_add_extension(`ptr`: Long,`extension`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_add_extension(`ptr`: Long,`extension`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_all(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_all(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_ex(`ptr`: Long,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_ex(`ptr`: Long,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_read_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_remove(`ptr`: Long,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_remove(`ptr`: Long,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_remove_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_remove_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert_ex(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert_ex(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_config_upsert_for(`ptr`: Long,`peer`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`isSecret`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_context_report(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_context_report(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_dictation_config(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_dictation_config(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_dictation_transcribe(`ptr`: Long,`audio`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`provider`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_dictation_transcribe(`ptr`: Long,`audio`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,`provider`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_export_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_export_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_extension_catalog(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_extension_catalog(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_install_grouse_tools_stdio(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_install_grouse_tools_stdio(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_list_global_extensions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_list_global_extensions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_list_tools(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_list_tools(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_project_memory_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_memory_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_project_memory_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_project_memory_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_projects_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_projects_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_refresh(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_refresh(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_refresh_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_providers_refresh_for(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_delete(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_delete(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_save(`ptr`: Long,`id`: RustBuffer.ByValue,`recipe`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_save(`ptr`: Long,`id`: RustBuffer.ByValue,`recipe`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_schedule(`ptr`: Long,`id`: RustBuffer.ByValue,`cronSchedule`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_recipes_schedule(`ptr`: Long,`id`: RustBuffer.ByValue,`cronSchedule`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_resources_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`uri`: RustBuffer.ByValue,`extension`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_resources_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`uri`: RustBuffer.ByValue,`extension`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_respond_elicitation(`ptr`: Long,`requestId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_respond_elicitation(`ptr`: Long,`requestId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_respond_recipe_params(`ptr`: Long,`requestId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,`values`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_respond_recipe_params(`ptr`: Long,`requestId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,`values`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_delete(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_delete(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_list(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_pause(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_pause(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_run_now(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_run_now(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_unpause(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_unpause(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_update(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,`cron`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_schedules_update(`ptr`: Long,`scheduleId`: RustBuffer.ByValue,`cron`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_session_extensions_add(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`extension`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_session_extensions_add(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`extension`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_session_extensions_list(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_session_extensions_list(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_session_extensions_remove(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`extensionKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_session_extensions_remove(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`extensionKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_session_info(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_session_info(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_session_project(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_session_project(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_set_extension_enabled(`ptr`: Long,`configKey`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_set_extension_enabled(`ptr`: Long,`configKey`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_set_project_gates(`ptr`: Long,`features`: Byte,`grouseTools`: Byte,`projects`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_set_owner(`ptr`: Long,`core`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_set_projects_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_set_project_gates(`ptr`: Long,`features`: Byte,`grouseTools`: Byte,`projects`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_create(`ptr`: Long,`sourceType`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_set_projects_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_delete(`ptr`: Long,`sourceType`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_create(`ptr`: Long,`sourceType`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_list(`ptr`: Long,`sourceType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_delete(`ptr`: Long,`sourceType`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_update(`ptr`: Long,`sourceType`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_list(`ptr`: Long,`sourceType`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_steer(`ptr`: Long,`text`: RustBuffer.ByValue,`expectedRunId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_sources_update(`ptr`: Long,`sourceType`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`description`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_supported_models(`ptr`: Long,`provider`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_steer(`ptr`: Long,`text`: RustBuffer.ByValue,`expectedRunId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_tools_call(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_supported_models(`ptr`: Long,`provider`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_tools_call_named(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`extensionName`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_tools_call(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_core_fn_method_grouseunstable_working_dir_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`dir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_method_grouseunstable_tools_call_named(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`extensionName`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_working_dir_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`dir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_init_callback_vtable_corelistener(`vtable`: UniffiVTableCallbackInterfaceCoreListener,
     ): Unit
     external fun uniffi_grouse_core_fn_init_callback_vtable_grouseunstablelistener(`vtable`: UniffiVTableCallbackInterfaceGrouseUnstableListener,
     ): Unit
-    external fun uniffi_grouse_core_fn_func_decide_notify(`envelope`: RustBuffer.ByValue,`ctx`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_func_decide_notify(`envelope`: RustBuffer.ByValue,`ctx`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_func_decide_notify_run(`envelope`: RustBuffer.ByValue,`ctx`: RustBuffer.ByValue,`announcedRun`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_func_decide_notify_run(`envelope`: RustBuffer.ByValue,`ctx`: RustBuffer.ByValue,`announcedRun`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_core_fn_func_parse_push(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_core_fn_func_parse_push(`raw`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun ffi_grouse_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun ffi_grouse_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun ffi_grouse_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun ffi_grouse_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun ffi_grouse_core_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1814,7 +1826,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_u8(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_core_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1822,7 +1834,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_i8(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun ffi_grouse_core_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1830,7 +1842,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_u16(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_core_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1838,7 +1850,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_i16(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Short
     external fun ffi_grouse_core_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1846,7 +1858,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_u32(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_core_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1854,7 +1866,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_i32(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_core_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1862,7 +1874,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_u64(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun ffi_grouse_core_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1870,7 +1882,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_i64(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun ffi_grouse_core_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1878,7 +1890,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_f32(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Float
     external fun ffi_grouse_core_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1886,7 +1898,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_f64(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Double
     external fun ffi_grouse_core_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1894,7 +1906,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_rust_buffer(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun ffi_grouse_core_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -1902,10 +1914,10 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_core_rust_future_free_void(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
 
-        
+
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
@@ -1959,6 +1971,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_cancel() and 0xFFFF) != 53904) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_capabilities() and 0xFFFF) != 58744) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_config() and 0xFFFF) != 53322) {
@@ -2019,6 +2034,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_load_older() and 0xFFFF) != 58886) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_main_goose_supported() and 0xFFFF) != 19485) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_new_issue() and 0xFFFF) != 14358) {
@@ -2087,10 +2105,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_roam_network_changed() and 0xFFFF) != 18293) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_roam_new_session() and 0xFFFF) != 41163) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_roam_new_session() and 0xFFFF) != 48763) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_roam_new_session_in() and 0xFFFF) != 18714) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_roam_new_session_in() and 0xFFFF) != 1735) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_roam_new_session_with_mode() and 0xFFFF) != 38645) {
@@ -2340,6 +2358,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_set_extension_enabled() and 0xFFFF) != 32807) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_set_owner() and 0xFFFF) != 61884) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_set_project_gates() and 0xFFFF) != 60556) {
@@ -2606,7 +2627,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/** 
+/**
  * Placeholder object used to signal that we're constructing an interface with a FFI handle.
  *
  * This is the first argument for interface constructors that input a raw handle. It exists is that
@@ -2617,7 +2638,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  * */
 object UniffiWithHandle
 
-/** 
+/**
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
@@ -3060,13 +3081,13 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
  * The stable interface (CONTRACT §3).
  */
 public interface CoreInterface {
-    
+
     /**
      * The bound session of the active chat (the roam peer's, when one owns
      * the chat).
      */
     fun `activeSessionId`(): kotlin.String?
-    
+
     /**
      * The active chat's WORK LANES: its delegate/sub-agent runs, oldest first — work it
      * handed OFF, not the steps it is taking itself (CONTRACT §3.7). An ordinary call,
@@ -3080,9 +3101,9 @@ public interface CoreInterface {
      * forty rows ago is still in the list.
      */
     fun `activity`(): List<ActiveWork>
-    
+
     fun `advisor`(): kotlin.Boolean
-    
+
     /**
      * Main session list plus every connected peer's list, in one snapshot.
      *
@@ -3091,21 +3112,21 @@ public interface CoreInterface {
      * roam model or re-add the namespace. The main list wins on id collision.
      */
     fun `allSessions`(): List<SessionSummary>
-    
+
     /**
      * Apply the current Grouse-owned instructions to one tag-only project session.
      * The local association index is required so legacy Goose project injection is
      * never duplicated. The operation is best-effort and never starts a model turn.
      */
     fun `applyProjectInstructions`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
-    
+
     /**
      * Archive a session (out of `session/list`, history stays on disk); re-lists.
      */
     fun `archiveSession`(`sessionId`: kotlin.String)
-    
+
     fun `artifacts`(`sessionId`: kotlin.String): List<Artifact>
-    
+
     /**
      * The goose project that holds the assistant's own conversations (one chat per
      * thread label). A client creating a thread chat passes this as `new_session`'s
@@ -3116,29 +3137,38 @@ public interface CoreInterface {
      * filters on — the value and the filtering are the same decision.
      */
     fun `assistantProject`(): kotlin.String
-    
+
     fun `assistantStack`(): kotlin.Boolean
-    
+
     /**
      * Every caller of this one is an assistant-stack call (My Day, threads, timeline,
      * sensitivity, the Assistant chat), so it checks both sub-switches as well as the master.
      */
     fun `assistantWanted`(): kotlin.Boolean
-    
+
     /**
      * `session/cancel` (a notification; never waits for a reply).
      */
     fun `cancel`()
-    
+
+    /**
+     * Read-only snapshot of the negotiated capabilities for `session_id`
+     * (`EndpointCapabilities`). An empty id selects the MAIN wire. Empty/
+     * default is returned before the first handshake or when disconnected.
+     * Clients use this on Ready/session open to hide or disable Goose-only
+     * controls and history/list/delete controls the endpoint does not advertise.
+     */
+    fun `capabilities`(`sessionId`: kotlin.String): EndpointCapabilities
+
     fun `config`(): List<ConfigOption>
-    
+
     /**
      * Open the WebSocket, `initialize`, then new-or-resume per §4. Blocks
      * (bounded) until the connection is ready or fails — the one blocking
      * intent (INTERNAL.md threading model).
      */
     fun `connect`(`config`: ServerConfig)
-    
+
     /**
      * Bring the MAIN wire up and bind NOTHING.
      *
@@ -3157,7 +3187,7 @@ public interface CoreInterface {
      * resumed the last MAIN chat and replaced the roam chat on screen with it.
      */
     fun `connectAttach`(`config`: ServerConfig)
-    
+
     /**
      * Connect and RESUME a specific session on the first handshake — the cold
      * start when the app already knows which chat to show. Where `connect()`
@@ -3170,7 +3200,7 @@ public interface CoreInterface {
      * skips the wire replay — identical fast path, minus the orphan.
      */
     fun `connectResume`(`config`: ServerConfig, `sessionId`: kotlin.String)
-    
+
     /**
      * The MAIN wire is up — its handshake completed — whether or not a session
      * is bound.
@@ -3182,7 +3212,7 @@ public interface CoreInterface {
      * `session/list`, projects and My Day all work on an attached wire.
      */
     fun `connected`(): kotlin.Boolean
-    
+
     /**
      * The thread label of the conversation on screen, when it IS a thread chat.
      *
@@ -3190,7 +3220,7 @@ public interface CoreInterface {
      * copy to know which area it is looking at.
      */
     fun `currentThreadLabel`(): kotlin.String
-    
+
     /**
      * One tap on a decision card: which option Colin chose.
      *
@@ -3200,26 +3230,26 @@ public interface CoreInterface {
      * the assistant carries out.
      */
     fun `decisionAnswer`(`id`: kotlin.String, `option`: kotlin.String)
-    
+
     /**
      * Delete a session outright (irreversible); re-lists. If it was the open
      * chat, the transcript view is dropped too.
      */
     fun `deleteSession`(`sessionId`: kotlin.String)
-    
+
     /**
      * Explicit close: no reconnect (CONTRACT §3.1).
      */
     fun `disconnect`()
-    
+
     fun `features`(): kotlin.Boolean
-    
+
     /**
      * The gate every grouse-only intent goes through. One log line per refused call, not per
      * turn: a client that keeps asking while the switch is off is a client bug worth seeing.
      */
     fun `featuresWanted`(): kotlin.Boolean
-    
+
     /**
      * Send a prompt with files attached.
      *
@@ -3247,7 +3277,7 @@ public interface CoreInterface {
      * arrive on `CoreListener::on_file`, keyed by the server-side `path`.
      */
     fun `fetchFile`(`sessionId`: kotlin.String, `path`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `sha256`: kotlin.String)
-    
+
     /**
      * Persist every open transcript NOW: the main session's and each roam
      * peer's.
@@ -3259,9 +3289,9 @@ public interface CoreInterface {
      * Android reclaimed the process was never written.
      */
     fun `flushCaches`()
-    
+
     fun `grouseToolsEnabled`(): kotlin.Boolean
-    
+
     /**
      * Side-channel work in flight right now, keyed by kind ("advisor", "labels")
      * with the number of passes running — the value last announced on
@@ -3269,14 +3299,14 @@ public interface CoreInterface {
      * may have missed the edge, so it asks instead of assuming idle.
      */
     fun `hiddenWork`(): Map<kotlin.String, kotlin.Int>
-    
+
     fun `imageRescale`(): kotlin.Boolean
-    
+
     /**
      * One rich item by id from the displayed session.
      */
     fun `item`(`id`: kotlin.String): Item?
-    
+
     /**
      * Refresh `session/list` (reply → `on_sessions`).
      *
@@ -3288,7 +3318,7 @@ public interface CoreInterface {
      * following it.
      */
     fun `listSessions`()
-    
+
     /**
      * Render the cached transcript for a session WITHOUT connecting (cold
      * start: the UI shows the conversation instantly while the connection
@@ -3297,7 +3327,7 @@ public interface CoreInterface {
      * the cache is fresh.
      */
     fun `loadCachedTranscript`(`sessionId`: kotlin.String)
-    
+
     /**
      * Extend the client's window backward by `count` items
      * (docs/TRANSCRIPT_MODEL.md, "Windows").
@@ -3315,14 +3345,22 @@ public interface CoreInterface {
      * back, from either source.
      */
     fun `loadOlder`(`count`: kotlin.UInt)
-    
+
+    /**
+     * My Day and the other main-wire assistant tools have no portable ACP
+     * fallback. Check the negotiated endpoint before spawning work or minting
+     * a hidden session; the user feature switches alone do not prove that the
+     * server implements Goose's unstable methods.
+     */
+    fun `mainGooseSupported`(): kotlin.Boolean
+
     /**
      * The + box: create a board item from `text`, then open its issue chat. The client
      * sends `text` as the chat's first message once it opens (`on_thread_ready` with an
      * `issue-` label), and the issue chat's context tells the model to file it.
      */
     fun `newIssue`(`text`: kotlin.String)
-    
+
     /**
      * `session/new` with `_meta.client` + cwd; replaces the current wire.
      * `recipe_id` starts a recipe session; `project_id` files the chat under a
@@ -3333,14 +3371,14 @@ public interface CoreInterface {
      * full reconnect when the wire is down or the server identity changed.
      */
     fun `newSession`(`recipeId`: kotlin.String?, `projectId`: kotlin.String?)
-    
+
     /**
      * A chat started in a mode (`dev`; `chat` is the default). The mode rides `_meta.tags` on
      * `session/new`: the server stores it, filters on it, and never returns it, so
      * creation is the only moment it can be written until upstream adds a mutation.
      */
     fun `newSessionWithMode`(`recipeId`: kotlin.String?, `projectId`: kotlin.String?, `mode`: kotlin.String?)
-    
+
     /**
      * Open one board item's own chat (an ISSUE chat), creating it the first time.
      *
@@ -3351,7 +3389,7 @@ public interface CoreInterface {
      * id to go on.
      */
     fun `openIssue`(`itemId`: kotlin.String)
-    
+
     /**
      * The one peer-open body, shared by [`Self::open_session`] and
      * [`Self::roam_open_session`].
@@ -3360,7 +3398,7 @@ public interface CoreInterface {
      * macro rejects a signature carrying `Arc<RoamPeer>`.
      */
     fun `openOnPeer`(`label`: kotlin.String, `sessionId`: kotlin.String)
-    
+
     /**
      * Open a chat, on EITHER wire.
      *
@@ -3381,9 +3419,9 @@ public interface CoreInterface {
      * otherwise the load replays it.
      */
     fun `openSession`(`sessionId`: kotlin.String)
-    
+
     fun `openSessionInner`(`sessionId`: kotlin.String, `forceReplay`: kotlin.Boolean)
-    
+
     /**
      * Open `label`'s own conversation, creating it if this is the first time
      * (CONTRACT §3.6).
@@ -3395,7 +3433,7 @@ public interface CoreInterface {
      * here, not in the UI.
      */
     fun `openThread`(`label`: kotlin.String)
-    
+
     /**
      * What Colin did with a row's prepared work (a drafted reply, the steps, the
      * options): `used` or `dismissed`.
@@ -3405,7 +3443,7 @@ public interface CoreInterface {
      * using a draft is not the same as the thing being done.
      */
     fun `preparedDecide`(`id`: kotlin.String, `content`: kotlin.String, `verdict`: kotlin.String)
-    
+
     /**
      * The Send tap on a drafted reply: the core first verifies the grouse-tools
      * contract/capability handshake, then sends only the exact hash and confirmed To/Cc
@@ -3414,7 +3452,7 @@ public interface CoreInterface {
      * never an automatic retry or a fallback to a direct Nextcloud call.
      */
     fun `preparedSend`(`id`: kotlin.String, `content`: kotlin.String, `to`: kotlin.String, `cc`: kotlin.String)
-    
+
     /**
      * The artifacts shelf for a session: files and images in its transcript,
      * in transcript order (gh#123). Pure view over the store — no extra state.
@@ -3425,21 +3463,21 @@ public interface CoreInterface {
      * probe never ends a run, and an unprobed chat is never shown as idle.
      */
     fun `probeActiveRuns`(`sessionIds`: List<kotlin.String>)
-    
+
     /**
      * Session IDs in the local index for a project, for save-time fan-out.
      */
     fun `projectSessions`(`projectId`: kotlin.String): List<kotlin.String>
-    
+
     fun `projectsEnabled`(): kotlin.Boolean
-    
+
     /**
      * `ready` ⇔ an open session id exists (CONTRACT §4).
      */
     fun `ready`(): kotlin.Boolean
-    
+
     fun `recordProjectAssignment`(`sessionId`: kotlin.String, `projectId`: kotlin.String?)
-    
+
     /**
      * Reload `session_id`.
      *
@@ -3458,30 +3496,30 @@ public interface CoreInterface {
      * and ends in one windowed paint (grouse#18).
      */
     fun `refreshSession`(`sessionId`: kotlin.String, `mode`: RefreshMode)
-    
+
     /**
      * Rename a session; the reply re-lists sessions (desktop response table).
      */
     fun `renameSession`(`sessionId`: kotlin.String, `title`: kotlin.String)
-    
+
     /**
      * Answer a permission request (CONTRACT §5); routes to the active peer
      * when one owns the chat.
      */
     fun `respondPermission`(`toolCallId`: kotlin.String, `outcome`: PermissionOutcome)
-    
+
     /**
      * The rich item snapshot of the active session (docs/TRANSCRIPT_MODEL.md).
      */
     fun `richTranscript`(): List<Item>
-    
+
     /**
      * Connect a roam peer in browse mode (CONTRACT §6). The peer's identity
      * is generated + persisted on first use. The label must be non-blank and
      * contain no ':'; an invalid one is rejected with an Alert before dialing.
      */
     fun `roamConnect`(`card`: kotlin.String, `label`: kotlin.String)
-    
+
     /**
      * Disconnect a roam peer (parallel peers stay live; only the named one
      * is closed). Turns owned by that peer are lost with its link: without
@@ -3490,7 +3528,7 @@ public interface CoreInterface {
      * bind-only path for a chat that no longer existed on any wire.
      */
     fun `roamDisconnect`(`label`: kotlin.String)
-    
+
     /**
      * The device's network changed, or the app came back from the background
      * (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
@@ -3503,55 +3541,56 @@ public interface CoreInterface {
      * it on every network callback and every foreground return.
      */
     fun `roamNetworkChanged`()
-    
+
     /**
      * Create a fresh session on a roam peer; the peer becomes the chat owner
-     * until a Main session is opened. Uses the only known-good cwd, exactly
-     * like `roam_open_session` (the remote goose has no default working dir).
+     * until a Main session is opened. With no explicit cwd, the peer uses a
+     * cwd already known from its own sessions; if none exists, creation is
+     * refused rather than borrowing Main's cwd.
      */
     fun `roamNewSession`(`label`: kotlin.String)
-    
+
     /**
      * Create a fresh session on a roam peer in a caller-chosen working dir.
      * goose natively honors the cwd on `session/new` (a `serve --roam` host
      * otherwise defaults to $HOME); the UI long-presses the new-chat button
-     * on a roam endpoint to supply it. Blank/whitespace falls back to the
-     * same config cwd `roam_new_session` uses.
+     * on a roam endpoint to supply it. Blank/whitespace uses a cwd already
+     * known on the peer; the main connection's cwd is never a fallback.
      */
     fun `roamNewSessionIn`(`label`: kotlin.String, `cwd`: kotlin.String)
-    
+
     /**
      * A fresh session on a roam peer, in a mode (`grouse.mode`: dev). The tag rides
      * `session/new` on THAT peer, so a roam chat is a dev chat exactly like a local
      * one — the mode is stored by the peer's own goose.
      */
     fun `roamNewSessionWithMode`(`label`: kotlin.String, `cwd`: kotlin.String, `mode`: kotlin.String?)
-    
+
     /**
      * Open a session on a roam peer; the peer becomes the chat owner until a
      * Main session is opened. Its transcript is peer-owned (never cached).
      */
     fun `roamOpenSession`(`label`: kotlin.String, `sessionId`: kotlin.String)
-    
+
     /**
      * Whether the model rewrites run labels (issue #13).
      */
     fun `runSummaries`(): kotlin.Boolean
-    
+
     /**
      * Send a prompt (text/image/resource blocks). Routes by `expect.session_id`
      * (fallback: the displayed session), queues per session until that chat's
      * owner can accept it. A turn in another chat never blocks this one.
      */
     fun `sendPrompt`(`prompt`: Prompt, `expect`: SendExpect?)
-    
+
     /**
      * The single funnel both public send entry points go through.
      */
     fun `sendPromptInner`(`prompt`: Prompt, `files`: List<UploadedFile>, `expect`: SendExpect?)
-    
+
     fun `sendPromptWithFiles`(`prompt`: Prompt, `files`: List<FileSource>, `expect`: SendExpect?)
-    
+
     /**
      * Send a prompt with files attached, named by LOCAL PATH.
      *
@@ -3565,7 +3604,7 @@ public interface CoreInterface {
      * attachment is worse than one that refused.
      */
     fun `sendPromptWithPaths`(`prompt`: Prompt, `paths`: List<kotlin.String>, `expect`: SendExpect?)
-    
+
     /**
      * Read — or set, when `level` is not empty — how eagerly the assistant surfaces
      * things, and report what each level would do (CONTRACT §3.9).
@@ -3575,7 +3614,7 @@ public interface CoreInterface {
      * calibration readout cannot afford.
      */
     fun `sensitivity`(`level`: kotlin.String)
-    
+
     /**
      * The connection that owns a DISPLAY session id, as data (audit §3).
      *
@@ -3586,29 +3625,29 @@ public interface CoreInterface {
      * way a `roam:` id reports `"roam"`, never a false `"main"`.
      */
     fun `sessionOwner`(`sessionId`: kotlin.String): SessionOwner
-    
+
     fun `sessions`(): List<SessionSummary>
-    
+
     /**
      * Review every DEV-session turn on a hidden session, from now on. Global by
      * design: this is "my dev chats get a second opinion", not a per-chat flag to
      * remember. Off by default — each review is a real model call.
      */
     fun `setAdvisor`(`on`: kotlin.Boolean)
-    
+
     /**
      * Sub-switch under the master: the assistant stack only (My Day, threads, the Assistant
      * chat). Its own gate so the boundary can be "goose + my assistant" as well as either
      * extreme.
      */
     fun `setAssistantStack`(`enabled`: kotlin.Boolean)
-    
+
     /**
      * `session/set_config_option`; queues for that chat until its owner can
      * take it (CONTRACT §4) — the same rule prompts already follow.
      */
     fun `setConfigOption`(`configId`: kotlin.String, `value`: kotlin.String)
-    
+
     /**
      * The master switch: everything grouse adds that stock goose does not have
      * (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
@@ -3632,35 +3671,35 @@ public interface CoreInterface {
      * wants) and `tasks_paint` refuses to serve it while off.
      */
     fun `setFeatures`(`enabled`: kotlin.Boolean)
-    
+
     /**
      * Sub-switch under the master: the versioned grouse-tools MCP contract. OFF refuses
      * file transfer and every client-initiated grouse tool call; the UI also hides the
      * attachment, push and My Day entry points. Default ON for upgrade compatibility.
      */
     fun `setGrouseTools`(`enabled`: kotlin.Boolean)
-    
+
     /**
      * Outbound image rescale (CONTRACT §8.1). UI setting, core policy: the
      * default is ON, and the UI persists its own toggle so the core need not
      * store anything.
      */
     fun `setImageRescale`(`enabled`: kotlin.Boolean)
-    
+
     /**
      * Enable the project memory/instructions path. Default OFF preserves legacy projects.
      */
     fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
-    
+
     /**
      * Rewrite each tool run's label with a short model-written line at the end
      * of a turn (issue #13). On by default; the request runs on a hidden
      * session after the turn, so it never delays a reply or appears in a chat.
      */
     fun `setRunSummaries`(`on`: kotlin.Boolean)
-    
+
     fun `status`(): ConnectionStatus
-    
+
     /**
      * The reader has spoken in `key`: everything the advisor is still working on
      * for that chat is now advice about a turn they have left behind.
@@ -3673,23 +3712,23 @@ public interface CoreInterface {
      * has not reached its model call yet.
      */
     fun `supersedeAdvisor`(`key`: kotlin.String)
-    
+
     /**
      * Close an item: `done` (it happened), `dropped` (it no longer matters) or
      * `expired`. `resolution` is the one line that makes the history explain
      * itself — without it the next briefing re-raises what the user just closed.
      */
     fun `taskClose`(`id`: kotlin.String, `state`: kotlin.String, `resolution`: kotlin.String)
-    
+
     /**
      * Record what the user did about an item: `acted` closes it, `dismissed`
      * snoozes a week, `wrong` halves its confidence, `muted` silences a month.
      * The only learning signal assistant-state has.
      */
     fun `taskReact`(`id`: kotlin.String, `reaction`: kotlin.String)
-    
+
     fun `taskSnooze`(`id`: kotlin.String, `until`: kotlin.String, `reason`: kotlin.String)
-    
+
     /**
      * Paint the LAST COMPLETE board from disk, marked `cached: true`, so opening
      * the tab shows what it last showed instead of a spinner while the refresh
@@ -3705,12 +3744,12 @@ public interface CoreInterface {
      * would read as "nothing is open".
      */
     fun `tasksPaint`(): kotlin.Boolean
-    
+
     /**
      * Re-read the open and closed task lists; the answer arrives on `on_tasks`.
      */
     fun `tasksRefresh`()
-    
+
     /**
      * An area's whole history as ONE ordered list (CONTRACT §3.8): the thread chat's
      * conversation, the My Day cards for that area, and every action taken on them.
@@ -3727,7 +3766,7 @@ public interface CoreInterface {
      * not take the conversation down with it.
      */
     fun `threadTimeline`(`label`: kotlin.String)
-    
+
     /**
      * The conversation half of a timeline, from the store the core already holds.
      *
@@ -3736,14 +3775,14 @@ public interface CoreInterface {
      * server never stamped, which the merge sorts last rather than dating to 1970.
      */
     fun `timelineChat`(): List<TimelineRow>
-    
+
     /**
      * The accumulated active-session transcript.
      */
     fun `transcript`(): List<Message>
-    
+
     fun `turnDiag`(`sessionId`: kotlin.String): kotlin.String
-    
+
     /**
      * Whether a turn is still outstanding for `session_id` — the core's
      * authoritative view of the wire, as opposed to a client's own "I sent
@@ -3754,7 +3793,7 @@ public interface CoreInterface {
      * turn parks the message in a queue nothing will ever drain.
      */
     fun `turnInFlight`(`sessionId`: kotlin.String): kotlin.Boolean
-    
+
     /**
      * One line of turn state, for a chat that is (or looks) stuck.
      *
@@ -3768,17 +3807,17 @@ public interface CoreInterface {
      * Rendered by the client when a chat will not stop saying "working".
      */
     fun `turnLog`(): kotlin.String
-    
+
     /**
      * Restore an archived session; re-lists.
      */
     fun `unarchiveSession`(`sessionId`: kotlin.String)
-    
+
     /**
      * The pagination cursor for the displayed session.
      */
     fun `window`(): TranscriptWindow
-    
+
     companion object
 }
 
@@ -3817,11 +3856,11 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * UI must pass a real absolute dir (context.filesDir).
      */
     constructor(`listener`: CoreListener, `cacheDir`: kotlin.String) :
-        this(UniffiWithHandle, 
+        this(UniffiWithHandle,
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_constructor_core_new(
-    
-        
+
+
         FfiConverterTypeCoreListener.lower(`listener`),
         FfiConverterString.lower(`cacheDir`),_status)
 }
@@ -3903,7 +3942,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         }
     }
 
-    
+
     /**
      * The bound session of the active chat (the roam peer's, when one owns
      * the chat).
@@ -3918,9 +3957,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * The active chat's WORK LANES: its delegate/sub-agent runs, oldest first — work it
      * handed OFF, not the steps it is taking itself (CONTRACT §3.7). An ordinary call,
@@ -3943,7 +3982,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
+
 
     override fun `advisor`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -3956,9 +3995,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Main session list plus every connected peer's list, in one snapshot.
      *
@@ -3976,42 +4015,42 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Apply the current Grouse-owned instructions to one tag-only project session.
      * The local association index is required so legacy Goose project injection is
      * never duplicated. The operation is best-effort and never starts a model turn.
      */override fun `applyProjectInstructions`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_apply_project_instructions(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`projectId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Archive a session (out of `session/list`, history stays on disk); re-lists.
      */override fun `archiveSession`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_archive_session(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
+
+
 
     override fun `artifacts`(`sessionId`: kotlin.String): List<Artifact> {
             return FfiConverterSequenceTypeArtifact.lift(
@@ -4019,15 +4058,15 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_artifacts(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
     )
     }
-    
 
-    
+
+
     /**
      * The goose project that holds the assistant's own conversations (one chat per
      * thread label). A client creating a thread chat passes this as `new_session`'s
@@ -4047,7 +4086,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
+
 
     override fun `assistantStack`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4060,9 +4099,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Every caller of this one is an assistant-stack call (My Day, threads, timeline,
      * sensitivity, the Assistant chat), so it checks both sub-switches as well as the master.
@@ -4077,13 +4116,13 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * `session/cancel` (a notification; never waits for a reply).
      */override fun `cancel`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_cancel(
@@ -4091,8 +4130,29 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         _status)
 }
     }
-    
-    
+
+
+
+
+    /**
+     * Read-only snapshot of the negotiated capabilities for `session_id`
+     * (`EndpointCapabilities`). An empty id selects the MAIN wire. Empty/
+     * default is returned before the first handshake or when disconnected.
+     * Clients use this on Ready/session open to hide or disable Goose-only
+     * controls and history/list/delete controls the endpoint does not advertise.
+     */override fun `capabilities`(`sessionId`: kotlin.String): EndpointCapabilities {
+            return FfiConverterTypeEndpointCapabilities.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_capabilities(
+        it,
+
+        FfiConverterString.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+
 
     override fun `config`(): List<ConfigOption> {
             return FfiConverterSequenceTypeConfigOption.lift(
@@ -4105,27 +4165,27 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Open the WebSocket, `initialize`, then new-or-resume per §4. Blocks
      * (bounded) until the connection is ready or fails — the one blocking
      * intent (INTERNAL.md threading model).
      */override fun `connect`(`config`: ServerConfig)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_connect(
         it,
-        
+
         FfiConverterTypeServerConfig.lower(`config`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Bring the MAIN wire up and bind NOTHING.
      *
@@ -4143,19 +4203,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * chat": coming back to the foreground reconnected the main wire, which
      * resumed the last MAIN chat and replaced the roam chat on screen with it.
      */override fun `connectAttach`(`config`: ServerConfig)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_connect_attach(
         it,
-        
+
         FfiConverterTypeServerConfig.lower(`config`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Connect and RESUME a specific session on the first handshake — the cold
      * start when the app already knows which chat to show. Where `connect()`
@@ -4167,20 +4227,20 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * pre-bind) so the cold chat still paints instantly and a fresh cache
      * skips the wire replay — identical fast path, minus the orphan.
      */override fun `connectResume`(`config`: ServerConfig, `sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_connect_resume(
         it,
-        
+
         FfiConverterTypeServerConfig.lower(`config`),
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The MAIN wire is up — its handshake completed — whether or not a session
      * is bound.
@@ -4201,9 +4261,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * The thread label of the conversation on screen, when it IS a thread chat.
      *
@@ -4220,9 +4280,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * One tap on a decision card: which option Colin chose.
      *
@@ -4231,41 +4291,41 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * run sees what was decided. The chosen option's `effect` is the instruction
      * the assistant carries out.
      */override fun `decisionAnswer`(`id`: kotlin.String, `option`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_decision_answer(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterString.lower(`option`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Delete a session outright (irreversible); re-lists. If it was the open
      * chat, the transcript view is dropped too.
      */override fun `deleteSession`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_delete_session(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Explicit close: no reconnect (CONTRACT §3.1).
      */override fun `disconnect`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_disconnect(
@@ -4273,8 +4333,8 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         _status)
 }
     }
-    
-    
+
+
 
     override fun `features`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4287,9 +4347,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * The gate every grouse-only intent goes through. One log line per refused call, not per
      * turn: a client that keeps asking while the switch is off is a client bug worth seeing.
@@ -4304,9 +4364,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Send a prompt with files attached.
      *
@@ -4333,12 +4393,12 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * copy and reports `Saved` without a round trip. Progress and the outcome
      * arrive on `CoreListener::on_file`, keyed by the server-side `path`.
      */override fun `fetchFile`(`sessionId`: kotlin.String, `path`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `sha256`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_fetch_file(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`path`),
         FfiConverterString.lower(`name`),
@@ -4346,10 +4406,10 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         FfiConverterString.lower(`sha256`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Persist every open transcript NOW: the main session's and each roam
      * peer's.
@@ -4360,7 +4420,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * closed or switched away from, so a chat that was simply left open when
      * Android reclaimed the process was never written.
      */override fun `flushCaches`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_flush_caches(
@@ -4368,8 +4428,8 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         _status)
 }
     }
-    
-    
+
+
 
     override fun `grouseToolsEnabled`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4382,9 +4442,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Side-channel work in flight right now, keyed by kind ("advisor", "labels")
      * with the number of passes running — the value last announced on
@@ -4401,7 +4461,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
+
 
     override fun `imageRescale`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4414,9 +4474,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * One rich item by id from the displayed session.
      */override fun `item`(`id`: kotlin.String): Item? {
@@ -4425,15 +4485,15 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_item(
         it,
-        
+
         FfiConverterString.lower(`id`),_status)
 }
     }
     )
     }
-    
 
-    
+
+
     /**
      * Refresh `session/list` (reply → `on_sessions`).
      *
@@ -4444,7 +4504,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * shows Games", 2026-11-08). goose has always answered with `nextCursor`; nothing was
      * following it.
      */override fun `listSessions`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_list_sessions(
@@ -4452,10 +4512,10 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Render the cached transcript for a session WITHOUT connecting (cold
      * start: the UI shows the conversation instantly while the connection
@@ -4463,19 +4523,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * the same `Clear` the open path would; the later open is a no-op when
      * the cache is fresh.
      */override fun `loadCachedTranscript`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_load_cached_transcript(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Extend the client's window backward by `count` items
      * (docs/TRANSCRIPT_MODEL.md, "Windows").
@@ -4492,37 +4552,56 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * refreshed `Window`; `has_older: false` means there is nothing further
      * back, from either source.
      */override fun `loadOlder`(`count`: kotlin.UInt)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_load_older(
         it,
-        
+
         FfiConverterUInt.lower(`count`),_status)
 }
     }
-    
-    
 
-    
+
+
+
+    /**
+     * My Day and the other main-wire assistant tools have no portable ACP
+     * fallback. Check the negotiated endpoint before spawning work or minting
+     * a hidden session; the user feature switches alone do not prove that the
+     * server implements Goose's unstable methods.
+     */override fun `mainGooseSupported`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_main_goose_supported(
+        it,
+        _status)
+}
+    }
+    )
+    }
+
+
+
     /**
      * The + box: create a board item from `text`, then open its issue chat. The client
      * sends `text` as the chat's first message once it opens (`on_thread_ready` with an
      * `issue-` label), and the issue chat's context tells the model to file it.
      */override fun `newIssue`(`text`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_new_issue(
         it,
-        
+
         FfiConverterString.lower(`text`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * `session/new` with `_meta.client` + cwd; replaces the current wire.
      * `recipe_id` starts a recipe session; `project_id` files the chat under a
@@ -4532,40 +4611,40 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * exists, reuse it live — no `old.shutdown()` race. Only falls back to a
      * full reconnect when the wire is down or the server identity changed.
      */override fun `newSession`(`recipeId`: kotlin.String?, `projectId`: kotlin.String?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_new_session(
         it,
-        
+
         FfiConverterOptionalString.lower(`recipeId`),
         FfiConverterOptionalString.lower(`projectId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * A chat started in a mode (`dev`; `chat` is the default). The mode rides `_meta.tags` on
      * `session/new`: the server stores it, filters on it, and never returns it, so
      * creation is the only moment it can be written until upstream adds a mutation.
      */override fun `newSessionWithMode`(`recipeId`: kotlin.String?, `projectId`: kotlin.String?, `mode`: kotlin.String?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_new_session_with_mode(
         it,
-        
+
         FfiConverterOptionalString.lower(`recipeId`),
         FfiConverterOptionalString.lower(`projectId`),
         FfiConverterOptionalString.lower(`mode`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Open one board item's own chat (an ISSUE chat), creating it the first time.
      *
@@ -4575,19 +4654,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * the item's note. An id the last refresh did not hold still opens, with only the
      * id to go on.
      */override fun `openIssue`(`itemId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_open_issue(
         it,
-        
+
         FfiConverterString.lower(`itemId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The one peer-open body, shared by [`Self::open_session`] and
      * [`Self::roam_open_session`].
@@ -4595,20 +4674,20 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * Takes the LABEL, not the peer: this impl block is `#[uniffi::export]`, and the
      * macro rejects a signature carrying `Arc<RoamPeer>`.
      */override fun `openOnPeer`(`label`: kotlin.String, `sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_open_on_peer(
         it,
-        
+
         FfiConverterString.lower(`label`),
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Open a chat, on EITHER wire.
      *
@@ -4628,33 +4707,33 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * session/list, never guessed); a fresh cached transcript renders instantly,
      * otherwise the load replays it.
      */override fun `openSession`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_open_session(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
+
+
 
     override fun `openSessionInner`(`sessionId`: kotlin.String, `forceReplay`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_open_session_inner(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterBoolean.lower(`forceReplay`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Open `label`'s own conversation, creating it if this is the first time
      * (CONTRACT §3.6).
@@ -4665,19 +4744,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * messages). A client that has never refreshed still works — the create path is
      * here, not in the UI.
      */override fun `openThread`(`label`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_open_thread(
         it,
-        
+
         FfiConverterString.lower(`label`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * What Colin did with a row's prepared work (a drafted reply, the steps, the
      * options): `used` or `dismissed`.
@@ -4686,21 +4765,21 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * verdict on any other version of the text, and the row itself stays open:
      * using a draft is not the same as the thing being done.
      */override fun `preparedDecide`(`id`: kotlin.String, `content`: kotlin.String, `verdict`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_prepared_decide(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterString.lower(`content`),
         FfiConverterString.lower(`verdict`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The Send tap on a drafted reply: the core first verifies the grouse-tools
      * contract/capability handshake, then sends only the exact hash and confirmed To/Cc
@@ -4708,22 +4787,22 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * allowlisted action and records the outcome. A lost response means CHECK SENT,
      * never an automatic retry or a fallback to a direct Nextcloud call.
      */override fun `preparedSend`(`id`: kotlin.String, `content`: kotlin.String, `to`: kotlin.String, `cc`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_prepared_send(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterString.lower(`content`),
         FfiConverterString.lower(`to`),
         FfiConverterString.lower(`cc`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The artifacts shelf for a session: files and images in its transcript,
      * in transcript order (gh#123). Pure view over the store — no extra state.
@@ -4733,19 +4812,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * same `session/info` path an open uses and announced on `on_active_run`; a
      * probe never ends a run, and an unprobed chat is never shown as idle.
      */override fun `probeActiveRuns`(`sessionIds`: List<kotlin.String>)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_probe_active_runs(
         it,
-        
+
         FfiConverterSequenceString.lower(`sessionIds`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Session IDs in the local index for a project, for save-time fan-out.
      */override fun `projectSessions`(`projectId`: kotlin.String): List<kotlin.String> {
@@ -4754,13 +4833,13 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_project_sessions(
         it,
-        
+
         FfiConverterString.lower(`projectId`),_status)
 }
     }
     )
     }
-    
+
 
     override fun `projectsEnabled`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4773,9 +4852,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * `ready` ⇔ an open session id exists (CONTRACT §4).
      */override fun `ready`(): kotlin.Boolean {
@@ -4789,23 +4868,23 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
+
 
     override fun `recordProjectAssignment`(`sessionId`: kotlin.String, `projectId`: kotlin.String?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_record_project_assignment(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterOptionalString.lower(`projectId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Reload `session_id`.
      *
@@ -4823,55 +4902,55 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * still takes the full replay. Either way the replay is ingested silently
      * and ends in one windowed paint (grouse#18).
      */override fun `refreshSession`(`sessionId`: kotlin.String, `mode`: RefreshMode)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_refresh_session(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterTypeRefreshMode.lower(`mode`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Rename a session; the reply re-lists sessions (desktop response table).
      */override fun `renameSession`(`sessionId`: kotlin.String, `title`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_rename_session(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`title`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Answer a permission request (CONTRACT §5); routes to the active peer
      * when one owns the chat.
      */override fun `respondPermission`(`toolCallId`: kotlin.String, `outcome`: PermissionOutcome)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_respond_permission(
         it,
-        
+
         FfiConverterString.lower(`toolCallId`),
         FfiConverterTypePermissionOutcome.lower(`outcome`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The rich item snapshot of the active session (docs/TRANSCRIPT_MODEL.md).
      */override fun `richTranscript`(): List<Item> {
@@ -4885,28 +4964,28 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Connect a roam peer in browse mode (CONTRACT §6). The peer's identity
      * is generated + persisted on first use. The label must be non-blank and
      * contain no ':'; an invalid one is rejected with an Alert before dialing.
      */override fun `roamConnect`(`card`: kotlin.String, `label`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_roam_connect(
         it,
-        
+
         FfiConverterString.lower(`card`),
         FfiConverterString.lower(`label`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Disconnect a roam peer (parallel peers stay live; only the named one
      * is closed). Turns owned by that peer are lost with its link: without
@@ -4914,19 +4993,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * paging stayed blocked, prompts queued forever and reopens took the
      * bind-only path for a chat that no longer existed on any wire.
      */override fun `roamDisconnect`(`label`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_roam_disconnect(
         it,
-        
+
         FfiConverterString.lower(`label`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The device's network changed, or the app came back from the background
      * (CONTRACT §6). Tells the shared roam endpoint to re-check its network —
@@ -4938,7 +5017,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * Never dials a peer that is connected or closed. Cheap and idempotent: call
      * it on every network callback and every foreground return.
      */override fun `roamNetworkChanged`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_roam_network_changed(
@@ -4946,87 +5025,88 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Create a fresh session on a roam peer; the peer becomes the chat owner
-     * until a Main session is opened. Uses the only known-good cwd, exactly
-     * like `roam_open_session` (the remote goose has no default working dir).
+     * until a Main session is opened. With no explicit cwd, the peer uses a
+     * cwd already known from its own sessions; if none exists, creation is
+     * refused rather than borrowing Main's cwd.
      */override fun `roamNewSession`(`label`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_roam_new_session(
         it,
-        
+
         FfiConverterString.lower(`label`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Create a fresh session on a roam peer in a caller-chosen working dir.
      * goose natively honors the cwd on `session/new` (a `serve --roam` host
      * otherwise defaults to $HOME); the UI long-presses the new-chat button
-     * on a roam endpoint to supply it. Blank/whitespace falls back to the
-     * same config cwd `roam_new_session` uses.
+     * on a roam endpoint to supply it. Blank/whitespace uses a cwd already
+     * known on the peer; the main connection's cwd is never a fallback.
      */override fun `roamNewSessionIn`(`label`: kotlin.String, `cwd`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_roam_new_session_in(
         it,
-        
+
         FfiConverterString.lower(`label`),
         FfiConverterString.lower(`cwd`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * A fresh session on a roam peer, in a mode (`grouse.mode`: dev). The tag rides
      * `session/new` on THAT peer, so a roam chat is a dev chat exactly like a local
      * one — the mode is stored by the peer's own goose.
      */override fun `roamNewSessionWithMode`(`label`: kotlin.String, `cwd`: kotlin.String, `mode`: kotlin.String?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_roam_new_session_with_mode(
         it,
-        
+
         FfiConverterString.lower(`label`),
         FfiConverterString.lower(`cwd`),
         FfiConverterOptionalString.lower(`mode`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Open a session on a roam peer; the peer becomes the chat owner until a
      * Main session is opened. Its transcript is peer-owned (never cached).
      */override fun `roamOpenSession`(`label`: kotlin.String, `sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_roam_open_session(
         it,
-        
+
         FfiConverterString.lower(`label`),
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Whether the model rewrites run labels (issue #13).
      */override fun `runSummaries`(): kotlin.Boolean {
@@ -5040,61 +5120,61 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Send a prompt (text/image/resource blocks). Routes by `expect.session_id`
      * (fallback: the displayed session), queues per session until that chat's
      * owner can accept it. A turn in another chat never blocks this one.
      */override fun `sendPrompt`(`prompt`: Prompt, `expect`: SendExpect?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_send_prompt(
         it,
-        
+
         FfiConverterTypePrompt.lower(`prompt`),
         FfiConverterOptionalTypeSendExpect.lower(`expect`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The single funnel both public send entry points go through.
      */override fun `sendPromptInner`(`prompt`: Prompt, `files`: List<UploadedFile>, `expect`: SendExpect?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_send_prompt_inner(
         it,
-        
+
         FfiConverterTypePrompt.lower(`prompt`),
         FfiConverterSequenceTypeUploadedFile.lower(`files`),
         FfiConverterOptionalTypeSendExpect.lower(`expect`),_status)
 }
     }
-    
-    
+
+
 
     override fun `sendPromptWithFiles`(`prompt`: Prompt, `files`: List<FileSource>, `expect`: SendExpect?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_send_prompt_with_files(
         it,
-        
+
         FfiConverterTypePrompt.lower(`prompt`),
         FfiConverterSequenceTypeFileSource.lower(`files`),
         FfiConverterOptionalTypeSendExpect.lower(`expect`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Send a prompt with files attached, named by LOCAL PATH.
      *
@@ -5107,21 +5187,21 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * the same reason a failed upload does: a message that silently lost an
      * attachment is worse than one that refused.
      */override fun `sendPromptWithPaths`(`prompt`: Prompt, `paths`: List<kotlin.String>, `expect`: SendExpect?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_send_prompt_with_paths(
         it,
-        
+
         FfiConverterTypePrompt.lower(`prompt`),
         FfiConverterSequenceString.lower(`paths`),
         FfiConverterOptionalTypeSendExpect.lower(`expect`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Read — or set, when `level` is not empty — how eagerly the assistant surfaces
      * things, and report what each level would do (CONTRACT §3.9).
@@ -5130,19 +5210,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * old level's numbers under the new level's name, which is the one failure a
      * calibration readout cannot afford.
      */override fun `sensitivity`(`level`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_sensitivity(
         it,
-        
+
         FfiConverterString.lower(`level`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The connection that owns a DISPLAY session id, as data (audit §3).
      *
@@ -5157,13 +5237,13 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_session_owner(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
     )
     }
-    
+
 
     override fun `sessions`(): List<SessionSummary> {
             return FfiConverterSequenceTypeSessionSummary.lift(
@@ -5176,63 +5256,63 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Review every DEV-session turn on a hidden session, from now on. Global by
      * design: this is "my dev chats get a second opinion", not a per-chat flag to
      * remember. Off by default — each review is a real model call.
      */override fun `setAdvisor`(`on`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_advisor(
         it,
-        
+
         FfiConverterBoolean.lower(`on`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Sub-switch under the master: the assistant stack only (My Day, threads, the Assistant
      * chat). Its own gate so the boundary can be "goose + my assistant" as well as either
      * extreme.
      */override fun `setAssistantStack`(`enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_assistant_stack(
         it,
-        
+
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * `session/set_config_option`; queues for that chat until its owner can
      * take it (CONTRACT §4) — the same rule prompts already follow.
      */override fun `setConfigOption`(`configId`: kotlin.String, `value`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_config_option(
         it,
-        
+
         FfiConverterString.lower(`configId`),
         FfiConverterString.lower(`value`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The master switch: everything grouse adds that stock goose does not have
      * (docs/NON_STANDARD.md). ON is the whole product; OFF is a plain goose client.
@@ -5255,87 +5335,87 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * the last board notes. The on-disk My Day paint is left alone (it is what a re-enable
      * wants) and `tasks_paint` refuses to serve it while off.
      */override fun `setFeatures`(`enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_features(
         it,
-        
+
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Sub-switch under the master: the versioned grouse-tools MCP contract. OFF refuses
      * file transfer and every client-initiated grouse tool call; the UI also hides the
      * attachment, push and My Day entry points. Default ON for upgrade compatibility.
      */override fun `setGrouseTools`(`enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_grouse_tools(
         it,
-        
+
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Outbound image rescale (CONTRACT §8.1). UI setting, core policy: the
      * default is ON, and the UI persists its own toggle so the core need not
      * store anything.
      */override fun `setImageRescale`(`enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_image_rescale(
         it,
-        
+
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Enable the project memory/instructions path. Default OFF preserves legacy projects.
      */override fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_projects_enabled(
         it,
-        
+
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Rewrite each tool run's label with a short model-written line at the end
      * of a turn (issue #13). On by default; the request runs on a hidden
      * session after the turn, so it never delays a reply or appears in a chat.
      */override fun `setRunSummaries`(`on`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_set_run_summaries(
         it,
-        
+
         FfiConverterBoolean.lower(`on`),_status)
 }
     }
-    
-    
+
+
 
     override fun `status`(): ConnectionStatus {
             return FfiConverterTypeConnectionStatus.lift(
@@ -5348,9 +5428,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * The reader has spoken in `key`: everything the advisor is still working on
      * for that chat is now advice about a turn they have left behind.
@@ -5362,73 +5442,73 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * The epoch is bumped for the one case none of those cover — a review that
      * has not reached its model call yet.
      */override fun `supersedeAdvisor`(`key`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_supersede_advisor(
         it,
-        
+
         FfiConverterString.lower(`key`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Close an item: `done` (it happened), `dropped` (it no longer matters) or
      * `expired`. `resolution` is the one line that makes the history explain
      * itself — without it the next briefing re-raises what the user just closed.
      */override fun `taskClose`(`id`: kotlin.String, `state`: kotlin.String, `resolution`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_task_close(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterString.lower(`state`),
         FfiConverterString.lower(`resolution`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Record what the user did about an item: `acted` closes it, `dismissed`
      * snoozes a week, `wrong` halves its confidence, `muted` silences a month.
      * The only learning signal assistant-state has.
      */override fun `taskReact`(`id`: kotlin.String, `reaction`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_task_react(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterString.lower(`reaction`),_status)
 }
     }
-    
-    
+
+
 
     override fun `taskSnooze`(`id`: kotlin.String, `until`: kotlin.String, `reason`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_task_snooze(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterString.lower(`until`),
         FfiConverterString.lower(`reason`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Paint the LAST COMPLETE board from disk, marked `cached: true`, so opening
      * the tab shows what it last showed instead of a spinner while the refresh
@@ -5453,13 +5533,13 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Re-read the open and closed task lists; the answer arrives on `on_tasks`.
      */override fun `tasksRefresh`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_tasks_refresh(
@@ -5467,10 +5547,10 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * An area's whole history as ONE ordered list (CONTRACT §3.8): the thread chat's
      * conversation, the My Day cards for that area, and every action taken on them.
@@ -5486,19 +5566,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
      * `on_thread_timeline`, and a failure is silent on purpose: an unreadable board must
      * not take the conversation down with it.
      */override fun `threadTimeline`(`label`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_thread_timeline(
         it,
-        
+
         FfiConverterString.lower(`label`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The conversation half of a timeline, from the store the core already holds.
      *
@@ -5516,9 +5596,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * The accumulated active-session transcript.
      */override fun `transcript`(): List<Message> {
@@ -5532,7 +5612,7 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
+
 
     override fun `turnDiag`(`sessionId`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
@@ -5540,15 +5620,15 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_turn_diag(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
     )
     }
-    
 
-    
+
+
     /**
      * Whether a turn is still outstanding for `session_id` — the core's
      * authoritative view of the wire, as opposed to a client's own "I sent
@@ -5563,15 +5643,15 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_turn_in_flight(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
     )
     }
-    
 
-    
+
+
     /**
      * One line of turn state, for a chat that is (or looks) stuck.
      *
@@ -5594,25 +5674,25 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * Restore an archived session; re-lists.
      */override fun `unarchiveSession`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_core_unarchive_session(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The pagination cursor for the displayed session.
      */override fun `window`(): TranscriptWindow {
@@ -5626,20 +5706,20 @@ open class Core: Disposable, AutoCloseable, CoreInterface
     }
     )
     }
-    
-
-    
-
-    
 
 
-    
-    
+
+
+
+
+
+
+
     /**
      * @suppress
      */
     companion object
-    
+
 }
 
 
@@ -5773,29 +5853,29 @@ public object FfiConverterTypeCore: FfiConverter<Core, Long> {
  * `attachments.rs`.
  */
 public interface FileSource {
-    
+
     /**
      * The name the file is shown and stored under.
      */
     fun `name`(): kotlin.String
-    
+
     /**
      * MIME type, best effort; the server sniffs when this is wrong.
      */
     fun `mime`(): kotlin.String
-    
+
     /**
      * Total bytes. Must be the real length: the server checks it at commit.
      */
     fun `size`(): kotlin.ULong
-    
+
     /**
      * Bytes at `offset`, at most `len`. A SHORT read means end of file; the
      * core refuses to continue on one, because that is an app bug and a
      * half-uploaded file must never look complete.
      */
     fun `read`(`offset`: kotlin.ULong, `len`: kotlin.UInt): kotlin.ByteArray
-    
+
     companion object
 }
 
@@ -5910,7 +5990,7 @@ open class FileSourceImpl: Disposable, AutoCloseable, FileSource
         }
     }
 
-    
+
     /**
      * The name the file is shown and stored under.
      */override fun `name`(): kotlin.String {
@@ -5924,9 +6004,9 @@ open class FileSourceImpl: Disposable, AutoCloseable, FileSource
     }
     )
     }
-    
 
-    
+
+
     /**
      * MIME type, best effort; the server sniffs when this is wrong.
      */override fun `mime`(): kotlin.String {
@@ -5940,9 +6020,9 @@ open class FileSourceImpl: Disposable, AutoCloseable, FileSource
     }
     )
     }
-    
 
-    
+
+
     /**
      * Total bytes. Must be the real length: the server checks it at commit.
      */override fun `size`(): kotlin.ULong {
@@ -5956,9 +6036,9 @@ open class FileSourceImpl: Disposable, AutoCloseable, FileSource
     }
     )
     }
-    
 
-    
+
+
     /**
      * Bytes at `offset`, at most `len`. A SHORT read means end of file; the
      * core refuses to continue on one, because that is an app bug and a
@@ -5969,27 +6049,27 @@ open class FileSourceImpl: Disposable, AutoCloseable, FileSource
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_filesource_read(
         it,
-        
+
         FfiConverterULong.lower(`offset`),
         FfiConverterUInt.lower(`len`),_status)
 }
     }
     )
     }
-    
-
-    
-
-    
 
 
-    
-    
+
+
+
+
+
+
+
     /**
      * @suppress
      */
     companion object
-    
+
 }
 
 
@@ -6213,14 +6293,14 @@ public object FfiConverterTypeFileSource: FfiConverter<FileSource, Long> {
  * exactly like the desktop's guarded `rpc` calls.
  */
 public interface GrouseUnstableInterface {
-    
+
     /**
      * Add a GLOBAL extension (defaults for NEW sessions); re-lists.
      */
     fun `addExtension`(`extension`: kotlin.String, `enabled`: kotlin.Boolean)
-    
+
     fun `configRead`(`key`: kotlin.String)
-    
+
     /**
      * Read all non-secret global config.yaml values; one `on_config_value(key, value)` per
      * entry. Goose's `ConfigReadAllResponse` is `{config: {key: value}}`; every key and
@@ -6228,7 +6308,7 @@ public interface GrouseUnstableInterface {
      * object `config` yields no events — nothing is inferred or invented locally.
      */
     fun `configReadAll`()
-    
+
     /**
      * Read one global config.yaml value; surfaces as `on_config_value(key, value)`.
      *
@@ -6241,39 +6321,39 @@ public interface GrouseUnstableInterface {
      * BARE key: provider pickers have matched on it since the first release.
      */
     fun `configReadEx`(`key`: kotlin.String, `isSecret`: kotlin.Boolean)
-    
+
     /**
      * Read one key from ONE endpoint's config (`""` = Main). Surfaces on the same
      * `on_config_value` event as the global read — the caller asks for one endpoint at
      * a time, so there is nothing to disambiguate.
      */
     fun `configReadFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
-    
+
     /**
      * Remove one global config.yaml value. The reply is empty; the caller re-reads if it
      * wants confirmation.
      */
     fun `configRemove`(`key`: kotlin.String, `isSecret`: kotlin.Boolean)
-    
+
     /**
      * Delete one key from ONE endpoint's config (`""` = Main). This is how "server
      * default" is expressed: delete the key, never write an empty string.
      */
     fun `configRemoveFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
-    
+
     fun `configUpsert`(`key`: kotlin.String, `value`: kotlin.String)
-    
+
     /**
      * Upsert one global config.yaml value (new sessions only). The reply is empty; nothing
      * to reflect — the caller re-reads if it wants confirmation (desktop behavior).
      */
     fun `configUpsertEx`(`key`: kotlin.String, `value`: kotlin.String, `isSecret`: kotlin.Boolean)
-    
+
     /**
      * Write one key into ONE endpoint's config (`""` = Main).
      */
     fun `configUpsertFor`(`peer`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `isSecret`: kotlin.Boolean)
-    
+
     /**
      * What fills this chat's context window if it were prompted right now
      * (`_goose/unstable/context/report`, goose ≥1.58). The server attributes every
@@ -6286,13 +6366,13 @@ public interface GrouseUnstableInterface {
      * donut. No event means the UI keeps what it already shows.
      */
     fun `contextReport`(`sessionId`: kotlin.String)
-    
+
     /**
      * Which dictation providers the server has configured; surfaces as
      * `on_dictation_config` (raw JSON map, the shim's list-reply convention).
      */
     fun `dictationConfig`()
-    
+
     /**
      * Transcribe one base64 audio clip through a dictation provider
      * (`openai` / `groq` / `elevenlabs` / `local` / `model`); the text arrives on
@@ -6301,12 +6381,12 @@ public interface GrouseUnstableInterface {
      * blocking round-trip (STT decode + provider). Call it off the UI thread.
      */
     fun `dictationTranscribe`(`audio`: kotlin.String, `mimeType`: kotlin.String, `provider`: kotlin.String)
-    
+
     /**
      * Export a session transcript; the payload arrives on `on_export`.
      */
     fun `exportSession`(`sessionId`: kotlin.String)
-    
+
     /**
      * The extension CATALOG of the server that OWNS `session_id`; surfaces as
      * `on_extension_catalog`.
@@ -6324,7 +6404,7 @@ public interface GrouseUnstableInterface {
      * but down surfaces the transport's own error, which is the honest answer.
      */
     fun `extensionCatalog`(`sessionId`: kotlin.String)
-    
+
     /**
      * One-click install of the SAME release's grouse-tools on the connected
      * server. `/usr/bin/env` is absolute (the ACP schema refuses a bare `uvx`)
@@ -6332,27 +6412,27 @@ public interface GrouseUnstableInterface {
      * package to this client's release tag; no floating main-branch install.
      */
     fun `installGrouseToolsStdio`()
-    
+
     /**
      * List GLOBAL extension defaults (config.yaml); surfaces as `on_extensions`.
      */
     fun `listGlobalExtensions`()
-    
+
     /**
      * List the session's active tools (`extension__tool` names); surfaces as `on_tools`.
      */
     fun `listTools`(`sessionId`: kotlin.String)
-    
+
     fun `projectInstructionsRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
-    
+
     fun `projectInstructionsUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `content`: kotlin.String, `expectedVersion`: kotlin.ULong?)
-    
+
     fun `projectMemoryRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String)
-    
+
     fun `projectMemoryUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `expectedVersion`: kotlin.ULong?)
-    
+
     fun `projectsEnabled`(): kotlin.Boolean
-    
+
     /**
      * The server's provider inventory; surfaces as `on_providers(json)`.
      *
@@ -6367,7 +6447,7 @@ public interface GrouseUnstableInterface {
      * changes, not when this call is made.
      */
     fun `providersList`()
-    
+
     /**
      * ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
      * endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
@@ -6378,7 +6458,7 @@ public interface GrouseUnstableInterface {
      * else (see `conn_for`).
      */
     fun `providersListFor`(`peer`: kotlin.String)
-    
+
     /**
      * Ask goose to refresh every provider's saved model inventory from the provider
      * APIs (`_goose/unstable/providers/inventory/refresh`), then read the updated
@@ -6391,49 +6471,49 @@ public interface GrouseUnstableInterface {
      * follows.
      */
     fun `providersRefresh`()
-    
+
     /**
      * ONE endpoint's provider inventory, refreshed from the provider APIs first (see
      * [`Self::providers_refresh`]); answers on `on_peer_providers`, never `on_providers`.
      */
     fun `providersRefreshFor`(`peer`: kotlin.String)
-    
+
     /**
      * Delete a recipe; re-lists.
      */
     fun `recipesDelete`(`id`: kotlin.String)
-    
+
     /**
      * List saved recipes; surfaces as `on_recipes`.
      */
     fun `recipesList`()
-    
+
     /**
      * Overwrite a saved recipe; `recipe` must be a COMPLETE recipe DTO (the UI edits the
      * raw listed shape — anything modelled would silently drop fields); re-lists.
      */
     fun `recipesSave`(`id`: kotlin.String, `recipe`: kotlin.String)
-    
+
     /**
      * Schedule a recipe (`cron_schedule` omitted → explicit null = unschedule); re-lists
      * schedules AND recipes (a schedule row appears/disappears in both).
      */
     fun `recipesSchedule`(`id`: kotlin.String, `cronSchedule`: kotlin.String?)
-    
+
     /**
      * Fetch an MCP-App HTML template. The `app_key` mirrors the desktop's
      * `extension|uri` convention so the UI can match the bubble that asked for it.
      * A failed fetch clears the in-flight marker with empty html (never an error bubble).
      */
     fun `resourcesRead`(`sessionId`: kotlin.String, `uri`: kotlin.String, `extension`: kotlin.String)
-    
+
     /**
      * Answer ONE pending `elicitation/create` request: `accept` with a content
      * object, `decline` / `cancel` without one. The id comes from
      * `on_elicitation`; a stale id fails without touching another request.
      */
     fun `respondElicitation`(`requestId`: kotlin.String, `action`: kotlin.String, `content`: kotlin.String)
-    
+
     /**
      * Answer ONE pending `recipe/request-params` request, keyed by the
      * `request_id` delivered with `on_recipe_params`. A stale or unknown id
@@ -6441,49 +6521,49 @@ public interface GrouseUnstableInterface {
      * key → string.
      */
     fun `respondRecipeParams`(`requestId`: kotlin.String, `action`: kotlin.String, `values`: kotlin.String)
-    
+
     /**
      * Delete a job; re-lists.
      */
     fun `schedulesDelete`(`scheduleId`: kotlin.String)
-    
+
     /**
      * List schedule jobs; surfaces as `on_schedules`.
      */
     fun `schedulesList`()
-    
+
     /**
      * Pause a job; re-lists.
      */
     fun `schedulesPause`(`scheduleId`: kotlin.String)
-    
+
     /**
      * Run a job now. This BLOCKS server-side for the whole run — the caller must not run it
      * on the UI thread (desktop's own warning).
      */
     fun `schedulesRunNow`(`scheduleId`: kotlin.String)
-    
+
     /**
      * Unpause a job; re-lists.
      */
     fun `schedulesUnpause`(`scheduleId`: kotlin.String)
-    
+
     /**
      * Change a job's cron (recipe content is untouched); re-lists.
      */
     fun `schedulesUpdate`(`scheduleId`: kotlin.String, `cron`: kotlin.String)
-    
+
     /**
      * Enable an extension for THIS session. The add reply is the moment the session's tool
      * set is current, so refresh tools + session extensions from here (desktop behavior).
      */
     fun `sessionExtensionsAdd`(`sessionId`: kotlin.String, `extension`: kotlin.String)
-    
+
     /**
      * List the session's extensions; surfaces as `on_session_extensions`.
      */
     fun `sessionExtensionsList`(`sessionId`: kotlin.String)
-    
+
     /**
      * Remove an extension from THIS session, identified by its `extensionKey`
      * (the key session/extensions/list reports and config/extensions/list calls
@@ -6493,15 +6573,15 @@ public interface GrouseUnstableInterface {
      * The paired add re-lists (desktop behavior).
      */
     fun `sessionExtensionsRemove`(`sessionId`: kotlin.String, `extensionKey`: kotlin.String)
-    
+
     /**
      * Cheap metadata probe (`{session}` with `updatedAt` + `_meta.messageCount`), used by
      * resync and resume-cwd resolution; surfaces as `on_session_probe`.
      */
     fun `sessionInfo`(`sessionId`: kotlin.String)
-    
+
     fun `sessionProject`(`sessionId`: kotlin.String, `projectId`: kotlin.String?)
-    
+
     /**
      * Toggle a GLOBAL extension by its config KEY (the `configKey` from
      * `config/extensions/list` — goose renamed the wire param from `name` to
@@ -6509,7 +6589,14 @@ public interface GrouseUnstableInterface {
      * new enabled state.
      */
     fun `setExtensionEnabled`(`configKey`: kotlin.String, `enabled`: kotlin.Boolean)
-    
+
+    /**
+     * Bind this shim to its owning Core. Clients construct Core and the shim
+     * independently; without this, a second Core could redirect routing and
+     * cwd invalidation through the process-global current connection.
+     */
+    fun `setOwner`(`core`: Core)
+
     /**
      * Set the effective project gate from the client's three switches. The
      * low-level `set_projects_enabled` remains for tests and direct core users;
@@ -6517,46 +6604,46 @@ public interface GrouseUnstableInterface {
      * be bypassed by a stale project flag.
      */
     fun `setProjectGates`(`features`: kotlin.Boolean, `grouseTools`: kotlin.Boolean, `projects`: kotlin.Boolean)
-    
+
     /**
      * Enable the project memory/instructions path for direct GrouseUnstable calls.
      */
     fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
-    
+
     /**
      * Create a project or skill (`target.scope: "global"`); re-lists the touched family.
      */
     fun `sourcesCreate`(`sourceType`: kotlin.String, `name`: kotlin.String, `description`: kotlin.String, `content`: kotlin.String)
-    
+
     /**
      * Delete a project or skill by its source PATH; re-lists the touched family.
      */
     fun `sourcesDelete`(`sourceType`: kotlin.String, `path`: kotlin.String)
-    
+
     /**
      * List projects or skills (`sources/list` backs both; the reply carries no tag, so the
      * handler branches on the requested `source_type`). Surfaces as `on_projects` /
      * `on_skills`.
      */
     fun `sourcesList`(`sourceType`: kotlin.String)
-    
+
     /**
      * Update a project or skill (whole-source replace); re-lists the touched family.
      */
     fun `sourcesUpdate`(`sourceType`: kotlin.String, `path`: kotlin.String, `name`: kotlin.String, `description`: kotlin.String, `content`: kotlin.String)
-    
+
     /**
      * Inject text into the RUNNING turn. The server validates `expected_run_id` so a run
      * that ended between typing and sending fails loudly instead of starting a stray turn.
      * The reply streams back as chunks (nothing to do here).
      */
     fun `steer`(`text`: kotlin.String, `expectedRunId`: kotlin.String)
-    
+
     /**
      * Live model list for a provider; surfaces as `on_supported_models(provider, models)`.
      */
     fun `supportedModels`(`provider`: kotlin.String)
-    
+
     /**
      * DEPRECATED: use [`Self::tools_call_named`].
      *
@@ -6567,7 +6654,7 @@ public interface GrouseUnstableInterface {
      * request the server throws away (which left clients' reply FIFO wedged).
      */
     fun `toolsCall`(`sessionId`: kotlin.String, `name`: kotlin.String, `args`: kotlin.String)
-    
+
     /**
      * Invoke a tool DIRECTLY — no model turn, deterministic. `extension_name`
      * is goose's REQUIRED `extensionName` field (e.g. `shell` for
@@ -6575,13 +6662,13 @@ public interface GrouseUnstableInterface {
      * arrive on `on_tool_result`, with the reply's `isError` flag propagated.
      */
     fun `toolsCallNamed`(`sessionId`: kotlin.String, `extensionName`: kotlin.String, `name`: kotlin.String, `args`: kotlin.String)
-    
+
     /**
      * Sanctioned working-directory rewrite for a session (Android-only wire method).
      * Optimistic: nothing to reflect on the reply.
      */
     fun `workingDirUpdate`(`sessionId`: kotlin.String, `dir`: kotlin.String)
-    
+
     companion object
 }
 
@@ -6617,11 +6704,11 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         this.cleanable = null
     }
     constructor(`listener`: GrouseUnstableListener) :
-        this(UniffiWithHandle, 
+        this(UniffiWithHandle,
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_constructor_grouseunstable_new(
-    
-        
+
+
         FfiConverterTypeGrouseUnstableListener.lower(`listener`),_status)
 }
     )
@@ -6702,44 +6789,44 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         }
     }
 
-    
+
     /**
      * Add a GLOBAL extension (defaults for NEW sessions); re-lists.
      */override fun `addExtension`(`extension`: kotlin.String, `enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_add_extension(
         it,
-        
+
         FfiConverterString.lower(`extension`),
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
+
+
 
     override fun `configRead`(`key`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_read(
         it,
-        
+
         FfiConverterString.lower(`key`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Read all non-secret global config.yaml values; one `on_config_value(key, value)` per
      * entry. Goose's `ConfigReadAllResponse` is `{config: {key: value}}`; every key and
      * value comes from the server, in key order for a stable UI paint. A reply without an
      * object `config` yields no events — nothing is inferred or invented locally.
      */override fun `configReadAll`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_read_all(
@@ -6747,10 +6834,10 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Read one global config.yaml value; surfaces as `on_config_value(key, value)`.
      *
@@ -6762,129 +6849,129 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * because the callback has no secret flag. Legacy `config_read` keeps the
      * BARE key: provider pickers have matched on it since the first release.
      */override fun `configReadEx`(`key`: kotlin.String, `isSecret`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_read_ex(
         it,
-        
+
         FfiConverterString.lower(`key`),
         FfiConverterBoolean.lower(`isSecret`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Read one key from ONE endpoint's config (`""` = Main). Surfaces on the same
      * `on_config_value` event as the global read — the caller asks for one endpoint at
      * a time, so there is nothing to disambiguate.
      */override fun `configReadFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_read_for(
         it,
-        
+
         FfiConverterString.lower(`peer`),
         FfiConverterString.lower(`key`),
         FfiConverterBoolean.lower(`isSecret`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Remove one global config.yaml value. The reply is empty; the caller re-reads if it
      * wants confirmation.
      */override fun `configRemove`(`key`: kotlin.String, `isSecret`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_remove(
         it,
-        
+
         FfiConverterString.lower(`key`),
         FfiConverterBoolean.lower(`isSecret`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Delete one key from ONE endpoint's config (`""` = Main). This is how "server
      * default" is expressed: delete the key, never write an empty string.
      */override fun `configRemoveFor`(`peer`: kotlin.String, `key`: kotlin.String, `isSecret`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_remove_for(
         it,
-        
+
         FfiConverterString.lower(`peer`),
         FfiConverterString.lower(`key`),
         FfiConverterBoolean.lower(`isSecret`),_status)
 }
     }
-    
-    
+
+
 
     override fun `configUpsert`(`key`: kotlin.String, `value`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_upsert(
         it,
-        
+
         FfiConverterString.lower(`key`),
         FfiConverterString.lower(`value`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Upsert one global config.yaml value (new sessions only). The reply is empty; nothing
      * to reflect — the caller re-reads if it wants confirmation (desktop behavior).
      */override fun `configUpsertEx`(`key`: kotlin.String, `value`: kotlin.String, `isSecret`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_upsert_ex(
         it,
-        
+
         FfiConverterString.lower(`key`),
         FfiConverterString.lower(`value`),
         FfiConverterBoolean.lower(`isSecret`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Write one key into ONE endpoint's config (`""` = Main).
      */override fun `configUpsertFor`(`peer`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `isSecret`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_config_upsert_for(
         it,
-        
+
         FfiConverterString.lower(`peer`),
         FfiConverterString.lower(`key`),
         FfiConverterString.lower(`value`),
         FfiConverterBoolean.lower(`isSecret`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * What fills this chat's context window if it were prompted right now
      * (`_goose/unstable/context/report`, goose ≥1.58). The server attributes every
@@ -6896,24 +6983,24 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * found", which is not worth telling the user about because they tapped a
      * donut. No event means the UI keeps what it already shows.
      */override fun `contextReport`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_context_report(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Which dictation providers the server has configured; surfaces as
      * `on_dictation_config` (raw JSON map, the shim's list-reply convention).
      */override fun `dictationConfig`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_dictation_config(
@@ -6921,10 +7008,10 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Transcribe one base64 audio clip through a dictation provider
      * (`openai` / `groq` / `elevenlabs` / `local` / `model`); the text arrives on
@@ -6932,37 +7019,37 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * utterance, `mime_type` one of `audio/wav|webm|mp4|m4a|mpeg` — so this is a
      * blocking round-trip (STT decode + provider). Call it off the UI thread.
      */override fun `dictationTranscribe`(`audio`: kotlin.String, `mimeType`: kotlin.String, `provider`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_dictation_transcribe(
         it,
-        
+
         FfiConverterString.lower(`audio`),
         FfiConverterString.lower(`mimeType`),
         FfiConverterString.lower(`provider`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Export a session transcript; the payload arrives on `on_export`.
      */override fun `exportSession`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_export_session(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * The extension CATALOG of the server that OWNS `session_id`; surfaces as
      * `on_extension_catalog`.
@@ -6979,26 +7066,26 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * Silent when nothing is connected (the sheet is empty either way); a peer that is known
      * but down surfaces the transport's own error, which is the honest answer.
      */override fun `extensionCatalog`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_extension_catalog(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * One-click install of the SAME release's grouse-tools on the connected
      * server. `/usr/bin/env` is absolute (the ACP schema refuses a bare `uvx`)
      * and finds uvx on the server's PATH. The git subdirectory spec pins the
      * package to this client's release tag; no floating main-branch install.
      */override fun `installGrouseToolsStdio`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_install_grouse_tools_stdio(
@@ -7006,14 +7093,14 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * List GLOBAL extension defaults (config.yaml); surfaces as `on_extensions`.
      */override fun `listGlobalExtensions`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_list_global_extensions(
@@ -7021,77 +7108,77 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * List the session's active tools (`extension__tool` names); surfaces as `on_tools`.
      */override fun `listTools`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_list_tools(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
+
+
 
     override fun `projectInstructionsRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_instructions_read(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`projectId`),_status)
 }
     }
-    
-    
+
+
 
     override fun `projectInstructionsUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `content`: kotlin.String, `expectedVersion`: kotlin.ULong?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_instructions_update(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`projectId`),
         FfiConverterString.lower(`content`),
         FfiConverterOptionalULong.lower(`expectedVersion`),_status)
 }
     }
-    
-    
+
+
 
     override fun `projectMemoryRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_memory_read(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`projectId`),
         FfiConverterString.lower(`key`),_status)
 }
     }
-    
-    
+
+
 
     override fun `projectMemoryUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `key`: kotlin.String, `value`: kotlin.String, `expectedVersion`: kotlin.ULong?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_project_memory_update(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`projectId`),
         FfiConverterString.lower(`key`),
@@ -7099,8 +7186,8 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         FfiConverterOptionalULong.lower(`expectedVersion`),_status)
 }
     }
-    
-    
+
+
 
     override fun `projectsEnabled`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -7113,9 +7200,9 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
     }
     )
     }
-    
 
-    
+
+
     /**
      * The server's provider inventory; surfaces as `on_providers(json)`.
      *
@@ -7129,7 +7216,7 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * picker opens: goose normally refreshes the inventory on session init/config
      * changes, not when this call is made.
      */override fun `providersList`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_list(
@@ -7137,10 +7224,10 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
      * endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
@@ -7150,19 +7237,19 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * providers. An unknown/offline label answers `on_error("peer:<label>")` and nothing
      * else (see `conn_for`).
      */override fun `providersListFor`(`peer`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_list_for(
         it,
-        
+
         FfiConverterString.lower(`peer`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Ask goose to refresh every provider's saved model inventory from the provider
      * APIs (`_goose/unstable/providers/inventory/refresh`), then read the updated
@@ -7174,7 +7261,7 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * pincher going blank. A transport failure surfaces on the list call that
      * follows.
      */override fun `providersRefresh`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_refresh(
@@ -7182,47 +7269,47 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * ONE endpoint's provider inventory, refreshed from the provider APIs first (see
      * [`Self::providers_refresh`]); answers on `on_peer_providers`, never `on_providers`.
      */override fun `providersRefreshFor`(`peer`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_providers_refresh_for(
         it,
-        
+
         FfiConverterString.lower(`peer`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Delete a recipe; re-lists.
      */override fun `recipesDelete`(`id`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_recipes_delete(
         it,
-        
+
         FfiConverterString.lower(`id`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * List saved recipes; surfaces as `on_recipes`.
      */override fun `recipesList`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_recipes_list(
@@ -7230,127 +7317,127 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Overwrite a saved recipe; `recipe` must be a COMPLETE recipe DTO (the UI edits the
      * raw listed shape — anything modelled would silently drop fields); re-lists.
      */override fun `recipesSave`(`id`: kotlin.String, `recipe`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_recipes_save(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterString.lower(`recipe`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Schedule a recipe (`cron_schedule` omitted → explicit null = unschedule); re-lists
      * schedules AND recipes (a schedule row appears/disappears in both).
      */override fun `recipesSchedule`(`id`: kotlin.String, `cronSchedule`: kotlin.String?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_recipes_schedule(
         it,
-        
+
         FfiConverterString.lower(`id`),
         FfiConverterOptionalString.lower(`cronSchedule`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Fetch an MCP-App HTML template. The `app_key` mirrors the desktop's
      * `extension|uri` convention so the UI can match the bubble that asked for it.
      * A failed fetch clears the in-flight marker with empty html (never an error bubble).
      */override fun `resourcesRead`(`sessionId`: kotlin.String, `uri`: kotlin.String, `extension`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_resources_read(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`uri`),
         FfiConverterString.lower(`extension`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Answer ONE pending `elicitation/create` request: `accept` with a content
      * object, `decline` / `cancel` without one. The id comes from
      * `on_elicitation`; a stale id fails without touching another request.
      */override fun `respondElicitation`(`requestId`: kotlin.String, `action`: kotlin.String, `content`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_respond_elicitation(
         it,
-        
+
         FfiConverterString.lower(`requestId`),
         FfiConverterString.lower(`action`),
         FfiConverterString.lower(`content`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Answer ONE pending `recipe/request-params` request, keyed by the
      * `request_id` delivered with `on_recipe_params`. A stale or unknown id
      * fails instead of answering a different form. `values` is JSON mapping
      * key → string.
      */override fun `respondRecipeParams`(`requestId`: kotlin.String, `action`: kotlin.String, `values`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_respond_recipe_params(
         it,
-        
+
         FfiConverterString.lower(`requestId`),
         FfiConverterString.lower(`action`),
         FfiConverterString.lower(`values`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Delete a job; re-lists.
      */override fun `schedulesDelete`(`scheduleId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_schedules_delete(
         it,
-        
+
         FfiConverterString.lower(`scheduleId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * List schedule jobs; surfaces as `on_schedules`.
      */override fun `schedulesList`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_schedules_list(
@@ -7358,110 +7445,110 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Pause a job; re-lists.
      */override fun `schedulesPause`(`scheduleId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_schedules_pause(
         it,
-        
+
         FfiConverterString.lower(`scheduleId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Run a job now. This BLOCKS server-side for the whole run — the caller must not run it
      * on the UI thread (desktop's own warning).
      */override fun `schedulesRunNow`(`scheduleId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_schedules_run_now(
         it,
-        
+
         FfiConverterString.lower(`scheduleId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Unpause a job; re-lists.
      */override fun `schedulesUnpause`(`scheduleId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_schedules_unpause(
         it,
-        
+
         FfiConverterString.lower(`scheduleId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Change a job's cron (recipe content is untouched); re-lists.
      */override fun `schedulesUpdate`(`scheduleId`: kotlin.String, `cron`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_schedules_update(
         it,
-        
+
         FfiConverterString.lower(`scheduleId`),
         FfiConverterString.lower(`cron`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Enable an extension for THIS session. The add reply is the moment the session's tool
      * set is current, so refresh tools + session extensions from here (desktop behavior).
      */override fun `sessionExtensionsAdd`(`sessionId`: kotlin.String, `extension`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_session_extensions_add(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`extension`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * List the session's extensions; surfaces as `on_session_extensions`.
      */override fun `sessionExtensionsList`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_session_extensions_list(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Remove an extension from THIS session, identified by its `extensionKey`
      * (the key session/extensions/list reports and config/extensions/list calls
@@ -7470,171 +7557,189 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * `extensionKey` and now rejects the old shape outright.
      * The paired add re-lists (desktop behavior).
      */override fun `sessionExtensionsRemove`(`sessionId`: kotlin.String, `extensionKey`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_session_extensions_remove(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`extensionKey`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Cheap metadata probe (`{session}` with `updatedAt` + `_meta.messageCount`), used by
      * resync and resume-cwd resolution; surfaces as `on_session_probe`.
      */override fun `sessionInfo`(`sessionId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_session_info(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),_status)
 }
     }
-    
-    
+
+
 
     override fun `sessionProject`(`sessionId`: kotlin.String, `projectId`: kotlin.String?)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_session_project(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterOptionalString.lower(`projectId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Toggle a GLOBAL extension by its config KEY (the `configKey` from
      * `config/extensions/list` — goose renamed the wire param from `name` to
      * `configKey` and rejects the old shape). Re-lists so the UI reflects the
      * new enabled state.
      */override fun `setExtensionEnabled`(`configKey`: kotlin.String, `enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_set_extension_enabled(
         it,
-        
+
         FfiConverterString.lower(`configKey`),
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
 
-    
+
+
+
+    /**
+     * Bind this shim to its owning Core. Clients construct Core and the shim
+     * independently; without this, a second Core could redirect routing and
+     * cwd invalidation through the process-global current connection.
+     */override fun `setOwner`(`core`: Core)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_set_owner(
+        it,
+
+        FfiConverterTypeCore.lower(`core`),_status)
+}
+    }
+
+
+
+
     /**
      * Set the effective project gate from the client's three switches. The
      * low-level `set_projects_enabled` remains for tests and direct core users;
      * clients use this combined form so a disabled master/tools switch cannot
      * be bypassed by a stale project flag.
      */override fun `setProjectGates`(`features`: kotlin.Boolean, `grouseTools`: kotlin.Boolean, `projects`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_set_project_gates(
         it,
-        
+
         FfiConverterBoolean.lower(`features`),
         FfiConverterBoolean.lower(`grouseTools`),
         FfiConverterBoolean.lower(`projects`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Enable the project memory/instructions path for direct GrouseUnstable calls.
      */override fun `setProjectsEnabled`(`enabled`: kotlin.Boolean)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_set_projects_enabled(
         it,
-        
+
         FfiConverterBoolean.lower(`enabled`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Create a project or skill (`target.scope: "global"`); re-lists the touched family.
      */override fun `sourcesCreate`(`sourceType`: kotlin.String, `name`: kotlin.String, `description`: kotlin.String, `content`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_sources_create(
         it,
-        
+
         FfiConverterString.lower(`sourceType`),
         FfiConverterString.lower(`name`),
         FfiConverterString.lower(`description`),
         FfiConverterString.lower(`content`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Delete a project or skill by its source PATH; re-lists the touched family.
      */override fun `sourcesDelete`(`sourceType`: kotlin.String, `path`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_sources_delete(
         it,
-        
+
         FfiConverterString.lower(`sourceType`),
         FfiConverterString.lower(`path`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * List projects or skills (`sources/list` backs both; the reply carries no tag, so the
      * handler branches on the requested `source_type`). Surfaces as `on_projects` /
      * `on_skills`.
      */override fun `sourcesList`(`sourceType`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_sources_list(
         it,
-        
+
         FfiConverterString.lower(`sourceType`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Update a project or skill (whole-source replace); re-lists the touched family.
      */override fun `sourcesUpdate`(`sourceType`: kotlin.String, `path`: kotlin.String, `name`: kotlin.String, `description`: kotlin.String, `content`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_sources_update(
         it,
-        
+
         FfiConverterString.lower(`sourceType`),
         FfiConverterString.lower(`path`),
         FfiConverterString.lower(`name`),
@@ -7642,45 +7747,45 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
         FfiConverterString.lower(`content`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Inject text into the RUNNING turn. The server validates `expected_run_id` so a run
      * that ended between typing and sending fails loudly instead of starting a stray turn.
      * The reply streams back as chunks (nothing to do here).
      */override fun `steer`(`text`: kotlin.String, `expectedRunId`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_steer(
         it,
-        
+
         FfiConverterString.lower(`text`),
         FfiConverterString.lower(`expectedRunId`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Live model list for a provider; surfaces as `on_supported_models(provider, models)`.
      */override fun `supportedModels`(`provider`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_supported_models(
         it,
-        
+
         FfiConverterString.lower(`provider`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * DEPRECATED: use [`Self::tools_call_named`].
      *
@@ -7690,72 +7795,72 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
      * it now fails LOUDLY on `on_tool_result` instead of silently sending a
      * request the server throws away (which left clients' reply FIFO wedged).
      */override fun `toolsCall`(`sessionId`: kotlin.String, `name`: kotlin.String, `args`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_tools_call(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`name`),
         FfiConverterString.lower(`args`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Invoke a tool DIRECTLY — no model turn, deterministic. `extension_name`
      * is goose's REQUIRED `extensionName` field (e.g. `shell` for
      * `shell__run`); the concatenated text content blocks (or the error text)
      * arrive on `on_tool_result`, with the reply's `isError` flag propagated.
      */override fun `toolsCallNamed`(`sessionId`: kotlin.String, `extensionName`: kotlin.String, `name`: kotlin.String, `args`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_tools_call_named(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`extensionName`),
         FfiConverterString.lower(`name`),
         FfiConverterString.lower(`args`),_status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Sanctioned working-directory rewrite for a session (Android-only wire method).
      * Optimistic: nothing to reflect on the reply.
      */override fun `workingDirUpdate`(`sessionId`: kotlin.String, `dir`: kotlin.String)
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_working_dir_update(
         it,
-        
+
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`dir`),_status)
 }
     }
-    
-    
-
-    
-
-    
 
 
-    
-    
+
+
+
+
+
+
+
+
     /**
      * @suppress
      */
     companion object
-    
+
 }
 
 
@@ -7799,23 +7904,23 @@ data class ActiveWork (
      * The tool call this lane belongs to (its `tool_call_id`).
      */
     var `id`: kotlin.String
-    , 
+    ,
     /**
      * The step's label as the transcript shows it (the run summary, else the call title).
      */
     var `title`: kotlin.String
-    , 
+    ,
     /**
      * The call's arguments / brief, trimmed to one line.
      */
     var `detail`: kotlin.String
-    , 
+    ,
     /**
      * `in_progress` | `completed` | `failed` — the call's lifecycle as the transcript
      * recorded it.
      */
     var `status`: kotlin.String
-    , 
+    ,
     /**
      * Whether this lane is RUNNING NOW: `status == "in_progress"` **and** the chat still
      * holds a turn. The second half is what makes the count honest — a tool call whose
@@ -7824,7 +7929,7 @@ data class ActiveWork (
      * came to claim "26 running" in an idle chat (2026-11-08).
      */
     var `running`: kotlin.Boolean
-    , 
+    ,
     /**
      * `running` | `completed` | `failed` | `cancelled` | `unfinished` — the lane's outcome
      * as a client should print it. `status` above is the TOOL CALL's; for a delegate that
@@ -7833,25 +7938,25 @@ data class ActiveWork (
      * stopping a turn kills its subagents, because goose runs them inside it.
      */
     var `outcome`: kotlin.String
-    , 
+    ,
     /**
      * Whether goose reported a SUB-AGENT working under this call (any `SubagentStep`).
      * A delegate that has not called a tool yet reads `false` and shows up as running
      * work instead, which is the honest answer: nothing has come back to say otherwise.
      */
     var `subagent`: kotlin.Boolean
-    , 
+    ,
     /**
      * The child tool calls the sub-agent made, oldest first (bounded by the store).
      */
     var `steps`: List<SubagentStep>
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -7912,18 +8017,18 @@ data class AdvisorNote (
      * is treated as `concern` rather than trusted to be the mild one.
      */
     var `severity`: kotlin.String
-    , 
+    ,
     /**
      * One line of advice, already stripped of its tag and de-duplicated by the core.
      */
     var `text`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -7961,45 +8066,45 @@ public object FfiConverterTypeAdvisorNote: FfiConverterRustBuffer<AdvisorNote> {
  */
 data class Artifact (
     var `name`: kotlin.String
-    , 
+    ,
     var `mime`: kotlin.String
-    , 
+    ,
     var `bytes`: kotlin.ULong
-    , 
+    ,
     /**
      * Server-side path for a shared file (the key `fetch_file` takes); empty
      * for images and for locally echoed uploads.
      */
     var `path`: kotlin.String
-    , 
+    ,
     /**
      * Content digest when known; the key that dedupes a repeated file.
      */
     var `sha256`: kotlin.String
-    , 
+    ,
     /**
      * `"file"` or `"image"`.
      */
     var `kind`: kotlin.String
-    , 
+    ,
     /**
      * The transcript row that carries it (what "show in chat" scrolls to).
      */
     var `itemId`: kotlin.String
-    , 
+    ,
     var `seq`: kotlin.UInt
-    , 
+    ,
     /**
      * `data:` URI for an image (empty for files).
      */
     var `preview`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8053,15 +8158,15 @@ public object FfiConverterTypeArtifact: FfiConverterRustBuffer<Artifact> {
  */
 data class ConfigChoice (
     var `value`: kotlin.String
-    , 
+    ,
     var `name`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8094,27 +8199,27 @@ public object FfiConverterTypeConfigChoice: FfiConverterRustBuffer<ConfigChoice>
  */
 data class ConfigOption (
     var `id`: kotlin.String
-    , 
+    ,
     var `value`: kotlin.String
-    , 
+    ,
     /**
      * Human-readable label (the SDK's SessionConfigOption.name).
      */
     var `name`: kotlin.String
-    , 
+    ,
     /**
      * Selectable choices for dropdowns, from the reply's `choices` array
      * ({value, name}); empty when the server doesn't send them (the
      * config_option_update notification path has no choices in the schema).
      */
     var `choices`: List<ConfigChoice>
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8149,6 +8254,98 @@ public object FfiConverterTypeConfigOption: FfiConverterRustBuffer<ConfigOption>
 
 
 /**
+ * A read-only snapshot of the capabilities one endpoint negotiated at
+ * `initialize`. Clients use it to degrade the UI per endpoint: hide Goose-only
+ * controls (`goose_support`) and history/list/delete controls when the
+ * standard ACP capabilities are absent (`session_list`, `load_session`,
+ * `session_delete`). Populated on Ready/session open; empty (all `false`,
+ * `protocol_version` 0) before the first handshake.
+ */
+data class EndpointCapabilities (
+    /**
+     * The endpoint speaks the Goose unstable extension methods.
+     */
+    var `gooseSupport`: kotlin.Boolean
+    ,
+    /**
+     * ACP `session/list` is advertised.
+     */
+    var `sessionList`: kotlin.Boolean
+    ,
+    /**
+     * ACP `session/load` is advertised.
+     */
+    var `loadSession`: kotlin.Boolean
+    ,
+    /**
+     * ACP `session/delete` is advertised.
+     */
+    var `sessionDelete`: kotlin.Boolean
+    ,
+    /**
+     * The negotiated ACP protocol version (0 when unknown).
+     */
+    var `protocolVersion`: kotlin.UShort
+    ,
+    /**
+     * The agent's advertised name, if any.
+     */
+    var `agentName`: kotlin.String?
+    ,
+    /**
+     * The agent's advertised version, if any.
+     */
+    var `agentVersion`: kotlin.String?
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEndpointCapabilities: FfiConverterRustBuffer<EndpointCapabilities> {
+    override fun read(buf: ByteBuffer): EndpointCapabilities {
+        return EndpointCapabilities(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EndpointCapabilities) = (
+            FfiConverterBoolean.allocationSize(value.`gooseSupport`) +
+            FfiConverterBoolean.allocationSize(value.`sessionList`) +
+            FfiConverterBoolean.allocationSize(value.`loadSession`) +
+            FfiConverterBoolean.allocationSize(value.`sessionDelete`) +
+            FfiConverterUShort.allocationSize(value.`protocolVersion`) +
+            FfiConverterOptionalString.allocationSize(value.`agentName`) +
+            FfiConverterOptionalString.allocationSize(value.`agentVersion`)
+    )
+
+    override fun write(value: EndpointCapabilities, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`gooseSupport`, buf)
+            FfiConverterBoolean.write(value.`sessionList`, buf)
+            FfiConverterBoolean.write(value.`loadSession`, buf)
+            FfiConverterBoolean.write(value.`sessionDelete`, buf)
+            FfiConverterUShort.write(value.`protocolVersion`, buf)
+            FfiConverterOptionalString.write(value.`agentName`, buf)
+            FfiConverterOptionalString.write(value.`agentVersion`, buf)
+    }
+}
+
+
+
+/**
  * A rich transcript item — the unit the new clients render
  * (docs/TRANSCRIPT_MODEL.md). Self-describing and round-trips through the
  * cache, so an MCP app or chart restores with full fidelity.
@@ -8160,60 +8357,60 @@ data class Item (
      * without an id.
      */
     var `id`: kotlin.String
-    , 
+    ,
     var `kind`: ItemKind
-    , 
+    ,
     /**
      * Body text; the tool/app/chart TITLE for tool-ish rows.
      */
     var `text`: kotlin.String
-    , 
+    ,
     /**
      * Tool input, chart spec, or MCP-app input.
      */
     var `detail`: kotlin.String
-    , 
+    ,
     /**
      * Tool result.
      */
     var `output`: kotlin.String
-    , 
+    ,
     /**
      * Tool lifecycle (`in_progress` / `completed` / `failed`).
      */
     var `status`: kotlin.String
-    , 
+    ,
     /**
      * `ItemKind::McpApp` only: `<extension>|<uri>`, the resource-read key.
      */
     var `appKey`: kotlin.String
-    , 
+    ,
     /**
      * `ItemKind::ToolGroup` only: the collapsed calls.
      */
     var `calls`: List<ToolCall>
-    , 
+    ,
     /**
      * `ItemKind::ToolGroup` / `Tool` only: the model's own framing of the step —
      * the thinking that preceded the run, absorbed so a 20-call loop reads as a
      * few meaningful rows instead of a wall of chips. Shown when the chip opens.
      */
     var `thought`: kotlin.String
-    , 
+    ,
     /**
      * `ItemKind::ToolGroup` / `Tool` only: a one-line label for the step. The
      * core fills it from the run's thinking; empty means the client falls back
      * to the call titles.
      */
     var `summary`: kotlin.String
-    , 
+    ,
     /**
      * `ItemKind::Tool` only: the child tool calls a SUBAGENT made under this
      * delegate row, oldest first (bounded). Empty for ordinary calls. A
      * grouped run carries them per `ToolCall` instead.
      */
     var `steps`: List<SubagentStep>
-    , 
+    ,
     /**
      * `ItemKind::User` only: how many attachments (images / resources) rode
      * this prompt. The store owns the ROW — identity, position, one row per
@@ -8222,7 +8419,7 @@ data class Item (
      * second row for the same prompt, with a position from a different counter.
      */
     var `attachments`: kotlin.UInt
-    , 
+    ,
     /**
      * `ItemKind::User` only: the files that rode this prompt, BY NAME.
      *
@@ -8246,7 +8443,7 @@ data class Item (
      * makes a second fetch free.
      */
     var `files`: List<UploadedFile>
-    , 
+    ,
     /**
      * Images the row carries, as `data:<mime>;base64,<data>` URIs the client
      * renders directly: the pixels goose REPLAYS (a prompt echo re-delivered
@@ -8256,7 +8453,7 @@ data class Item (
      * them from send time; a replayed row accumulates them from its chunks.
      */
     var `images`: List<kotlin.String>
-    , 
+    ,
     /**
      * Text rows only: the SERVER's own id for this message (`message_id`),
      * empty when it sent none.
@@ -8269,7 +8466,7 @@ data class Item (
      * of a reopened chat. Identity is what anchors a merge; never text.
      */
     var `messageId`: kotlin.String
-    , 
+    ,
     /**
      * Position in the transcript, ascending. Clients MUST insert by this rather
      * than by arrival: an item can be (re)delivered late — a prompt echo after
@@ -8277,7 +8474,7 @@ data class Item (
      * appending it on arrival put the question below its own answer.
      */
     var `seq`: kotlin.UInt
-    , 
+    ,
     /**
      * Text rows only: when the SERVER says the message was created (epoch seconds,
      * from `_meta.goose.created`; `0` when it sent no stamp — a tool row, or a
@@ -8289,20 +8486,20 @@ data class Item (
      * built from. goose has always sent it; the core simply never read it.
      */
     var `created`: kotlin.Long
-    , 
+    ,
     /**
      * `ItemKind::Agent` only: the card this message carries (docs/CARDS.md), as
      * compact JSON, or empty. When set, `text` is the message with the card block
      * removed. A card names issues by id; it never carries an action.
      */
     var `card`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8386,32 +8583,32 @@ data class Message (
      * Bubble key (`message_id`); empty for live bubbles without an id.
      */
     var `id`: kotlin.String
-    , 
+    ,
     /**
      * `user` | `agent` | `thought` | `tool` | `error`.
      */
     var `role`: kotlin.String
-    , 
+    ,
     /**
      * Bubble text. For `tool` this is the TITLE ONLY (serve shape); the
      * tool's output lives in [`Message::output`], delivered separately so a
      * chip never renders the result in its header.
      */
     var `content`: kotlin.String
-    , 
+    ,
     /**
      * Tool-role only: the tool's output/result text (live chunks appended,
      * completion replaces). Empty for other roles and for serve's transcript
      * projection (serve streams output separately, §4).
      */
     var `output`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8455,19 +8652,19 @@ data class NotifyContext (
      * "visible" for itself; the policy only needs the answer.
      */
     var `appVisible`: kotlin.Boolean
-    , 
+    ,
     /**
      * The session this client last sent a turn to, when it tracks one.
      */
     var `armedSession`: kotlin.String?
-    , 
+    ,
     /**
      * The session's title, when the client knows it (the desktop's sidebar does; a
      * push delivered to a sleeping phone carries ids only). Used as the notification's
      * summary so "Daily Digest" beats "Grouse replied" wherever it is available.
      */
     var `sessionTitle`: kotlin.String?
-    , 
+    ,
     /**
      * The session and age of the last notification THIS client showed for a finished
      * turn. The two delivery paths overlap by design (a live connection sees the turn
@@ -8477,9 +8674,9 @@ data class NotifyContext (
      * [`decide_notify_run`]; without a run id only a short burst is suppressed.
      */
     var `announcedSession`: kotlin.String?
-    , 
+    ,
     var `announcedSecsAgo`: kotlin.UInt?
-    , 
+    ,
     /**
      * True when a finished turn the client did NOT start is still worth announcing —
      * a single-client desktop, where any turn is effectively yours. False on the
@@ -8487,7 +8684,7 @@ data class NotifyContext (
      * and buzzing for it is noise; the phone only announces turns it armed.
      */
     var `announceAnyTurn`: kotlin.Boolean
-    , 
+    ,
     /**
      * The owner of the roam peer this client armed, when `armed_session` is a
      * `roam:<label>:<id>` id. Pass the BARE label (`nas`), not the session id; a
@@ -8496,14 +8693,14 @@ data class NotifyContext (
      * shown) without this matching declaration. uniffi: `armedOwner`; C ABI JSON:
      * `armed_owner`. Optional/defaulted so older callers and JSON payloads stay valid.
      */
-    var `armedOwner`: kotlin.String? = null 
-    
+    var `armedOwner`: kotlin.String? = null
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8552,11 +8749,11 @@ public object FfiConverterTypeNotifyContext: FfiConverterRustBuffer<NotifyContex
  */
 data class NotifyDecision (
     var `show`: kotlin.Boolean
-    , 
+    ,
     var `summary`: kotlin.String
-    , 
+    ,
     var `body`: kotlin.String
-    , 
+    ,
     /**
      * The ONLY valid destination for a notification's Reply action, and the
      * answer to the push-destination spoof in QUALITY_AUDIT §2. The core fills
@@ -8566,14 +8763,14 @@ data class NotifyDecision (
      * from `PushEnvelope.session_id`. Over the C ABI the JSON key is
      * `reply_session` (`null` when not replyable); uniffi exposes `replySession`.
      */
-    var `replySession`: kotlin.String? = null 
-    
+    var `replySession`: kotlin.String? = null
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8612,17 +8809,17 @@ public object FfiConverterTypeNotifyDecision: FfiConverterRustBuffer<NotifyDecis
  */
 data class PermissionOption (
     var `optionId`: kotlin.String
-    , 
+    ,
     var `name`: kotlin.String
-    , 
+    ,
     var `kind`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8658,32 +8855,32 @@ public object FfiConverterTypePermissionOption: FfiConverterRustBuffer<Permissio
  */
 data class PermissionRequest (
     var `toolCallId`: kotlin.String
-    , 
+    ,
     var `title`: kotlin.String
-    , 
+    ,
     var `detail`: kotlin.String
-    , 
+    ,
     var `options`: List<PermissionOption>
-    , 
+    ,
     /**
      * The DISPLAY session id this approval belongs to (`roam:<label>:<id>`
      * for a peer chat), not a bare wire id the client has to re-prefix.
      */
     var `sessionId`: kotlin.String
-    , 
+    ,
     /**
      * Which wire asked: `"main"` or a roam peer's bare connection-card label.
      * `respond_permission` still routes by `tool_call_id`, but the prompt must
      * be able to name the chat/wire instead of guessing from the screen.
      */
     var `owner`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8728,17 +8925,17 @@ public object FfiConverterTypePermissionRequest: FfiConverterRustBuffer<Permissi
  */
 data class ProjectSummary (
     var `path`: kotlin.String
-    , 
+    ,
     var `name`: kotlin.String
-    , 
+    ,
     var `description`: kotlin.String?
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8774,13 +8971,13 @@ public object FfiConverterTypeProjectSummary: FfiConverterRustBuffer<ProjectSumm
  */
 data class Prompt (
     var `blocks`: List<PromptBlock>
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8814,7 +9011,7 @@ public object FfiConverterTypePrompt: FfiConverterRustBuffer<Prompt> {
  */
 data class PushEnvelope (
     var `kind`: PushKind
-    , 
+    ,
     /**
      * Sender-supplied and UNTRUSTED. `parse_push` keeps it for `Turn` only; a
      * briefing or task has no conversation to answer, so its `session` is dropped
@@ -8823,9 +9020,9 @@ data class PushEnvelope (
      * checked against a session this client actually armed or announced.
      */
     var `sessionId`: kotlin.String?
-    , 
+    ,
     var `text`: kotlin.String
-    , 
+    ,
     /**
      * The run this turn ended, when the sender knows it. Goose's hook payload
      * has no run id, so older senders leave this empty; clients that watched
@@ -8833,14 +9030,14 @@ data class PushEnvelope (
      * [`decide_notify_run`]). Optional with a default so existing callers and
      * JSON payloads stay valid.
      */
-    var `runId`: kotlin.String? = null 
-    
+    var `runId`: kotlin.String? = null
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8882,13 +9079,13 @@ public object FfiConverterTypePushEnvelope: FfiConverterRustBuffer<PushEnvelope>
  */
 data class SendExpect (
     var `sessionId`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -8921,50 +9118,50 @@ data class ServerConfig (
      * Hostname or IP, no scheme.
      */
     var `host`: kotlin.String
-    , 
+    ,
     var `port`: kotlin.UShort
-    , 
+    ,
     /**
      * `X-Secret-Key` header value.
      */
     var `secretKey`: kotlin.String
-    , 
+    ,
     /**
      * `true` -> `wss://`, `false` -> `ws://`.
      */
     var `useTls`: kotlin.Boolean
-    , 
+    ,
     /**
      * `true` -> accept any server certificate (historical trust-all). When
      * `false` (the default) the transport verifies the chain and hostname
      * against WebPKI roots plus any `ca_cert_pem`. Set on a self-signed host.
      */
     var `acceptInvalidCerts`: kotlin.Boolean
-    , 
+    ,
     /**
      * PEM-encoded CA certificate(s) added to the verifier's trust store when
      * verifying (ignored when `accept_invalid_certs` is `true`).
      */
     var `caCertPem`: kotlin.String?
-    , 
+    ,
     /**
      * Absolute working directory; must exist in the goose container.
      */
     var `cwd`: kotlin.String
-    , 
+    ,
     var `autoConnect`: kotlin.Boolean
-    , 
+    ,
     /**
      * `_meta.client`, e.g. "grouse-desktop" | "grouse" | "grouse-cli".
      */
     var `clientId`: kotlin.String
-    , 
+    ,
     /**
      * Start the fresh session as a recipe session (`session/new` recipeId),
      * for recipe runs on a cold start (gap 4: no connect happened yet).
      */
     var `initialRecipeId`: kotlin.String?
-    , 
+    ,
     /**
      * Start the fresh session filed under this project (`session/new`
      * `_meta.projectId`), for a project chat on a cold start (mirrors
@@ -8972,13 +9169,13 @@ data class ServerConfig (
      * column, so no post-creation `session/project/update` is needed.
      */
     var `initialProjectId`: kotlin.String?
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9043,15 +9240,15 @@ public object FfiConverterTypeServerConfig: FfiConverterRustBuffer<ServerConfig>
  */
 data class SessionOwner (
     var `kind`: kotlin.String
-    , 
+    ,
     var `label`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9084,43 +9281,43 @@ public object FfiConverterTypeSessionOwner: FfiConverterRustBuffer<SessionOwner>
  */
 data class SessionSummary (
     var `id`: kotlin.String
-    , 
+    ,
     var `title`: kotlin.String
-    , 
+    ,
     /**
      * Server timestamp; the core compares it against its transcript cache.
      */
     var `updatedAt`: kotlin.String
-    , 
+    ,
     var `lastMessageSnippet`: kotlin.String?
-    , 
+    ,
     /**
      * The session's project, from the reply's `_meta.projectId` (absent for
      * un-filed sessions and for roam peer sessions).
      */
     var `projectId`: kotlin.String?
-    , 
+    ,
     /**
      * From the reply's `_meta.messageCount`.
      */
     var `messageCount`: kotlin.Long
-    , 
+    ,
     /**
      * From the reply's `_meta.model`.
      */
     var `model`: kotlin.String
-    , 
+    ,
     /**
      * From the reply's `_meta.hasRecipe`.
      */
     var `hasRecipe`: kotlin.Boolean
-    , 
+    ,
     /**
      * True while the session has backgrounded content the UI has not shown
      * yet — the green-dot indicator (hub staging, for any transport).
      */
     var `hasNew`: kotlin.Boolean
-    , 
+    ,
     /**
      * The session's mode (`grouse.mode`: `chat` / `dev`; `chat` is the default and is
      * chat. **Derived, not read**: the server carries no tags back on a row, so the
@@ -9129,7 +9326,7 @@ data class SessionSummary (
      * [`crate::session::MODE_TAG_KEY`].
      */
     var `mode`: kotlin.String?
-    , 
+    ,
     /**
      * True when the session is archived (goose stamps `_meta.archivedAt` and
      * `session/list` has no archived filter — the flag lets UIs list and
@@ -9137,13 +9334,13 @@ data class SessionSummary (
      * roam peer sessions.
      */
     var `archived`: kotlin.Boolean
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9213,30 +9410,30 @@ data class SharedFile (
      * The name to show: the sharer's own, never a sanitised or hashed form.
      */
     var `name`: kotlin.String
-    , 
+    ,
     var `mime`: kotlin.String
-    , 
+    ,
     /**
      * 0 until the share tool's result reports it (the REQUEST carries no size).
      */
     var `bytes`: kotlin.ULong
-    , 
+    ,
     /**
      * The server-side path. Both the item's identity and the fetch key.
      */
     var `path`: kotlin.String
-    , 
+    ,
     /**
      * Empty until the result reports it; then the client cache key.
      */
     var `sha256`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9285,24 +9482,24 @@ data class SlashCommand (
      * Command name as advertised (the composer prepends the `/`).
      */
     var `name`: kotlin.String
-    , 
+    ,
     /**
      * Human-readable description, when the server (or a local command) has one.
      */
     var `description`: kotlin.String
-    , 
+    ,
     /**
      * Placeholder for free text typed after the command name; empty when the
      * command takes none.
      */
     var `hint`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9346,18 +9543,18 @@ data class SubagentStep (
      * The tool the subagent called (`developer__shell`, `read_file`, …).
      */
     var `name`: kotlin.String
-    , 
+    ,
     /**
      * One line of its arguments (command, path, query), already trimmed.
      */
     var `detail`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9399,60 +9596,60 @@ data class TimelineRow (
      * a row sorts LAST: unknown is not 1970.
      */
     var `at`: kotlin.Long
-    , 
+    ,
     /**
      * `item` (a card) | `action` (something done to one) | `attention` (something a
      * scheduled run actually said about it) | `chat` (a message in this area's chat).
      */
     var `kind`: kotlin.String
-    , 
+    ,
     /**
      * The item id for a card/action/attention row, the transcript item id for chat.
      */
     var `id`: kotlin.String
-    , 
+    ,
     /**
      * Chat only: `user` | `agent`.
      */
     var `role`: kotlin.String
-    , 
+    ,
     /**
      * The line to show: a card's title, an action's sentence, or the message.
      */
     var `text`: kotlin.String
-    , 
+    ,
     /**
      * A card's detail — what the title assumes the reader already knows.
      */
     var `detail`: kotlin.String
-    , 
+    ,
     /**
      * A card's own state (`open`/`snoozed`/`done`), or an action's kind
      * (`observation`/`decision`/`reaction`/`resolution`).
      */
     var `state`: kotlin.String
-    , 
+    ,
     /**
      * A card's kind (`commitment`, `waiting`, `obligation`, …).
      */
     var `itemKind`: kotlin.String
-    , 
+    ,
     /**
      * ISO instant when the card is due, or empty.
      */
     var `dueAt`: kotlin.String
-    , 
+    ,
     /**
      * The card this action belongs to, for an action row.
      */
     var `itemTitle`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9509,45 +9706,45 @@ public object FfiConverterTypeTimelineRow: FfiConverterRustBuffer<TimelineRow> {
  */
 data class ToolCall (
     var `id`: kotlin.String
-    , 
+    ,
     var `title`: kotlin.String
-    , 
+    ,
     /**
      * The tool's input/arguments (desktop "detail").
      */
     var `detail`: kotlin.String
-    , 
+    ,
     var `output`: kotlin.String
-    , 
+    ,
     var `status`: kotlin.String
-    , 
+    ,
     /**
      * The thinking that immediately preceded THIS call, absorbed from the
      * `Thought` rows above it (issue #13). Per call, not per run, so an expanded
      * run shows the loop in order: think, call, think, call.
      */
     var `thought`: kotlin.String
-    , 
+    ,
     /**
      * This call's own position (see `Item::seq`). A grouped run is ONE bubble
      * but N client rows, so every call needs a distinct position; reusing the
      * group's anchor would sort them all to the same place.
      */
     var `seq`: kotlin.UInt
-    , 
+    ,
     /**
      * A delegate call's subagent activity (see [`SubagentStep`]); empty for an
      * ordinary call. Rides the call, not the group, so a delegate inside a
      * collapsed run still shows its child's work.
      */
     var `steps`: List<SubagentStep>
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9599,17 +9796,24 @@ public object FfiConverterTypeToolCall: FfiConverterRustBuffer<ToolCall> {
  */
 data class TranscriptWindow (
     var `oldestId`: kotlin.String
-    , 
+    ,
     var `newestId`: kotlin.String
-    , 
+    ,
     var `hasOlder`: kotlin.Boolean
-    
+    ,
+    /**
+     * True when the rows on screen were painted from the on-disk cache and no
+     * authoritative replay or live chunk has settled them yet. The client can
+     * show a "cached/stale" indicator until this clears.
+     */
+    var `cached`: kotlin.Boolean
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9622,19 +9826,22 @@ public object FfiConverterTypeTranscriptWindow: FfiConverterRustBuffer<Transcrip
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: TranscriptWindow) = (
             FfiConverterString.allocationSize(value.`oldestId`) +
             FfiConverterString.allocationSize(value.`newestId`) +
-            FfiConverterBoolean.allocationSize(value.`hasOlder`)
+            FfiConverterBoolean.allocationSize(value.`hasOlder`) +
+            FfiConverterBoolean.allocationSize(value.`cached`)
     )
 
     override fun write(value: TranscriptWindow, buf: ByteBuffer) {
             FfiConverterString.write(value.`oldestId`, buf)
             FfiConverterString.write(value.`newestId`, buf)
             FfiConverterBoolean.write(value.`hasOlder`, buf)
+            FfiConverterBoolean.write(value.`cached`, buf)
     }
 }
 
@@ -9647,21 +9854,21 @@ public object FfiConverterTypeTranscriptWindow: FfiConverterRustBuffer<Transcrip
  */
 data class UploadedFile (
     var `name`: kotlin.String
-    , 
+    ,
     var `mime`: kotlin.String
-    , 
+    ,
     var `bytes`: kotlin.ULong
-    , 
+    ,
     var `path`: kotlin.String
-    , 
+    ,
     var `sha256`: kotlin.String
-    
+
 ){
-    
 
-    
 
-    
+
+
+
     companion object
 }
 
@@ -9702,28 +9909,28 @@ public object FfiConverterTypeUploadedFile: FfiConverterRustBuffer<UploadedFile>
  * Connection lifecycle (CONTRACT §3.3).
  */
 sealed class ConnectionStatus {
-    
+
     object Disconnected : ConnectionStatus()
-    
-    
+
+
     object Connecting : ConnectionStatus()
-    
-    
+
+
     object Ready : ConnectionStatus()
-    
-    
+
+
     object Syncing : ConnectionStatus()
-    
-    
+
+
     data class Error(
         val `message`: kotlin.String) : ConnectionStatus()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * An advisory one-off failure on a control path (e.g. a failed
      * `session/set_config_option`): the connection is FINE — the receiving
@@ -9732,18 +9939,18 @@ sealed class ConnectionStatus {
      */
     data class Alert(
         val `message`: kotlin.String) : ConnectionStatus()
-        
+
     {
-        
+
 
         companion object
     }
-    
 
-    
 
-    
-    
+
+
+
+
 
 
     companion object
@@ -9854,66 +10061,66 @@ public object FfiConverterTypeConnectionStatus : FfiConverterRustBuffer<Connecti
  * and a chat can be reopened mid-fetch.
  */
 sealed class FileEvent {
-    
+
     /**
      * `received` of `total` bytes; `total` is 0 when the server did not say.
      */
     data class Progress(
-        val `path`: kotlin.String, 
-        val `name`: kotlin.String, 
-        val `received`: kotlin.ULong, 
-        val `total`: kotlin.ULong, 
+        val `path`: kotlin.String,
+        val `name`: kotlin.String,
+        val `received`: kotlin.ULong,
+        val `total`: kotlin.ULong,
         /**
          * DISPLAY session id (roam prefix included) that requested the file.
          */
-        val `sessionId`: kotlin.String, 
+        val `sessionId`: kotlin.String,
         /**
          * Per-fetch id when the caller has one; empty until the wire exposes it.
          */
         val `requestId`: kotlin.String) : FileEvent()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * Finished and landed in the client's cache.
      */
     data class Saved(
-        val `path`: kotlin.String, 
-        val `name`: kotlin.String, 
-        val `mime`: kotlin.String, 
-        val `bytes`: kotlin.ULong, 
-        val `localPath`: kotlin.String, 
-        val `sessionId`: kotlin.String, 
+        val `path`: kotlin.String,
+        val `name`: kotlin.String,
+        val `mime`: kotlin.String,
+        val `bytes`: kotlin.ULong,
+        val `localPath`: kotlin.String,
+        val `sessionId`: kotlin.String,
         val `requestId`: kotlin.String) : FileEvent()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     data class Failed(
-        val `path`: kotlin.String, 
-        val `name`: kotlin.String, 
-        val `message`: kotlin.String, 
-        val `sessionId`: kotlin.String, 
+        val `path`: kotlin.String,
+        val `name`: kotlin.String,
+        val `message`: kotlin.String,
+        val `sessionId`: kotlin.String,
         val `requestId`: kotlin.String) : FileEvent()
-        
+
     {
-        
+
 
         companion object
     }
-    
 
-    
 
-    
-    
+
+
+
+
 
 
     companion object
@@ -10039,7 +10246,7 @@ public object FfiConverterTypeFileEvent : FfiConverterRustBuffer<FileEvent>{
  */
 
 enum class ItemKind {
-    
+
     USER,
     AGENT,
     THOUGHT,
@@ -10063,7 +10270,7 @@ enum class ItemKind {
      */
     ADVISOR;
 
-    
+
 
 
     companion object
@@ -10095,24 +10302,24 @@ public object FfiConverterTypeItemKind: FfiConverterRustBuffer<ItemKind> {
  * The UI's answer to a permission request (CONTRACT §5).
  */
 sealed class PermissionOutcome {
-    
+
     data class Selected(
         val `optionId`: kotlin.String) : PermissionOutcome()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     object Cancelled : PermissionOutcome()
-    
-    
 
-    
 
-    
-    
+
+
+
+
+
 
 
     companion object
@@ -10171,29 +10378,29 @@ public object FfiConverterTypePermissionOutcome : FfiConverterRustBuffer<Permiss
  * A prompt content block: text / image / resource (CONTRACT §3.4).
  */
 sealed class PromptBlock {
-    
+
     data class Text(
         val `text`: kotlin.String) : PromptBlock()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * `data` is base64; `mime_type` e.g. `image/png`.
      */
     data class Image(
-        val `mimeType`: kotlin.String, 
+        val `mimeType`: kotlin.String,
         val `data`: kotlin.String) : PromptBlock()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * `text` and `blob` are mutually exclusive; `blob` is base64.
      *
@@ -10203,17 +10410,17 @@ sealed class PromptBlock {
      * `attachments.rs`.
      */
     data class Resource(
-        val `uri`: kotlin.String, 
-        val `mimeType`: kotlin.String, 
-        val `text`: kotlin.String?, 
+        val `uri`: kotlin.String,
+        val `mimeType`: kotlin.String,
+        val `text`: kotlin.String?,
         val `blob`: kotlin.String?) : PromptBlock()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * A `resource_link`: a URI the SERVER resolves.
      *
@@ -10224,21 +10431,21 @@ sealed class PromptBlock {
      * agent can act on with its own tools.
      */
     data class Link(
-        val `uri`: kotlin.String, 
-        val `name`: kotlin.String, 
+        val `uri`: kotlin.String,
+        val `name`: kotlin.String,
         val `mimeType`: kotlin.String) : PromptBlock()
-        
+
     {
-        
+
 
         companion object
     }
-    
 
-    
 
-    
-    
+
+
+
+
 
 
     companion object
@@ -10357,12 +10564,12 @@ public object FfiConverterTypePromptBlock : FfiConverterRustBuffer<PromptBlock>{
  */
 
 enum class PushKind {
-    
+
     TURN,
     BRIEFING,
     TASKS;
 
-    
+
 
 
     companion object
@@ -10395,7 +10602,7 @@ public object FfiConverterTypePushKind: FfiConverterRustBuffer<PushKind> {
  */
 
 enum class RefreshMode {
-    
+
     /**
      * Catch up with what is already known: a settled-and-current cache
      * suppresses the replay, a settled-but-stale one merges a bounded tail, and
@@ -10410,7 +10617,7 @@ enum class RefreshMode {
      */
     FULL;
 
-    
+
 
 
     companion object
@@ -10442,36 +10649,36 @@ public object FfiConverterTypeRefreshMode: FfiConverterRustBuffer<RefreshMode> {
  * Collapses the desktop's toolgroup/chart/mcpapp split (CONTRACT §3.4).
  */
 sealed class ToolCallKind {
-    
+
     object Plain : ToolCallKind()
-    
-    
+
+
     data class Chart(
         val `spec`: kotlin.String) : ToolCallKind()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     data class McpApp(
-        val `appKey`: kotlin.String, 
-        val `uri`: kotlin.String, 
-        val `extension`: kotlin.String, 
+        val `appKey`: kotlin.String,
+        val `uri`: kotlin.String,
+        val `extension`: kotlin.String,
         val `input`: kotlin.String) : ToolCallKind()
-        
+
     {
-        
+
 
         companion object
     }
-    
 
-    
 
-    
-    
+
+
+
+
 
 
     companion object
@@ -10556,89 +10763,93 @@ public object FfiConverterTypeToolCallKind : FfiConverterRustBuffer<ToolCallKind
  * idempotent, the `Append*` ops are O(chunk) streaming shortcuts.
  */
 sealed class TranscriptOp {
-    
+
     /**
      * The window is being replaced wholesale (session switch, cache paint, or
      * a replay that could not merge). Clients clear their item store.
      */
     data class Reset(
         val `sessionId`: kotlin.String) : TranscriptOp()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * Insert or replace by id (system of record).
      */
     data class Upsert(
         val `item`: uniffi.grouse_core.Item) : TranscriptOp()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * Live text delta appended to an existing item.
      */
     data class AppendText(
-        val `id`: kotlin.String, 
+        val `id`: kotlin.String,
         val `chunk`: kotlin.String) : TranscriptOp()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * Live tool-output delta appended to an existing item.
      */
     data class AppendOutput(
-        val `id`: kotlin.String, 
+        val `id`: kotlin.String,
         val `chunk`: kotlin.String) : TranscriptOp()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * Drop an item by id.
      */
     data class Remove(
         val `id`: kotlin.String) : TranscriptOp()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     /**
      * The pagination cursor: the oldest item the client holds, and whether the
      * core can still produce older items (`load_older`).
+     * `cached` is true when the rows on screen were painted from the on-disk
+     * cache and no authoritative replay or live chunk has settled them yet —
+     * the client can show a "cached/stale" indicator until it clears.
      */
     data class Window(
-        val `oldestId`: kotlin.String, 
-        val `hasOlder`: kotlin.Boolean) : TranscriptOp()
-        
+        val `oldestId`: kotlin.String,
+        val `hasOlder`: kotlin.Boolean,
+        val `cached`: kotlin.Boolean) : TranscriptOp()
+
     {
-        
+
 
         companion object
     }
-    
 
-    
 
-    
-    
+
+
+
+
 
 
     companion object
@@ -10669,6 +10880,7 @@ public object FfiConverterTypeTranscriptOp : FfiConverterRustBuffer<TranscriptOp
                 )
             6 -> TranscriptOp.Window(
                 FfiConverterString.read(buf),
+                FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -10719,6 +10931,7 @@ public object FfiConverterTypeTranscriptOp : FfiConverterRustBuffer<TranscriptOp
                 4UL
                 + FfiConverterString.allocationSize(value.`oldestId`)
                 + FfiConverterBoolean.allocationSize(value.`hasOlder`)
+                + FfiConverterBoolean.allocationSize(value.`cached`)
             )
         }
     }
@@ -10756,6 +10969,7 @@ public object FfiConverterTypeTranscriptOp : FfiConverterRustBuffer<TranscriptOp
                 buf.putInt(6)
                 FfiConverterString.write(value.`oldestId`, buf)
                 FfiConverterBoolean.write(value.`hasOlder`, buf)
+                FfiConverterBoolean.write(value.`cached`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -10771,48 +10985,48 @@ public object FfiConverterTypeTranscriptOp : FfiConverterRustBuffer<TranscriptOp
  * to name the file in a chip.
  */
 sealed class UploadEvent {
-    
+
     /**
      * `sent` of `total`; `total` is 0 when the client did not know the size.
      */
     data class Progress(
-        val `id`: kotlin.String, 
-        val `name`: kotlin.String, 
-        val `sent`: kotlin.ULong, 
+        val `id`: kotlin.String,
+        val `name`: kotlin.String,
+        val `sent`: kotlin.ULong,
         val `total`: kotlin.ULong) : UploadEvent()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     data class Done(
-        val `id`: kotlin.String, 
+        val `id`: kotlin.String,
         val `file`: uniffi.grouse_core.UploadedFile) : UploadEvent()
-        
+
     {
-        
+
 
         companion object
     }
-    
+
     data class Failed(
-        val `id`: kotlin.String, 
-        val `name`: kotlin.String, 
+        val `id`: kotlin.String,
+        val `name`: kotlin.String,
         val `message`: kotlin.String) : UploadEvent()
-        
+
     {
-        
+
 
         companion object
     }
-    
 
-    
 
-    
-    
+
+
+
+
 
 
     companion object
@@ -10910,26 +11124,26 @@ public object FfiConverterTypeUploadEvent : FfiConverterRustBuffer<UploadEvent>{
  * Stable events, one method per family (CONTRACT §3.2).
  */
 public interface CoreListener {
-    
+
     fun `onStatus`(`status`: ConnectionStatus)
-    
+
     fun `onSessions`(`sessions`: List<SessionSummary>)
-    
+
     /**
      * The item stream (docs/TRANSCRIPT_MODEL.md): every transcript row.
      */
     fun `onItem`(`op`: TranscriptOp)
-    
+
     /**
      * Context-window usage + cost (`used`/`size` in tokens).
      */
     fun `onUsage`(`used`: kotlin.Long, `size`: kotlin.Long, `cost`: kotlin.Double, `currency`: kotlin.String)
-    
+
     /**
      * A turn finished (`stop_reason` is the server's).
      */
     fun `onRunEnded`(`sessionId`: kotlin.String, `stopReason`: kotlin.String)
-    
+
     /**
      * An area's timeline arrived: the thread chat's conversation merged with its My Day
      * cards and the actions taken on them, oldest first (CONTRACT §3.8). Quiet on
@@ -10941,7 +11155,7 @@ public interface CoreListener {
      * surface accepts and drops them).
      */
     fun `onThreadTimeline`(`label`: kotlin.String, `rows`: List<TimelineRow>)
-    
+
     /**
      * The surfacing-sensitivity readout, as the server's own JSON: the current level, and
      * what each level would do on today's board (see `state_sensitivity_preview`). A
@@ -10950,7 +11164,7 @@ public interface CoreListener {
      * that cannot be read must not take the board down with it.
      */
     fun `onSensitivity`(`data`: kotlin.String)
-    
+
     /**
      * A sanitized, sentence-sized chunk of the assistant's visible text, ready
      * for a client's TTS engine (see `docs/TRANSCRIPT_MODEL.md`). Emitted as
@@ -10959,42 +11173,42 @@ public interface CoreListener {
      * turn simply ignore it.
      */
     fun `onSpeak`(`text`: kotlin.String)
-    
+
     fun `onConfig`(`options`: List<ConfigOption>)
-    
+
     fun `onPermissionRequest`(`request`: PermissionRequest)
-    
+
     fun `onSessionTouched`(`sessionId`: kotlin.String, `title`: kotlin.String, `updatedAt`: kotlin.String)
-    
+
     fun `onProjects`(`projects`: List<ProjectSummary>)
-    
+
     /**
      * A roam peer's lifecycle line (CONTRACT §6).
      */
     fun `onRoamPeerStatus`(`label`: kotlin.String, `status`: kotlin.String)
-    
+
     /**
      * A roam peer's `session/list` result, ids prefixed `roam:<peer>:<id>`.
      */
     fun `onRoamSessions`(`label`: kotlin.String, `sessions`: List<SessionSummary>)
-    
+
     /**
      * A fresh session created on a roam peer (`session/new` reply), raw id
      * (NOT prefixed — the UI prefixes it for routing).
      */
     fun `onPeerNewSession`(`label`: kotlin.String, `sessionId`: kotlin.String)
-    
+
     /**
      * The live turn's run id for a session, or empty when the run ended
      * (gap 1: makes session/steer reachable).
      */
     fun `onActiveRun`(`sessionId`: kotlin.String, `runId`: kotlin.String)
-    
+
     /**
      * Slash commands the server can execute right now (gap 2: autocomplete).
      */
     fun `onCommands`(`commands`: List<SlashCommand>)
-    
+
     /**
      * An open/resume FAILED and nothing was substituted: the server rejected
      * `session/load` for `session_id` (a stale/archived id), or the core had
@@ -11007,7 +11221,7 @@ public interface CoreListener {
      * blank one" defect).
      */
     fun `onSessionOpenFailed`(`sessionId`: kotlin.String, `message`: kotlin.String)
-    
+
     /**
      * A session load/new just BOUND successfully: the store has been painted
      * and the connection adopted the session. The counterpart of
@@ -11023,7 +11237,7 @@ public interface CoreListener {
      * open-progress UI still states its no-op here.
      */
     fun `onSessionOpened`(`sessionId`: kotlin.String)
-    
+
     /**
      * The My Day tab's lists
      * (`{"open": [...], "done": [...], "tasks": [...], "errors": {...}}`), from
@@ -11033,7 +11247,7 @@ public interface CoreListener {
      * refresh and after every task action.
      */
     fun `onTasks`(`tasks`: kotlin.String)
-    
+
     /**
      * The conversation a thread's chat lives in, ready to be opened.
      *
@@ -11047,7 +11261,7 @@ public interface CoreListener {
      * the panel showed a thread it had not opened.
      */
     fun `onThreadReady`(`label`: kotlin.String, `sessionId`: kotlin.String)
-    
+
     /**
      * A full replay's progress (`refresh_session` with `Full`).
      *
@@ -11059,7 +11273,7 @@ public interface CoreListener {
      * put the bar away, so it does not have to infer completion.
      */
     fun `onReplayProgress`(`sessionId`: kotlin.String, `loaded`: kotlin.Long, `total`: kotlin.Long, `done`: kotlin.Boolean)
-    
+
     /**
      * A shared file's download: progress, then the local path or the failure.
      *
@@ -11070,7 +11284,7 @@ public interface CoreListener {
      * parity ledger demands a disposition per client (`listener.on_file`).
      */
     fun `onFile`(`event`: FileEvent)
-    
+
     /**
      * The dev advisor's review of the turn that just ended, on `session_id`.
      *
@@ -11081,7 +11295,7 @@ public interface CoreListener {
      * nothing to say is not emitted at all) and each note carries its own severity.
      */
     fun `onAdvisorReport`(`sessionId`: kotlin.String, `notes`: List<AdvisorNote>)
-    
+
     /**
      * Side-channel work this client is holding on to but cannot see (gh#121).
      *
@@ -11095,7 +11309,7 @@ public interface CoreListener {
      * kinds to whatever they hold, and release when every count is 0 again.
      */
     fun `onHiddenWork`(`kind`: kotlin.String, `count`: kotlin.Int)
-    
+
     companion object
 }
 
@@ -11486,9 +11700,9 @@ public object FfiConverterTypeCoreListener: FfiConverterCallbackInterface<CoreLi
  * Unstable events (CONTRACT §5). Retiring with `grouse-unstable`.
  */
 public interface GrouseUnstableListener {
-    
+
     fun `onExport`(`data`: kotlin.String)
-    
+
     /**
      * A recipe's declared parameters, keyed by the SERVER's request id. The
      * owner is the `SessionOwner` record of the wire that asked, so the answer
@@ -11496,7 +11710,7 @@ public interface GrouseUnstableListener {
      * `request_id` back as the first argument of `respond_recipe_params`.
      */
     fun `onRecipeParams`(`owner`: SessionOwner, `requestId`: kotlin.String, `parameters`: kotlin.String)
-    
+
     /**
      * An `elicitation/create` form, keyed the same way; answer with
      * `respond_elicitation(request_id, action, content)`. `session_id`
@@ -11505,9 +11719,9 @@ public interface GrouseUnstableListener {
      * own chat instead of popping it over whichever one is on screen.
      */
     fun `onElicitation`(`owner`: SessionOwner, `requestId`: kotlin.String, `schema`: kotlin.String, `sessionId`: kotlin.String)
-    
+
     fun `onCompactionStatus`(`message`: kotlin.String)
-    
+
     /**
      * A context-window update that arrived over the unstable channel
      * (`usage_update`): used/limit tokens plus the accumulated session cost.
@@ -11516,25 +11730,25 @@ public interface GrouseUnstableListener {
      * to the displayed session.
      */
     fun `onUsage`(`used`: kotlin.Long, `size`: kotlin.Long, `cost`: kotlin.Double)
-    
+
     fun `onMessageUsage`(`outputTokens`: kotlin.ULong, `elapsedMs`: kotlin.ULong, `timeToFirstTokenMs`: kotlin.ULong, `cost`: kotlin.Double)
-    
+
     fun `onAppResource`(`key`: kotlin.String, `html`: kotlin.String)
-    
+
     fun `onRecipes`(`recipes`: kotlin.String)
-    
+
     fun `onSchedules`(`schedules`: kotlin.String)
-    
+
     fun `onProjects`(`projects`: kotlin.String)
-    
+
     fun `onSkills`(`skills`: kotlin.String)
-    
+
     fun `onTools`(`sessionId`: kotlin.String, `tools`: kotlin.String)
-    
+
     fun `onExtensions`(`extensions`: kotlin.String)
-    
+
     fun `onSessionExtensions`(`sessionId`: kotlin.String, `extensions`: kotlin.String)
-    
+
     /**
      * The extension CATALOG of the server that owns this chat (same shape as
      * `on_extensions`, which is the MAIN server's config.yaml for the settings screen).
@@ -11542,18 +11756,18 @@ public interface GrouseUnstableListener {
      * needs the rows it does NOT have to offer them.
      */
     fun `onExtensionCatalog`(`sessionId`: kotlin.String, `extensions`: kotlin.String)
-    
+
     fun `onConfigValue`(`key`: kotlin.String, `value`: kotlin.String)
-    
+
     fun `onSupportedModels`(`provider`: kotlin.String, `models`: kotlin.String)
-    
+
     /**
      * The server's provider inventory (`_goose/unstable/providers/list`): the
      * catalog, which entries are configured, and each one's models. Raw JSON
      * array of ProviderInventoryEntryDto.
      */
     fun `onProviders`(`providers`: kotlin.String)
-    
+
     /**
      * ONE endpoint's provider inventory (`""` = Main), for a setting scoped to that
      * endpoint — the advisor model picker on a roam endpoint's page (grouse#49/#63).
@@ -11562,9 +11776,9 @@ public interface GrouseUnstableListener {
      * box's providers.
      */
     fun `onPeerProviders`(`peer`: kotlin.String, `providers`: kotlin.String)
-    
+
     fun `onSessionProbe`(`sessionId`: kotlin.String, `updatedAt`: kotlin.String, `messageCount`: kotlin.Long)
-    
+
     /**
      * What fills a chat's context window if it were prompted right now
      * (`_goose/unstable/context/report`, goose ≥1.58), as raw JSON: the model and
@@ -11576,24 +11790,24 @@ public interface GrouseUnstableListener {
      * owning peer.
      */
     fun `onContextReport`(`sessionId`: kotlin.String, `report`: kotlin.String)
-    
+
     fun `onToolResult`(`text`: kotlin.String, `isError`: kotlin.Boolean)
-    
+
     /**
      * Dictation provider status (`_goose/unstable/dictation/config`): which
      * speech-to-text providers the server has configured, as a raw JSON map of
      * provider name → status entry (the shim's list-reply convention).
      */
     fun `onDictationConfig`(`providers`: kotlin.String)
-    
+
     /**
      * A dictation transcript (`_goose/unstable/dictation/transcribe`): the text
      * decoded from the audio clip the UI sent; empty when the clip was silent.
      */
     fun `onTranscript`(`text`: kotlin.String)
-    
+
     fun `onError`(`method`: kotlin.String, `message`: kotlin.String)
-    
+
     companion object
 }
 
@@ -12693,14 +12907,14 @@ public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String
             return FfiConverterTypeNotifyDecision.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_func_decide_notify(
-    
-        
+
+
         FfiConverterTypePushEnvelope.lower(`envelope`),
         FfiConverterTypeNotifyContext.lower(`ctx`),_status)
 }
     )
     }
-    
+
 
         /**
          * As [`decide_notify`], but with the run id the client announced last time
@@ -12713,15 +12927,15 @@ public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String
             return FfiConverterTypeNotifyDecision.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_func_decide_notify_run(
-    
-        
+
+
         FfiConverterTypePushEnvelope.lower(`envelope`),
         FfiConverterTypeNotifyContext.lower(`ctx`),
         FfiConverterOptionalString.lower(`announcedRun`),_status)
 }
     )
     }
-    
+
 
         /**
          * Decode a push body. Never fails: an unparseable body is a briefing carrying the
@@ -12737,12 +12951,12 @@ public object FfiConverterMapStringInt: FfiConverterRustBuffer<Map<kotlin.String
             return FfiConverterTypePushEnvelope.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_core_fn_func_parse_push(
-    
-        
+
+
         FfiConverterString.lower(`raw`),_status)
 }
     )
     }
-    
+
 
 

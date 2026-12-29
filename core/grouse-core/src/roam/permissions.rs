@@ -63,6 +63,7 @@ impl RoamPeer {
                     params,
                     owner,
                     responder,
+                    self.host.owner_id(),
                 );
             }
             "elicitation/create" => {
@@ -72,6 +73,7 @@ impl RoamPeer {
                     params,
                     owner,
                     responder,
+                    self.host.owner_id(),
                 );
             }
             _ => {

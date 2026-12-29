@@ -185,8 +185,10 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
     // per-project `expanded`.
     var projectsCollapsed by rememberSaveable { mutableStateOf(cm.store.projectsCollapsed) }
 
+    val gooseAvailable = cm.mainCapabilities?.gooseSupport == true
+    val historyAvailable = cm.mainCapabilities?.sessionList == true
     actionsFor?.let { s -> SessionActionsDialog(cm, s) { actionsFor = null } }
-    if (showNewProject) NewProjectDialog(
+    if (showNewProject && gooseAvailable) NewProjectDialog(
         cm = cm,
         // Start the first chat FILED under the new project. Not a session in
         // <home>/Projects/<name>: createProject makes a virtual project and no directory,
@@ -216,7 +218,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
     // REMOTE server's project_id, so it must never mix into the local project/free split.
     // Filter them out of the drawer explicitly: onCoreSessions keeps roam entries in the
     // shared list for the Roam tab, so without this the Main drawer shows peer chats.
-    val localChats = all.filterNot { it.sessionId.startsWith("roam:") }
+    val localChats = if (historyAvailable) all.filterNot { it.sessionId.startsWith("roam:") } else emptyList()
     val searching = query.isNotBlank()
     // Project names are part of the haystack, not just a label: "grouse" should find the chats
     // filed under the grouse project without knowing their titles. Built once per recomposition
@@ -236,7 +238,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
     // A query hides a project card entirely unless the name itself matches or one of its chats
     // does. Left standing empty, the card reads "this project has no chats" — a false negative
     // that pushes you to conclude the chat was deleted.
-    val projects = cm.projects.value.filter { proj ->
+    val projects = if (!gooseAvailable) emptyList() else cm.projects.value.filter { proj ->
         !searching ||
             ConnectionManager.queryMatches(query, listOf(proj.name)) ||
             chatsIn(proj.id).isNotEmpty()
@@ -258,7 +260,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
     fun sessionRow(s: SessionInfo, indent: Boolean) {
         Row(Modifier.fillMaxWidth()
             .combinedClickable(onClick = { cm.openSession(s.sessionId); onOpen() },
-                onLongClick = { actionsFor = s })
+                onLongClick = { if (cm.hasSessionActions(s.sessionId)) actionsFor = s })
             .padding(start = if (indent) 34.dp else 10.dp, end = 8.dp)
             .padding(vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -318,7 +320,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
 
     LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
       // Section chrome disappears under a query; only matches and the empty state remain.
-      if (!nothingFound) {
+      if (gooseAvailable && !nothingFound) {
         item {
           Row(Modifier.fillMaxWidth().clickable {
                   projectsCollapsed = !projectsCollapsed
@@ -338,7 +340,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
           }
         }
       }
-        if (!projectsCollapsed || searching) {
+        if (gooseAvailable && (!projectsCollapsed || searching)) {
             projects.forEach { proj ->
                 val p = proj.name
                 val inProject = chatsIn(proj.id)
@@ -395,7 +397,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
                                 inProject.forEach { s ->
                                     ProjectSessionRow(s, running = cm.runningElsewhere(s.sessionId),
                                         onOpen = { cm.openSession(s.sessionId); onOpen() },
-                                        onLongPress = { actionsFor = s })
+                                        onLongPress = { if (cm.hasSessionActions(s.sessionId)) actionsFor = s })
                                 }
                             }
                         }
@@ -404,7 +406,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
             }
             // Creation rows are not results; they drop out of a filtered list so the only thing
             // on screen is what matched.
-            if (!searching) item { addRow("New project", indent = false) { showNewProject = true } }
+            if (gooseAvailable && !searching) item { addRow("New project", indent = false) { showNewProject = true } }
         }
         if (!nothingFound) {
             item {
@@ -420,7 +422,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
             Row(Modifier.fillMaxWidth().clickable {
                     // A dev chat's mode is written at session/new and cannot be changed after,
                     // so it is read here, then cleared: the next plain chat must not inherit it.
-                    cm.newSession(mode = if (devMode) "dev" else null)
+                    cm.newSession(mode = if (devMode && gooseAvailable) "dev" else null)
                     devMode = false
                     onOpen()
                 }
@@ -440,7 +442,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f))
                 // Its own target: flipping the toggle must not also create the chat the row makes.
-                NewChatKindToggle(devMode, onDevModeChange = { devMode = it })
+                if (gooseAvailable) NewChatKindToggle(devMode, onDevModeChange = { devMode = it })
             }
         }
         // Remote (roam peer) sessions no longer render here — the Roam tab owns them.
@@ -663,9 +665,9 @@ internal fun SessionActionsDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.outline)
                                     if (art.kind == "file" && art.path.isNotBlank()) {
-                                        TextButton(onClick = {
+                                        TextButton(enabled = cm.gooseSupported(s.sessionId), onClick = {
                                             cm.fetchFile(AttachedFile(art.name, art.mime, art.bytes.toLong(),
-                                                art.path, art.sha256))
+                                                art.path, art.sha256), s.sessionId)
                                         }) { Text("Fetch") }
                                     }
                                 }
@@ -716,6 +718,9 @@ private fun SessionActionsSheet(
     onPick: (String) -> Unit,
 ) {
     val peer = ConnectionManager.roamPeer(s.sessionId)
+    val caps = cm.capabilitiesForSession(s.sessionId)
+    val goose = caps?.gooseSupport == true
+    val canDelete = caps?.sessionDelete == true
     ModalBottomSheet(onDismissRequest = onDone) {
         Column(Modifier.padding(bottom = 12.dp)) {
             Column(Modifier.padding(start = 20.dp, end = 20.dp)) {
@@ -735,7 +740,7 @@ private fun SessionActionsSheet(
             Spacer(Modifier.height(6.dp))
             // Background tasks first, above a rule: it is a readout of this chat, not an edit
             // of it, and the mark is the one the header shows while work is live.
-            if (onActivity != null) {
+            if (onActivity != null && goose) {
                 SheetRow(label = stringResource(R.string.background_tasks), onClick = onActivity) {
                     // Same mark as the header, with the same live count — the 18dp slot is
                     // unchanged so the row's gutter and the glyph's optical size stay put.
@@ -757,28 +762,28 @@ private fun SessionActionsSheet(
                 }
                 if (sessionActions) HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             }
-            if (sessionActions) {
+            if (sessionActions && (goose || canDelete)) {
                 // Projects and export are LOCAL concepts — the fork's federation routes
                 // rename/archive/delete to the owning peer (since roam-4), but a remote session
                 // can't be filed into this server's projects or exported here.
-                SheetAction(Icons.Filled.Edit, stringResource(R.string.rename_chat_menu)) { onPick("rename") }
-                if (peer == null) {
-                    SheetAction(Icons.Filled.Folder, stringResource(R.string.move_to_project_menu)) { onPick("move") }
-                    SheetAction(Icons.Filled.Share, stringResource(R.string.export_chat)) {
-                        cm.exportSession(s.sessionId)
+                if (goose) {
+                    SheetAction(Icons.Filled.Edit, stringResource(R.string.rename_chat_menu)) { onPick("rename") }
+                    if (peer == null) {
+                        SheetAction(Icons.Filled.Folder, stringResource(R.string.move_to_project_menu)) { onPick("move") }
+                        SheetAction(Icons.Filled.Share, stringResource(R.string.export_chat)) {
+                            cm.exportSession(s.sessionId)
+                            onDone()
+                        }
+                    }
+                    if (s.archived) SheetAction(Icons.Filled.Unarchive, stringResource(R.string.unarchive_chat)) {
+                        cm.unarchiveSession(s.sessionId)
                         onDone()
                     }
+                    SheetAction(Icons.Filled.Folder, "Artifacts") { onPick("artifacts") }
+                    SheetAction(Icons.Filled.Archive, stringResource(R.string.archive_chat_menu)) { onPick("archive") }
+                    HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
                 }
-                if (s.archived) SheetAction(Icons.Filled.Unarchive, stringResource(R.string.unarchive_chat)) {
-                    cm.unarchiveSession(s.sessionId)
-                    onDone()
-                }
-                SheetAction(Icons.Filled.Folder, "Artifacts") { onPick("artifacts") }
-                SheetAction(Icons.Filled.Archive, stringResource(R.string.archive_chat_menu)) { onPick("archive") }
-                // A rule, not just red text: the destructive row sits apart so a thumb aiming at
-                // Archive one row up cannot land on Delete.
-                HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                SheetAction(Icons.Filled.Delete, stringResource(R.string.delete_chat_menu), danger = true) {
+                if (canDelete) SheetAction(Icons.Filled.Delete, stringResource(R.string.delete_chat_menu), danger = true) {
                     onPick("delete")
                 }
             }

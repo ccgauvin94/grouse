@@ -101,9 +101,15 @@ fun MyDayScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> U
     // Paint what this device last showed, then refresh: the cached board is a disk read
     // and one callback, so the tab has rows immediately instead of a spinner, and it is
     // the only thing that fills it when there is no wire (offline, cold start).
-    LaunchedEffect(Unit) {
+    LaunchedEffect(cm.mainCapabilities?.gooseSupport) {
+        if (cm.mainCapabilities?.gooseSupport != true) return@LaunchedEffect
         cm.paintTasks()
         if (cm.online.value) cm.refreshTasks()
+    }
+
+    if (cm.online.value && cm.mainCapabilities?.gooseSupport != true) {
+        Text("My Day requires a Goose-compatible endpoint")
+        return
     }
 
     // Every way into the conversation lands here. `openAssistant()` only SELECTS the thread in
@@ -148,14 +154,16 @@ fun MyDayScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> U
                 IconButton(onClick = onOpenDrawer) { Icon(Icons.Filled.Menu, contentDescription = "menu") }
             },
             actions = {
-                IconButton(onClick = { adding = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = "new")
-                }
-                if (cm.tasksLoading.value) {
-                    CircularProgressIndicator(Modifier.size(20.dp).padding(end = 4.dp), strokeWidth = 2.dp)
-                } else {
-                    IconButton(onClick = { cm.refreshTasks() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "refresh")
+                if (cm.mainCapabilities?.gooseSupport == true) {
+                    IconButton(onClick = { adding = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = "new")
+                    }
+                    if (cm.tasksLoading.value) {
+                        CircularProgressIndicator(Modifier.size(20.dp).padding(end = 4.dp), strokeWidth = 2.dp)
+                    } else {
+                        IconButton(onClick = { cm.refreshTasks() }) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "refresh")
+                        }
                     }
                 }
             }
@@ -190,7 +198,10 @@ fun MyDayScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> U
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { cm.refreshTasks() }) { Text("Retry") }
+                            TextButton(
+                                enabled = cm.mainCapabilities?.gooseSupport == true,
+                                onClick = { if (cm.mainCapabilities?.gooseSupport == true) cm.refreshTasks() }
+                            ) { Text("Retry") }
                         }
                     }
                 }

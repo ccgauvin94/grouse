@@ -344,7 +344,7 @@ internal inline fun<T, reified E: Throwable> uniffiTraitInterfaceCallWithError(
         }
     }
 }
-// Initial value and increment amount for handles. 
+// Initial value and increment amount for handles.
 // These ensure that Kotlin-generated handles always have the lowest bit set
 private const val UNIFFI_HANDLEMAP_INITIAL = 1.toLong()
 private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
@@ -354,7 +354,7 @@ private const val UNIFFI_HANDLEMAP_DELTA = 2.toLong()
 // This is used pass an opaque 64-bit handle representing a foreign object to the Rust code.
 internal class UniffiHandleMap<T: Any> {
     private val map = ConcurrentHashMap<Long, T>()
-    // Start 
+    // Start
     private val counter = java.util.concurrent.atomic.AtomicLong(UNIFFI_HANDLEMAP_INITIAL)
 
     val size: Int
@@ -692,48 +692,48 @@ internal object IntegrityCheckingUniffiLib {
     external fun ffi_grouse_roam_core_uniffi_contract_version(
     ): Int
 
-        
+
 }
 
 internal object UniffiLib {
-    
+
     // The Cleaner for the whole library
     internal val CLEANER: UniffiCleaner by lazy {
         UniffiCleaner.create()
     }
-    
+
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "grouse_roam_core"))
-        
+
     }
-    external fun uniffi_grouse_roam_core_fn_clone_roamstream(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_clone_roamstream(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun uniffi_grouse_roam_core_fn_free_roamstream(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_free_roamstream(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_roam_core_fn_method_roamstream_cancel(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_method_roamstream_cancel(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_roam_core_fn_method_roamstream_read(`ptr`: Long,`max`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_method_roamstream_read(`ptr`: Long,`max`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_roam_core_fn_method_roamstream_shutdown(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_method_roamstream_shutdown(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_roam_core_fn_method_roamstream_write(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_method_roamstream_write(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun uniffi_grouse_roam_core_fn_func_card_fingerprint(`card`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_func_card_fingerprint(`card`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_roam_core_fn_func_identity_generate(uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_func_identity_generate(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_roam_core_fn_func_identity_public_key(`secretB64`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_func_identity_public_key(`secretB64`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun uniffi_grouse_roam_core_fn_func_roam_connect(`secretB64`: RustBuffer.ByValue,`card`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_grouse_roam_core_fn_func_roam_connect(`secretB64`: RustBuffer.ByValue,`card`: RustBuffer.ByValue,`label`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Long
-    external fun ffi_grouse_roam_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun ffi_grouse_roam_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    external fun ffi_grouse_roam_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    external fun ffi_grouse_roam_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun ffi_grouse_roam_core_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -741,7 +741,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_u8(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_roam_core_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -749,7 +749,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_i8(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun ffi_grouse_roam_core_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -757,7 +757,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_u16(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_roam_core_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -765,7 +765,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_i16(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Short
     external fun ffi_grouse_roam_core_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -773,7 +773,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_u32(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_roam_core_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -781,7 +781,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_i32(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     external fun ffi_grouse_roam_core_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -789,7 +789,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_u64(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun ffi_grouse_roam_core_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -797,7 +797,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_i64(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     external fun ffi_grouse_roam_core_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -805,7 +805,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_f32(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Float
     external fun ffi_grouse_roam_core_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -813,7 +813,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_f64(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Double
     external fun ffi_grouse_roam_core_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -821,7 +821,7 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_rust_buffer(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     external fun ffi_grouse_roam_core_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -829,10 +829,10 @@ internal object UniffiLib {
     ): Unit
     external fun ffi_grouse_roam_core_rust_future_free_void(`handle`: Long,
     ): Unit
-    external fun ffi_grouse_roam_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun ffi_grouse_roam_core_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
 
-        
+
 }
 
 private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
@@ -945,7 +945,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/** 
+/**
  * Placeholder object used to signal that we're constructing an interface with a FFI handle.
  *
  * This is the first argument for interface constructors that input a raw handle. It exists is that
@@ -956,7 +956,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
  * */
 object UniffiWithHandle
 
-/** 
+/**
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
@@ -1223,29 +1223,29 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 
 public interface RoamStreamInterface {
-    
+
     /**
      * Interrupt a blocked `read()` (used by close paths): the next recv
      * returns an error instead of waiting for the peer.
      */
     fun `cancel`()
-    
+
     /**
      * Read up to `max` bytes, blocking until at least one chunk arrives.
      * Empty Vec = EOF. Excess bytes are buffered for the next call.
      */
     fun `read`(`max`: kotlin.Long): kotlin.ByteArray
-    
+
     /**
      * Drop the write half (FIN to the peer). Reads continue until EOF.
      */
     fun `shutdown`()
-    
+
     /**
      * Blocking write of the whole buffer.
      */
     fun `write`(`data`: kotlin.ByteArray)
-    
+
     companion object
 }
 
@@ -1350,12 +1350,12 @@ open class RoamStream: Disposable, AutoCloseable, RoamStreamInterface
         }
     }
 
-    
+
     /**
      * Interrupt a blocked `read()` (used by close paths): the next recv
      * returns an error instead of waiting for the peer.
      */override fun `cancel`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_method_roamstream_cancel(
@@ -1363,10 +1363,10 @@ open class RoamStream: Disposable, AutoCloseable, RoamStreamInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Read up to `max` bytes, blocking until at least one chunk arrives.
      * Empty Vec = EOF. Excess bytes are buffered for the next call.
@@ -1377,19 +1377,19 @@ open class RoamStream: Disposable, AutoCloseable, RoamStreamInterface
     uniffiRustCallWithError(RoamException) { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_method_roamstream_read(
         it,
-        
+
         FfiConverterLong.lower(`max`),_status)
 }
     }
     )
     }
-    
 
-    
+
+
     /**
      * Drop the write half (FIN to the peer). Reads continue until EOF.
      */override fun `shutdown`()
-        = 
+        =
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_method_roamstream_shutdown(
@@ -1397,38 +1397,38 @@ open class RoamStream: Disposable, AutoCloseable, RoamStreamInterface
         _status)
 }
     }
-    
-    
 
-    
+
+
+
     /**
      * Blocking write of the whole buffer.
      */
     @Throws(RoamException::class)override fun `write`(`data`: kotlin.ByteArray)
-        = 
+        =
     callWithHandle {
     uniffiRustCallWithError(RoamException) { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_method_roamstream_write(
         it,
-        
+
         FfiConverterByteArray.lower(`data`),_status)
 }
     }
-    
-    
-
-    
-
-    
 
 
-    
-    
+
+
+
+
+
+
+
+
     /**
      * @suppress
      */
     companion object
-    
+
 }
 
 
@@ -1460,24 +1460,24 @@ public object FfiConverterTypeRoamStream: FfiConverter<RoamStream, Long> {
 
 
 sealed class RoamException: kotlin.Exception() {
-    
+
     class Message(
-        
+
         val v1: kotlin.String
         ) : RoamException() {
         override val message
             get() = "v1=${ v1 }"
     }
-    
 
-    
+
+
 
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<RoamException> {
         override fun lift(error_buf: RustBuffer.ByValue): RoamException = FfiConverterTypeRoamError.lift(error_buf)
     }
 
-    
+
 }
 
 /**
@@ -1485,7 +1485,7 @@ sealed class RoamException: kotlin.Exception() {
  */
 public object FfiConverterTypeRoamError : FfiConverterRustBuffer<RoamException> {
     override fun read(buf: ByteBuffer): RoamException {
-        
+
 
         return when(buf.getInt()) {
             1 -> RoamException.Message(
@@ -1556,13 +1556,13 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
             return FfiConverterString.lift(
     uniffiRustCallWithError(RoamException) { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_func_card_fingerprint(
-    
-        
+
+
         FfiConverterString.lower(`card`),_status)
 }
     )
     }
-    
+
 
         /**
          * Generate a fresh iroh secret key, base64-encoded. The app persists this in
@@ -1572,12 +1572,12 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_func_identity_generate(
-    
+
         _status)
 }
     )
     }
-    
+
 
         /**
          * The public key (hex) for a secret key — the identity a host sees in
@@ -1587,13 +1587,13 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
             return FfiConverterString.lift(
     uniffiRustCallWithError(RoamException) { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_func_identity_public_key(
-    
-        
+
+
         FfiConverterString.lower(`secretB64`),_status)
 }
     )
     }
-    
+
 
         /**
          * Dial a host from its card (endpoint id + relay URLs), complete the roam
@@ -1607,14 +1607,14 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
             return FfiConverterTypeRoamStream.lift(
     uniffiRustCallWithError(RoamException) { _status ->
     UniffiLib.uniffi_grouse_roam_core_fn_func_roam_connect(
-    
-        
+
+
         FfiConverterString.lower(`secretB64`),
         FfiConverterString.lower(`card`),
         FfiConverterOptionalString.lower(`label`),_status)
 }
     )
     }
-    
+
 
 

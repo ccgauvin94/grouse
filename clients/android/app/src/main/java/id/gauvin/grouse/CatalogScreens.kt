@@ -109,7 +109,9 @@ import kotlinx.serialization.json.contentOrNull
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecipesScreen(cm: ConnectionManager, nav: NavController, onOpenChat: () -> Unit) {
-    LaunchedEffect(cm.online.value) { if (cm.online.value) cm.refreshSchedules() }
+    LaunchedEffect(cm.online.value, cm.mainCapabilities?.gooseSupport) {
+        if (cm.online.value && cm.gooseSupported(null)) cm.refreshSchedules()
+    }
     var note by remember { mutableStateOf<String?>(null) }
     Scaffold(topBar = {
         TopAppBar(
@@ -201,7 +203,9 @@ fun RecipesScreen(cm: ConnectionManager, nav: NavController, onOpenChat: () -> U
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkillsScreen(cm: ConnectionManager, nav: NavController) {
-    LaunchedEffect(cm.online.value) { if (cm.online.value) cm.refreshSkills() }
+    LaunchedEffect(cm.online.value, cm.mainCapabilities?.gooseSupport) {
+        if (cm.online.value && cm.gooseSupported(null)) cm.refreshSkills()
+    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.skills)) },
@@ -234,7 +238,9 @@ fun SkillsScreen(cm: ConnectionManager, nav: NavController) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkillScreen(cm: ConnectionManager, nav: NavController, name: String) {
-    LaunchedEffect(cm.online.value) { if (cm.online.value) cm.refreshSkills() }
+    LaunchedEffect(cm.online.value, cm.mainCapabilities?.gooseSupport) {
+        if (cm.online.value && cm.gooseSupported(null)) cm.refreshSkills()
+    }
     val sk = cm.skills.value.firstOrNull { it.name == name }
     Scaffold(topBar = {
         TopAppBar(

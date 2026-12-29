@@ -27,6 +27,38 @@ pub(crate) struct ServerCapabilities {
     pub auth_logout: bool,
     pub agent_name: Option<String>,
     pub agent_version: Option<String>,
+    /// Goose unstable-method support: `None` means the initialize identity
+    /// suggests Goose but requires a bounded probe; `Some(false)` means the
+    /// endpoint is plain or the probe failed; `Some(true)` means verified.
+    pub goose_support: Option<bool>,
+}
+
+impl ServerCapabilities {
+    /// Does this endpoint support Goose `_goose/unstable/*` methods?
+    pub(crate) fn supports_goose(&self) -> bool {
+        self.goose_support.unwrap_or(false)
+    }
+
+    fn is_goose_name(name: &str) -> bool {
+        name.split(|c: char| !c.is_alphanumeric())
+            .any(|part| part.eq_ignore_ascii_case("goose"))
+    }
+
+    /// Detect Goose support from a raw initialize response `Value`.
+    fn detect_goose(value: &Value, agent_name: Option<&str>) -> bool {
+        // Match the goose identity token, including names such as "goose serve",
+        // without treating unrelated names such as "notgoose" as Goose.
+        if let Some(name) = agent_name {
+            if Self::is_goose_name(name) {
+                return true;
+            }
+        }
+        // Or the response carries goose-specific `_meta` (e.g. `_meta.goose`).
+        value
+            .get("_meta")
+            .and_then(|meta| meta.get("goose"))
+            .is_some()
+    }
 }
 
 impl ServerCapabilities {
@@ -35,6 +67,12 @@ impl ServerCapabilities {
         let prompt = &capabilities.prompt_capabilities;
         let mcp = &capabilities.mcp_capabilities;
         let sessions = &capabilities.session_capabilities;
+        let agent_name = response.agent_info.as_ref().map(|info| info.name.clone());
+        let goose_support = if Self::detect_goose_raw(response, agent_name.as_deref()) {
+            None
+        } else {
+            Some(false)
+        };
         Self {
             protocol_version: response.protocol_version.as_u16(),
             load_session: capabilities.load_session,
@@ -49,20 +87,51 @@ impl ServerCapabilities {
             session_resume: sessions.resume.is_some(),
             session_close: sessions.close.is_some(),
             auth_logout: capabilities.auth.logout.is_some(),
-            agent_name: response.agent_info.as_ref().map(|info| info.name.clone()),
+            agent_name,
             agent_version: response
                 .agent_info
                 .as_ref()
                 .map(|info| info.version.clone()),
+            goose_support,
         }
     }
 
+    /// Goose detection from the typed response: the agent identity names goose,
+    /// or the typed `_meta` carries a goose key.
+    fn detect_goose_raw(response: &InitializeResponse, agent_name: Option<&str>) -> bool {
+        if let Some(name) = agent_name {
+            if Self::is_goose_name(name) {
+                return true;
+            }
+        }
+        response
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get("goose"))
+            .is_some()
+    }
+
     pub(crate) fn from_value(value: &Value) -> Self {
+        let agent_name = value
+            .get("agentInfo")
+            .and_then(|info| info.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let goose_identity = Self::detect_goose(value, agent_name.as_deref());
         match serde_json::from_value::<InitializeResponse>(value.clone()) {
-            Ok(response) => Self::from_typed(&response),
+            Ok(response) => {
+                let mut caps = Self::from_typed(&response);
+                // The raw-value detection is authoritative when the typed
+                // parse lost the `_meta` (unknown fields are dropped by serde).
+                caps.goose_support = if goose_identity { None } else { Some(false) };
+                caps
+            }
             Err(error) => {
                 eprintln!("grouse-core: could not parse initialize capabilities: {error}");
-                Self::default()
+                ServerCapabilities {
+                    goose_support: if goose_identity { None } else { Some(false) },
+                    ..Self::default()
+                }
             }
         }
     }
@@ -112,6 +181,10 @@ mod tests {
         assert!(capabilities.auth_logout);
         assert_eq!(capabilities.agent_name.as_deref(), Some("goose"));
         assert_eq!(capabilities.agent_version.as_deref(), Some("1.64.0"));
+        assert!(capabilities.goose_support.is_none());
+        let mut probed = capabilities.clone();
+        probed.goose_support = Some(true);
+        assert!(probed.supports_goose());
 
         let typed: InitializeResponse = serde_json::from_value(value).unwrap();
         assert_eq!(capabilities, ServerCapabilities::from_typed(&typed));
@@ -121,10 +194,17 @@ mod tests {
     fn minimal_response_and_null_subcapabilities_are_not_supported() {
         let minimal = ServerCapabilities::from_value(&json!({"protocolVersion": 1}));
         assert_eq!(minimal.protocol_version, 1);
+        assert!(!minimal.supports_goose());
+        let other = ServerCapabilities::from_value(&json!({
+            "protocolVersion": 1,
+            "agentInfo": {"name": "another-acp-server"}
+        }));
+        assert!(!other.supports_goose());
         assert_eq!(
             minimal,
             ServerCapabilities {
                 protocol_version: 1,
+                goose_support: Some(false),
                 ..ServerCapabilities::default()
             }
         );
@@ -146,6 +226,31 @@ mod tests {
         }));
         assert!(empty_objects.session_list);
         assert!(empty_objects.session_delete);
+    }
+
+    #[test]
+    fn goose_identity_matches_token_boundaries_and_requests_a_probe() {
+        for name in ["goose", "goose serve", "Goose/1.0", "acp-goose"] {
+            let capabilities = ServerCapabilities::from_value(&json!({
+                "protocolVersion": 1,
+                "agentInfo": {"name": name}
+            }));
+            assert_eq!(
+                capabilities.goose_support, None,
+                "{name:?} should require the bounded Goose probe"
+            );
+        }
+        for name in ["notgoose", "goosefish", "another-acp-server"] {
+            let capabilities = ServerCapabilities::from_value(&json!({
+                "protocolVersion": 1,
+                "agentInfo": {"name": name}
+            }));
+            assert_eq!(
+                capabilities.goose_support,
+                Some(false),
+                "{name:?} must remain a plain ACP endpoint"
+            );
+        }
     }
 
     #[test]

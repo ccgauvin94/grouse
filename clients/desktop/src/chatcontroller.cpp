@@ -9,6 +9,7 @@
 
 #include <QClipboard>
 #include <QDateTime>
+#include <QJsonDocument>
 #include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
@@ -165,6 +166,20 @@ bool ChatController::mainWireConnected() const
     // A core without the attach ABI has only the bound-session notion; keep the
     // older library usable rather than declaring every chat offline.
     return api.grouse_ready && api.grouse_ready(m_bridge->handle()) != 0;
+}
+
+QString ChatController::capabilitySessionId() const
+{
+    if (!m_currentSessionId.isEmpty())
+        return m_currentSessionId;
+    if (!m_activePeerLabel.isEmpty())
+        return QStringLiteral("roam:%1:").arg(m_activePeerLabel);
+    return QString();
+}
+
+void ChatController::refreshEndpointCapabilities()
+{
+    m_endpointCaps = m_manager.capabilitiesForSession(capabilitySessionId());
 }
 
 
@@ -443,6 +458,10 @@ void ChatController::openRoamSession(const QString &label, const QString &sessio
     loadToolCache(sessionId);   // best-effort memory of last run's catalogues
     publishToolGroups();
     emit m_manager.currentSessionChanged();
+    // Re-snapshot: a roam peer may negotiate different capabilities than the
+    // main wire; QML degrades per endpoint.
+    refreshEndpointCapabilities();
+    emit m_manager.endpointCapabilitiesChanged();
     emit m_manager.pinnedAppsChanged();
     emit m_manager.toolsChanged();
     setStatus(QStringLiteral("loading…"));
@@ -491,6 +510,8 @@ void ChatController::newRoamSession(const QString &label)
     // updates the rows in place, so the old chat stays visible until it lands.
     m_manager.m_currentIndex = -1;
     emit m_manager.currentSessionChanged();
+    refreshEndpointCapabilities();
+    emit m_manager.endpointCapabilitiesChanged();
     emit m_manager.pinnedAppsChanged();
     emit m_manager.toolsChanged();
     emit m_manager.messagesChanged();
@@ -525,6 +546,8 @@ void ChatController::newRoamSessionWithMode(const QString &label, const QString 
     m_messageModel->clear();
     m_manager.m_currentIndex = -1;
     emit m_manager.currentSessionChanged();
+    refreshEndpointCapabilities();
+    emit m_manager.endpointCapabilitiesChanged();
     emit m_manager.pinnedAppsChanged();
     emit m_manager.toolsChanged();
     emit m_manager.messagesChanged();
@@ -666,6 +689,8 @@ void ChatController::openSession(const QString &sessionId)
     // bubble Loaders are viewport-gated, so the reset is the safe landing.
     m_manager.m_currentIndex = -1;
     emit m_manager.currentSessionChanged();
+    refreshEndpointCapabilities();
+    emit m_manager.endpointCapabilitiesChanged();
     emit m_manager.pinnedAppsChanged();
     emit m_manager.toolsChanged();
     emit m_manager.messagesChanged();
@@ -770,6 +795,13 @@ void ChatController::newChat()
 
 void ChatController::newChatInMode(const QString &mode)
 {
+    if ((!m_pendingRecipeId.isEmpty() || !m_pendingProjectFiling.isEmpty())
+        && !m_manager.mainGooseSupported()) {
+        m_pendingRecipeId.clear();
+        m_pendingProjectFiling.clear();
+        setStatus(QStringLiteral("recipe/project chat requires a Goose-compatible endpoint"));
+        return;
+    }
     setMyDayVisible(false);   // a new conversation also takes the chat area back
     resetReloadProgress();
     m_activePeerLabel.clear();
@@ -790,6 +822,8 @@ void ChatController::newChatInMode(const QString &mode)
     m_manager.m_currentIndex = -1;
     publishToolGroups();
     emit m_manager.currentSessionChanged();
+    refreshEndpointCapabilities();
+    emit m_manager.endpointCapabilitiesChanged();
     emit m_manager.pinnedAppsChanged();
     emit m_manager.toolsChanged();
     emit m_manager.messagesChanged();
@@ -881,6 +915,10 @@ void ChatController::dispatchSend(const QString &text, const QStringList &files)
 void ChatController::dispatchSendPrepared(const QString &text, const QStringList &images,
                                           const QStringList &files)
 {
+    if (!files.isEmpty() && !m_manager.gooseSupportedForCurrentChat()) {
+        onError(QStringLiteral("file attachments require a Goose-compatible endpoint"), false);
+        return;
+    }
     const QString expectJson = m_currentSessionId.isEmpty()
         ? QString() : QStringLiteral("{\"session_id\":\"%1\"}").arg(m_currentSessionId);
     // Two questions, not one: is the chat's OWN transport up (main wire or the
@@ -1085,7 +1123,8 @@ QVariant ChatController::queuedSends() const
 
 void ChatController::steerQueued(int id)
 {
-    if (!m_bridge || !m_bridge->isAvailable() || m_activeRunId.isEmpty())
+    if (!m_bridge || !m_bridge->isAvailable() || m_activeRunId.isEmpty()
+        || !m_manager.gooseSupportedForCurrentChat())
         return;
     for (int i = 0; i < m_pendingQueue.size(); ++i) {
         PendingSend &p = m_pendingQueue[i];
@@ -1111,7 +1150,7 @@ void ChatController::steerQueued(int id)
         const QByteArray r = m_activeRunId.toUtf8();
         const CoreBridge::AimsApi api = m_bridge->api();
         void *h = m_bridge->handle();
-        runOnCore([api, h, t, r] {
+        m_manager.runUnstableOnCore(capabilitySessionId(), [api, h, t, r] {
             api.grouse_unstable_steer(h, t.constData(), r.constData());
         });
         return;
@@ -1272,6 +1311,8 @@ bool isTextishMime(const QString &mime)
 
 QStringList ChatController::pickAttachmentFiles()
 {
+    if (!m_manager.gooseSupportedForCurrentChat())
+        return {};
     const QString dir = lastAttachDir();
     const QStringList files = QFileDialog::getOpenFileNames(
         nullptr, QStringLiteral("Attach files"), dir);
@@ -1284,6 +1325,8 @@ QStringList ChatController::pickAttachmentFiles()
 
 QStringList ChatController::clipboardAttachmentFiles()
 {
+    if (!m_manager.gooseSupportedForCurrentChat())
+        return {};
     const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
     if (!mime)
         return {};
@@ -1421,6 +1464,10 @@ void ChatController::onStatus(const QString &json)
                              || m_status == QStringLiteral("reloading from the start…");
     if (s == QStringLiteral("\"Ready\"") || s == QStringLiteral("Ready")) {
         setOnline(true);
+        // Snapshot the endpoint's negotiated capabilities now that the
+        // handshake has completed; QML uses them to degrade the UI per endpoint.
+        refreshEndpointCapabilities();
+        emit m_manager.endpointCapabilitiesChanged();
         if (!openingChat)
             setStatus(QStringLiteral("ready"));
         // A MAIN-wire Ready may only clear turns OWNED BY THE MAIN WIRE. A peer's
@@ -1557,6 +1604,8 @@ void ChatController::onSessionOpened(const QString &sessionId)
         if (m_prompting)
             m_inFlight.insert(sessionId);
         emit m_manager.currentSessionChanged();
+        refreshEndpointCapabilities();
+        emit m_manager.endpointCapabilitiesChanged();
     }
     // The core emits this only after the store is painted and the session is bound
     // (a rejected load and a bind-only load stay silent). It is the one honest end

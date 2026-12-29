@@ -28,7 +28,7 @@ use test_support::*;
 #[test]
 fn strict_oracle_catches_misspelled_method_and_param() {
     let method_params = json!({ "sessionId": "sess-r" });
-    let method_reason = check_request("session/laod", &method_params).unwrap_err();
+    let method_reason = check_request("session/laod", &method_params, false).unwrap_err();
     assert!(
         method_reason.contains("unknown RPC method"),
         "{method_reason}"
@@ -39,7 +39,7 @@ fn strict_oracle_catches_misspelled_method_and_param() {
         "cwd": "/tmp",
         "mcpServers": []
     });
-    let param_reason = check_request("session/load", &typo_params).unwrap_err();
+    let param_reason = check_request("session/load", &typo_params, false).unwrap_err();
     assert!(param_reason.contains("sessionId"), "{param_reason}");
 
     let log = Mutex::new(Vec::new());
@@ -1201,27 +1201,33 @@ fn spine_e2e_connect_prompt_stream() {
         ]
     );
 
-    // The wire shape: initialize carried the goose client caps + the secret
-    // key rode the upgrade header.
+    // The wire shape: standard discovery first, then one enriched retry after
+    // the Goose probe succeeds. The secret key rides both upgrade headers.
     assert_eq!(
         server.secret_header.lock().as_deref(),
         Some("test-secret"),
         "the custom transport must send X-Secret-Key on the upgrade"
     );
     let init = server.frames_for("initialize");
-    assert_eq!(init.len(), 1, "exactly one initialize");
+    assert_eq!(init.len(), 2, "standard discovery plus one enriched retry");
     assert_eq!(
         init[0]
             .pointer("/params/protocolVersion")
             .and_then(Value::as_i64),
         Some(1)
     );
-    assert_eq!(
+    assert!(
         init[0]
+            .pointer("/params/clientCapabilities/_meta/goose")
+            .is_none(),
+        "the discovery handshake must be portable ACP"
+    );
+    assert_eq!(
+        init[1]
             .pointer("/params/clientCapabilities/_meta/goose/recipeParameterRequests")
             .and_then(Value::as_bool),
         Some(true),
-        "session/new would hard-fail for parameterized recipes without this cap"
+        "the enriched retry would hard-fail parameterized recipes without this cap"
     );
     let new_session = server.frames_for("session/new");
     assert_eq!(

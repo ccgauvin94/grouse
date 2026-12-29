@@ -76,6 +76,8 @@ Rectangle {
     /// A session with no context window yet (a fresh chat, or a server that never pushed
     /// usage) has nothing to say about context, so the section stays out of the way.
     readonly property bool hasContext: Mgr.contextSize > 0 || Mgr.compacting
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
     /// Lanes the panel can LIST (running or finished), and how many are live right now —
     /// the second is the badge, because a count that never falls back to zero was a claim
     /// about the present that stopped being true.
@@ -116,6 +118,7 @@ Rectangle {
     /// change when the session does, so onVisibleChanged alone left a panel that stayed open
     /// across chats describing the PREVIOUS one.
     function refreshAll() {
+        if (!panel.gooseSupported) return
         Mgr.refreshToolGroups()
         Mgr.refreshActivity()
         // Lazy: only a VISIBLE, expanded Context section needs the server's
@@ -132,7 +135,7 @@ Rectangle {
             // once, immediately; refreshAll's own activity call is a no-op until
             // the flag flips, so this is one read, not two.
             panel.refreshAll()
-            Mgr.setActivityVisible(visible && panel.activityExpanded)
+            Mgr.setActivityVisible(visible && panel.activityExpanded && panel.gooseSupported)
         } else {
             Mgr.setActivityVisible(false)
         }
@@ -142,7 +145,7 @@ Rectangle {
     // activity reads until it is actually on screen.
     Component.onCompleted: {
         panel.loadWeights()
-        Mgr.setActivityVisible(visible && panel.activityExpanded)
+        Mgr.setActivityVisible(visible && panel.activityExpanded && panel.gooseSupported)
     }
 
     Connections {
@@ -154,11 +157,11 @@ Rectangle {
     }
 
     // A collapsed section is cheap to re-read and must never show another chat's rows.
-    onToolsExpandedChanged: if (panel.toolsExpanded && panel.visible) Mgr.refreshToolGroups()
+    onToolsExpandedChanged: if (panel.toolsExpanded && panel.visible && panel.gooseSupported) Mgr.refreshToolGroups()
     // Collapsing the section hides its lanes: stop paying for reads until it opens
     // again (setActivityVisible(true) does the read on expand).
-    onActivityExpandedChanged: Mgr.setActivityVisible(panel.visible && panel.activityExpanded)
-    onContextExpandedChanged: if (panel.contextExpanded && panel.visible) Mgr.requestContextReport()
+    onActivityExpandedChanged: Mgr.setActivityVisible(panel.visible && panel.activityExpanded && panel.gooseSupported)
+    onContextExpandedChanged: if (panel.contextExpanded && panel.visible && panel.gooseSupported) Mgr.requestContextReport()
 
     // A section's title row: chevron, name, and whatever number the caller wants beside it.
     component SectionBar: RowLayout {
@@ -371,8 +374,8 @@ Rectangle {
                     // can take seconds on a long chat: the intent is queued on
                     // the core worker and this control just shows it is pending
                     // (grouse#112).
-                    enabled: !Mgr.contextReportPending
-                    onClicked: Mgr.refreshContextReport()
+                    enabled: !Mgr.contextReportPending && panel.gooseSupported
+                    onClicked: if (panel.gooseSupported) Mgr.refreshContextReport()
                     ToolTip.visible: hovered
                     ToolTip.text: Mgr.contextReportPending
                                   ? qsTr("Measuring the next request…")
@@ -389,8 +392,8 @@ Rectangle {
                     icon.name: "archive-insert-directory"
                     // The chat on screen owns these, and a roam chat's owner is its
                     // peer — `Mgr.online` is the main socket and greyed them out there.
-                    enabled: Mgr.wireUpForCurrentChat && !Mgr.compacting && !Mgr.prompting && Mgr.contextSize > 0
-                    onClicked: Mgr.compactConversation()
+                    enabled: Mgr.wireUpForCurrentChat && !Mgr.compacting && !Mgr.prompting && Mgr.contextSize > 0 && panel.gooseSupported
+                    onClicked: if (panel.gooseSupported) Mgr.compactConversation()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Summarise the conversation to free most of the window")
                 }
@@ -399,8 +402,8 @@ Rectangle {
                 Controls.Button {
                     text: qsTr("Clear")
                     icon.name: "edit-clear"
-                    enabled: Mgr.wireUpForCurrentChat && !Mgr.compacting && !Mgr.prompting
-                    onClicked: panel.clearRequested()
+                    enabled: Mgr.wireUpForCurrentChat && !Mgr.compacting && !Mgr.prompting && panel.gooseSupported
+                    onClicked: if (panel.gooseSupported) panel.clearRequested()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Start this chat over with no history")
                 }
@@ -409,6 +412,7 @@ Rectangle {
 
             Controls.ScrollView {
                 id: contextScroll
+                visible: panel.gooseSupported
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -431,6 +435,7 @@ Rectangle {
 
         // ---- Tools: what this chat may use --------------------------------
         SectionBar {
+            visible: panel.gooseSupported
             title: Mgr.tools.length > 0 ? qsTr("Tools (%1)").arg(Mgr.tools.length) : qsTr("Tools")
             expanded: panel.toolsExpanded
             onToggleRequested: panel.toolsExpanded = !panel.toolsExpanded
@@ -439,7 +444,7 @@ Rectangle {
         ListView {
             id: toolsList
             objectName: "toolsList"
-            visible: panel.toolsExpanded
+            visible: panel.toolsExpanded && panel.gooseSupported
             Layout.fillWidth: true
             Layout.preferredHeight: panel.toolsWeight * Kirigami.Units.gridUnit * 3
             Layout.fillHeight: true
@@ -490,7 +495,9 @@ Rectangle {
                             display: Controls.AbstractButton.IconOnly
                             icon.name: tdel.expanded ? "arrow-down" : "arrow-right"
                             visible: tdel.gExpandable
+                            enabled: panel.gooseSupported
                             onClicked: {
+                                if (!panel.gooseSupported) return
                                 tdel.expanded = !tdel.expanded
                                 if (tdel.expanded && !tdel.gKnown)
                                     Mgr.discoverToolGroup(tdel.gKey)
@@ -500,6 +507,7 @@ Rectangle {
                     Controls.Switch {
                         id: groupSwitch
                         Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
+                        enabled: panel.gooseSupported
                         // A Binding, not `checked:`: a user press destroys a plain
                         // binding, and then a rejected or later-corrected state never
                         // reached the switch again (it kept the user's value forever).
@@ -509,7 +517,7 @@ Rectangle {
                             value: tdel.gEnabled
                             restoreMode: Binding.RestoreBindingOrValue
                         }
-                        onToggled: Mgr.setSessionExtensionEnabled(tdel.gKey, checked)
+                        onToggled: if (panel.gooseSupported) Mgr.setSessionExtensionEnabled(tdel.gKey, checked)
                     }
                     Controls.Label {
                         text: tdel.gName
@@ -541,12 +549,13 @@ Rectangle {
                             spacing: Kirigami.Units.smallSpacing
                             Controls.Switch {
                                 Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
+                                enabled: panel.gooseSupported
                                 checked: modelData.on
                                 // Ticking a tool on a detached row ATTACHES the extension
                                 // restricted to that tool (see Manager::setSessionToolEnabled)
                                 // — browsing the list and enabling one must not require
                                 // enabling all.
-                                onToggled: Mgr.setSessionToolEnabled(tdel.gKey, modelData.name, checked)
+                                onToggled: if (panel.gooseSupported) Mgr.setSessionToolEnabled(tdel.gKey, modelData.name, checked)
                             }
                             Controls.Label {
                                 text: modelData.name
@@ -569,6 +578,7 @@ Rectangle {
 
         // ---- Activity: the chat's work lanes ------------------------------
         SectionBar {
+            visible: panel.gooseSupported
             title: qsTr("Activity")
             count: panel.runningCount
             expanded: panel.activityExpanded
@@ -577,7 +587,7 @@ Rectangle {
 
         Controls.Label {
             Layout.fillWidth: true
-            visible: panel.activityExpanded && panel.laneCount === 0
+            visible: panel.gooseSupported && panel.activityExpanded && panel.laneCount === 0
             wrapMode: Text.Wrap
             text: qsTr("No background work. Delegates appear here while they run.")
             color: Kirigami.Theme.disabledTextColor
@@ -589,7 +599,7 @@ Rectangle {
             objectName: "workList"
             // Only a chat that HAS lanes gets the space: an empty list claiming a third of
             // the panel is the "dynamic" part failing.
-            visible: panel.activityExpanded && panel.laneCount > 0
+            visible: panel.gooseSupported && panel.activityExpanded && panel.laneCount > 0
             Layout.fillWidth: true
             Layout.preferredHeight: panel.activityWeight * Kirigami.Units.gridUnit * 3
             Layout.fillHeight: true

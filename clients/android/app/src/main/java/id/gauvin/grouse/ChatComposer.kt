@@ -343,6 +343,7 @@ internal fun ChatComposer(
                             // pointerInput nested inside one silently no-ops; the first cut did).
                             val vs = cm.voiceState.value
                             val on = vs != VoiceState.IDLE
+                            val dictationAvailable = cm.dictationSupported || vs != VoiceState.IDLE
                             Box(
                                 modifier = Modifier
                                     .size(42.dp)
@@ -354,7 +355,9 @@ internal fun ChatComposer(
                                             else -> MaterialTheme.colorScheme.primary
                                         }
                                     )
-                                    .clickable(enabled = vs != VoiceState.TRANSCRIBING) { cm.toggleConversation() },
+                                    .clickable(
+                                        enabled = vs != VoiceState.TRANSCRIBING && dictationAvailable,
+                                    ) { cm.toggleConversation() },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (vs == VoiceState.TRANSCRIBING) {

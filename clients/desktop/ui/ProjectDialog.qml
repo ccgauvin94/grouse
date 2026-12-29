@@ -17,6 +17,11 @@ Controls.Dialog {
     height: Math.min(520, parent ? parent.height - 32 : 520)
 
     property string projectId
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive
+            && (Mgr.endpointCapabilities === undefined
+                || Mgr.endpointCapabilities.goose_support === true)
     property string origContent: ""
     property string memoryOrigContent: ""
     property bool discardRequested: false
@@ -66,6 +71,8 @@ Controls.Dialog {
     }
 
     function openFor(id, name) {
+        // Project sources are main-wire Goose APIs, not peer capabilities.
+        if (!dialog.mainGooseSupported) return
         dialog.projectId = id
         dialog.title = name
         // Push, never bind: the TextArea's text: binding is gone once the

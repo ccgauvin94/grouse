@@ -17,8 +17,11 @@ use super::*;
 /// server's `host_supports_mcp_apps()` gate true; without it goose strips
 /// `_meta.goose.mcpApp` and every app degrades to a plain tool chip.
 /// `recipeParameterRequests` is required for parameterized recipe sessions.
-pub(crate) fn initialize_params() -> Value {
-    json!({
+/// Build the initialize request with optional Goose enrichment. The portable
+/// discovery handshake always uses `false`; only a verified Goose retry uses
+/// `true`, so a non-Goose server never receives `_meta.goose`.
+pub(crate) fn initialize_params_for(enrich_goose: bool) -> Value {
+    let mut params = json!({
         "protocolVersion": ProtocolVersion::V1,
         "clientInfo": {
             "name": "grouse",
@@ -26,35 +29,29 @@ pub(crate) fn initialize_params() -> Value {
         },
         "clientCapabilities": {
             "fs": { "readTextFile": false, "writeTextFile": false },
-            "elicitation": { "form": {} },
-            "_meta": {
-                "goose": {
-                    "customNotifications": true,
-                    "recipeParameterRequests": true,
-                    "toolCallLabelEnrichment": true,
-                    "mcpHostCapabilities": {
-                        "extensions": {
-                            "io.modelcontextprotocol/ui": {
-                                "mimeTypes": ["text/html;profile=mcp-app"]
-                            }
-                        }
-                    }
-                }
-            }
+            "elicitation": { "form": {} }
         }
-    })
+    });
+    if enrich_goose {
+        params["clientCapabilities"]["_meta"] = Value::Object(goose_meta());
+    }
+    params
 }
 
 /// `initialize` as a typed request (the SDK path). Built from the SAME
-/// capability declarations as [`initialize_params`] so the two cannot drift.
-pub(crate) fn initialize_request() -> agent_client_protocol::schema::v1::InitializeRequest {
+/// capability declarations as [`initialize_params_for`] so the two cannot drift.
+pub(crate) fn initialize_request_for(
+    enrich_goose: bool,
+) -> agent_client_protocol::schema::v1::InitializeRequest {
     let mut fs = FileSystemCapabilities::default();
     fs.read_text_file = false;
     fs.write_text_file = false;
     let mut caps = ClientCapabilities::new()
         .fs(fs)
         .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::default()));
-    caps.meta = Some(goose_meta());
+    if enrich_goose {
+        caps.meta = Some(goose_meta());
+    }
     agent_client_protocol::schema::v1::InitializeRequest::new(ProtocolVersion::V1)
         .client_capabilities(caps)
         .client_info(Implementation::new("grouse", crate::version::GROUSE_VERSION))
@@ -112,6 +109,22 @@ pub(crate) fn session_list_params(cursor: Option<&str>, tags: &[(String, String)
     params
 }
 
+/// Endpoint-aware variant: plain ACP does not understand Goose's `types` or
+/// tag-filter metadata. Goose retains the existing shape unchanged.
+pub(crate) fn session_list_params_for_endpoint(
+    cursor: Option<&str>,
+    tags: &[(String, String)],
+    goose: bool,
+) -> Value {
+    let mut params = session_list_params(cursor, tags);
+    if !goose {
+        if let Some(object) = params.as_object_mut() {
+            object.remove("_meta");
+        }
+    }
+    params
+}
+
 /// The same filter as a typed `ListSessionsRequest` meta map (the SDK's typed
 /// request path). `tags` narrows the list to sessions carrying every pair — the
 /// only read a tag has (`session/list` never returns one on a row).
@@ -132,6 +145,18 @@ pub(crate) fn session_list_meta(tags: &[(String, String)]) -> Map<String, Value>
         meta.insert("tags".into(), Value::Object(wanted));
     }
     meta
+}
+
+/// Typed-list variant for transports that do not negotiate Goose metadata.
+pub(crate) fn session_list_meta_for_endpoint(
+    tags: &[(String, String)],
+    goose: bool,
+) -> Map<String, Value> {
+    if goose {
+        session_list_meta(tags)
+    } else {
+        Map::new()
+    }
 }
 
 /// The tag key that carries a session's project, for the migration off
@@ -192,11 +217,18 @@ pub(crate) fn session_new_params(
     // goose client: `projectId` is a stock field and still goes, the tag bag does not — a mode
     // nothing will read is worse than no mode.
     features: bool,
+    // Goose metadata is emitted only after this endpoint has verified Goose.
+    // Standard ACP session creation carries just cwd and mcpServers.
+    goose_support: bool,
 ) -> Value {
     let mut meta = Map::new();
-    meta.insert("client".into(), Value::String(client_id.to_string()));
-    if let Some(recipe) = recipe_id.filter(|r| !r.is_empty()) {
-        meta.insert("recipeId".into(), Value::String(recipe.to_string()));
+    if goose_support {
+        meta.insert("client".into(), Value::String(client_id.to_string()));
+    }
+    if goose_support {
+        if let Some(recipe) = recipe_id.filter(|r| !r.is_empty()) {
+            meta.insert("recipeId".into(), Value::String(recipe.to_string()));
+        }
     }
     let project = project_id.map(str::trim).filter(|p| !p.is_empty());
     // An unknown mode is dropped rather than stored: a typo would otherwise become
@@ -204,8 +236,10 @@ pub(crate) fn session_new_params(
     let mode = mode
         .map(str::trim)
         .filter(|m| MODE_VALUES.contains(m));
-    if let Some(project) = project {
-        meta.insert("projectId".into(), Value::String(project.to_string()));
+    if goose_support {
+        if let Some(project) = project {
+            meta.insert("projectId".into(), Value::String(project.to_string()));
+        }
     }
     // The forward-compatible half. A server that predates client tags ignores
     // unknown `_meta` keys (verified against goose 1.56.0), so this costs nothing
@@ -213,7 +247,7 @@ pub(crate) fn session_new_params(
     // tags become the only mechanism. It is also why no backfill exists for older
     // chats: `session_tags` is written only by `session/new` until upstream adds a
     // mutation.
-    if features && (project.is_some() || mode.is_some()) {
+    if goose_support && features && (project.is_some() || mode.is_some()) {
         let mut tags = Map::new();
         if let Some(project) = project {
             tags.insert(PROJECT_TAG_KEY.to_string(), Value::String(project.to_string()));
@@ -223,11 +257,14 @@ pub(crate) fn session_new_params(
         }
         meta.insert("tags".into(), Value::Object(tags));
     }
-    json!({
+    let mut params = json!({
         "cwd": cwd,
         "mcpServers": [],
-        "_meta": Value::Object(meta),
-    })
+    });
+    if !meta.is_empty() {
+        params["_meta"] = Value::Object(meta);
+    }
+    params
 }
 
 /// Build `session/new` params for the tag-only project association path.
@@ -243,9 +280,18 @@ pub(crate) fn session_new_params_tag_only(
     project_id: Option<&str>,
     mode: Option<&str>,
     features: bool,
+    goose_support: bool,
 ) -> Value {
-    let mut params = session_new_params(client_id, cwd, recipe_id, project_id, mode, features);
-    if features {
+    let mut params = session_new_params(
+        client_id,
+        cwd,
+        recipe_id,
+        project_id,
+        mode,
+        features,
+        goose_support,
+    );
+    if features && goose_support {
         if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) {
             meta.remove("projectId");
         }
@@ -478,6 +524,10 @@ pub(crate) async fn load_request(
     cwd: &str,
     tail: Option<usize>,
 ) -> Result<Value, AcpError> {
+    if !endpoint.supports_load_session() {
+        return Err(AcpError::method_not_found()
+            .data("session/load is not supported by this ACP endpoint"));
+    }
     let limit = load_timeout(tail.is_none());
     match tokio::time::timeout(
         limit,
@@ -494,6 +544,107 @@ pub(crate) async fn load_request(
     }
 }
 
+/// Probe Goose unstable-method support once per endpoint before enabling it.
+/// A read-only config read is used because it needs no session and has a small
+/// response. Method errors disable the feature immediately; a timeout gets one
+/// bounded retry and then disables it. Plain endpoints never reach this probe.
+pub(crate) async fn probe_goose_support(
+    cx: &agent_client_protocol::ConnectionTo<agent_client_protocol::Agent>,
+) -> bool {
+    const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+    for attempt in 0..2 {
+        let message = match agent_client_protocol::UntypedMessage::new(
+            "_goose/unstable/config/read-all",
+            json!({}),
+        ) {
+            Ok(message) => message,
+            Err(_) => return false,
+        };
+        match tokio::time::timeout(PROBE_TIMEOUT, cx.send_request(message).block_task()).await {
+            Ok(Ok(_)) => return true,
+            Ok(Err(_)) => return false,
+            Err(_) if attempt == 0 => continue,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// Refuse Goose-only RPCs on an endpoint that did not advertise Goose support.
+/// The check is per connection: global Grouse feature switches cannot make a
+/// plain ACP server receive `_goose/*` calls.
+pub(crate) fn ensure_rpc_supported(method: &str, supports_goose: bool) -> Result<(), AcpError> {
+    if method.starts_with("_goose/") && !supports_goose {
+        return Err(AcpError::method_not_found()
+            .data(format!("{method} is not supported by this ACP endpoint")));
+    }
+    Ok(())
+}
+
+/// At most standard → enriched → standard discovery may be attempted for one
+/// connection. An endpoint that changes identity between those attempts must not
+/// be able to make the client alternate forever.
+pub(crate) const MAX_GOOSE_ENRICHMENT_RETRIES: u8 = 2;
+
+/// Decide whether the next initialize must change its Goose-enrichment mode.
+/// A verified Goose endpoint discovered in standard mode needs one enriched
+/// retry. An enriched attempt that instead sees a plain identity, or cannot
+/// verify Goose again, must fall back to standard ACP; continuing with the old
+/// enriched mode would send Goose metadata and RPCs to a plain endpoint.
+pub(crate) fn goose_enrichment_retry_target(
+    capabilities: &super::ServerCapabilities,
+    enrich_goose: bool,
+) -> Option<bool> {
+    if enrich_goose && capabilities.goose_support != Some(true) {
+        Some(false)
+    } else if !enrich_goose && capabilities.goose_support == Some(true) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Internal control-flow marker used to retry initialization with the requested
+/// Goose-enrichment mode. It is never sent to the server.
+pub(crate) fn goose_enrichment_retry_for(enrich_goose: bool) -> AcpError {
+    AcpError::internal_error().data(json!({
+        "grouse_enrichment_retry": true,
+        "enrichGoose": enrich_goose,
+    }))
+}
+
+pub(crate) fn goose_enrichment_retry_target_from_error(error: &AcpError) -> Option<bool> {
+    let data = error.data.as_ref()?;
+    if !data.get("grouse_enrichment_retry")?.as_bool()? {
+        return None;
+    }
+    data.get("enrichGoose")?.as_bool()
+}
+
+pub(crate) fn is_goose_enrichment_retry(error: &AcpError) -> bool {
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("grouse_enrichment_retry"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// Terminal negotiation failure: the peer must not re-enter ordinary reconnects
+/// with a fresh capability budget after an identity oscillation.
+pub(crate) fn goose_enrichment_exhausted() -> AcpError {
+    AcpError::internal_error().data(json!({ "grouse_enrichment_exhausted": true }))
+}
+
+pub(crate) fn is_goose_enrichment_exhausted(error: &AcpError) -> bool {
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("grouse_enrichment_exhausted"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
 /// One request with the shared timeout policy. A prompt waits for the turn;
 /// every control call is bounded so a hung peer cannot pin an intent.
 pub(crate) async fn request(
@@ -501,6 +652,7 @@ pub(crate) async fn request(
     method: &str,
     params: Value,
 ) -> Result<Value, AcpError> {
+    ensure_rpc_supported(method, owner.supports_goose())?;
     let fut = owner.request(method, params);
     match rpc_timeout(method) {
         Some(limit) => tokio::time::timeout(limit, fut)
@@ -513,6 +665,35 @@ pub(crate) async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goose_enrichment_retry_is_fail_closed_on_identity_change() {
+        let plain = super::ServerCapabilities {
+            goose_support: Some(false),
+            ..Default::default()
+        };
+        let goose = super::ServerCapabilities {
+            goose_support: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(
+            goose_enrichment_retry_target(&plain, true),
+            Some(false),
+            "an enriched attempt that sees plain ACP must fall back"
+        );
+        assert_eq!(goose_enrichment_retry_target(&plain, false), None);
+        assert_eq!(
+            goose_enrichment_retry_target(&goose, false),
+            Some(true),
+            "a verified standard discovery needs one enriched retry"
+        );
+        assert_eq!(goose_enrichment_retry_target(&goose, true), None);
+
+        let marker = goose_enrichment_retry_for(false);
+        assert!(is_goose_enrichment_retry(&marker));
+        assert_eq!(goose_enrichment_retry_target_from_error(&marker), Some(false));
+        assert_eq!(MAX_GOOSE_ENRICHMENT_RETRIES, 2);
+    }
 
     #[test]
     fn project_prompt_contains_project_identity_name_and_instructions() {
@@ -575,6 +756,10 @@ mod tests {
 
         fn label(&self) -> Option<String> {
             None
+        }
+
+        fn supports_goose(&self) -> bool {
+            true
         }
     }
 

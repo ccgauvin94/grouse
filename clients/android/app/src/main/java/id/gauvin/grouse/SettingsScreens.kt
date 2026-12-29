@@ -166,7 +166,8 @@ internal fun SettingsSwitchRow(
  *  and why it is cached afterwards. */
 @Composable
 fun ToolList(cm: ConnectionManager, e: ExtInfo, active: Set<String>,
-             onExpand: (() -> Unit)? = null, onSave: (Set<String>) -> Unit) {
+             onExpand: (() -> Unit)? = null, canDiscover: Boolean = cm.canDiscoverTools,
+             onSave: (Set<String>) -> Unit) {
     // Only mcp-backed extensions namespace their tools as `name__tool`, so only those can be mapped
     // back to an owner. Builtins (developer -> shell/edit/tree, summon -> delegate) cannot be, and
     // rendering a row for them showed a permanent "0 tools" that opened onto nothing.
@@ -212,7 +213,7 @@ fun ToolList(cm: ConnectionManager, e: ExtInfo, active: Set<String>,
             Text(
                 when {
                     catalog != null -> "no tools reported"
-                    !cm.canDiscoverTools -> "open a chat to list this extension's tools"
+                    !canDiscover -> "open a chat to list this extension's tools"
                     else -> "reading tool list…"
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -247,6 +248,7 @@ private fun Context.findActivity(): android.app.Activity? {
 @Composable
 fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -> Unit) {
     val ctx = LocalContext.current
+    val gooseAvailable = cm.mainCapabilities?.gooseSupport == true
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.settings)) },
@@ -261,7 +263,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
             // Server-side settings (the Dev section's advisor pin among them) are values the
             // box holds; read them on open so those rows report truth before anything is
             // tapped. Nothing here needs a chat open — a failed read just leaves them blank.
-            LaunchedEffect(Unit) { cm.loadServerConfig() }
+            LaunchedEffect(gooseAvailable) { if (gooseAvailable) cm.loadServerConfig() }
 
             // Status header: connection + current model at a glance.
             Spacer(Modifier.height(4.dp))
@@ -290,19 +292,21 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                     if (cm.online.value) "  ·  connected" else "  ·  offline") {
                     nav.navigate("instance")
                 }
-                SettingsNavRow("Tools", "Extensions and the tools they expose") {
-                    nav.navigate("extensions")
-                }
-                SettingsNavRow(stringResource(R.string.goose_config),
-                    stringResource(R.string.goose_config_subtitle)) {
-                    nav.navigate("goose_config")
+                if (gooseAvailable) {
+                    SettingsNavRow("Tools", "Extensions and the tools they expose") {
+                        nav.navigate("extensions")
+                    }
+                    SettingsNavRow(stringResource(R.string.goose_config),
+                        stringResource(R.string.goose_config_subtitle)) {
+                        nav.navigate("goose_config")
+                    }
                 }
             }
 
             // Picker noise control. The inventory (and the configured flag) comes from the
             // server's providers/list; the pickers already filter on it, this is the switch
             // that lets you see the whole catalog when hunting for something unconfigured.
-            SettingsSection("Providers") {
+            if (gooseAvailable) SettingsSection("Providers") {
                 var configuredOnly by remember { mutableStateOf(!cm.showAllProviders.value) }
                 SettingsSwitchRow("Show configured providers only", configuredOnly) { on ->
                     configuredOnly = on
@@ -315,7 +319,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
             SettingsSection("Notifications") {
                 var pushOn by remember { mutableStateOf(cm.store.pushEnabled) }
                 SettingsSwitchRow("Push Notifications", pushOn,
-                    enabled = cm.features.value && cm.grouseToolsEnabled.value) { on ->
+                    enabled = gooseAvailable && cm.features.value && cm.grouseToolsEnabled.value) { on ->
                     pushOn = on
                     val act = ctx.findActivity()
                     if (on && act != null) Push.enable(act) else Push.disable(ctx)
@@ -367,7 +371,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
             // refuses those calls and the entry points disappear, so a server that is just
             // `goose serve` is never asked for anything it cannot answer.
             var grouseToolsInstall by remember { mutableStateOf(false) }
-            SettingsSection("Grouse features") {
+            if (gooseAvailable) SettingsSection("Grouse features") {
                 SettingsSwitchRow("Grouse features", cm.features.value) { on ->
                     cm.setFeatures(on)
                 }
@@ -398,7 +402,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                 SettingCaption("My Day, per-area thread chats and the Assistant chat. Needs " +
                     "grouse-tools with the assistant-state backend on the goose host.")
             }
-            if (grouseToolsInstall) {
+            if (grouseToolsInstall && gooseAvailable) {
                 GrouseToolsInstallDialog(cm) { grouseToolsInstall = false }
             }
 
@@ -411,14 +415,16 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                     roamOn = on; cm.store.roamEnabled = on
                 }
                 SettingCaption("Shows the Roam tab and enables pairing with a goose serve --roam host.")
-                // A run of tool calls reads as a few labelled steps instead of a wall of
-                // "2 tool calls". Costs one small inference per turn, on a hidden session.
-                var runSummaries by remember { mutableStateOf(cm.store.runSummaries) }
-                SettingsSwitchRow("Summarize tool runs", runSummaries) { on ->
-                    runSummaries = on; cm.setRunSummaries(on)
+                if (gooseAvailable) {
+                    // A run of tool calls reads as a few labelled steps instead of a wall of
+                    // "2 tool calls". Costs one small inference per turn, on a hidden session.
+                    var runSummaries by remember { mutableStateOf(cm.store.runSummaries) }
+                    SettingsSwitchRow("Summarize tool runs", runSummaries) { on ->
+                        runSummaries = on; cm.setRunSummaries(on)
+                    }
+                    SettingCaption("Labels each run of tool calls with a short line written by the " +
+                        "model, instead of a bare call count.")
                 }
-                SettingCaption("Labels each run of tool calls with a short line written by the " +
-                    "model, instead of a bare call count.")
 
                 // Attached images are downscaled once in the core (1600 px long edge)
                 // instead of re-sending megabytes of camera-JPEG base64 every turn.
@@ -445,7 +451,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
             // changes panel next) are per-chat toggles that will want defaults. Empty on
             // purpose — the section exists so those land here rather than in the chat.
             var advisorSheet by remember { mutableStateOf(false) }
-            SettingsSection("Dev") {
+            if (gooseAvailable) SettingsSection("Dev") {
                 // GLOBAL, not per chat: "my dev chats get a second opinion" is how you
                 // work, not a property of one conversation. Off until asked for, because
                 // each review costs one extra inference per turn.
@@ -465,7 +471,7 @@ fun SettingsScreen(cm: ConnectionManager, nav: NavController, onOpenDrawer: () -
                 SettingCaption("Which model writes the review. This row is for every endpoint " +
                     "at once; each Roam endpoint can pin its own under its endpoint page.")
             }
-            if (advisorSheet) AdvisorModelSheet(cm, peer = null) { advisorSheet = false }
+            if (advisorSheet && gooseAvailable) AdvisorModelSheet(cm, peer = null) { advisorSheet = false }
 
             Spacer(Modifier.height(24.dp))
         }
@@ -873,7 +879,9 @@ private fun AdvisorModelEndpoint(cm: ConnectionManager, peer: String, onDismiss:
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExtensionsScreen(cm: ConnectionManager, nav: NavController) {
-    LaunchedEffect(Unit) { cm.loadExtensions() }
+    LaunchedEffect(cm.mainCapabilities?.gooseSupport) {
+        if (cm.mainCapabilities?.gooseSupport == true) cm.loadExtensions()
+    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.tools)) },
@@ -916,7 +924,11 @@ fun ExtensionsScreen(cm: ConnectionManager, nav: NavController) {
                         val saved = (e.raw["available_tools"] as? JsonArray)
                             ?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty()
                         val active = if (saved.isEmpty()) cm.catalogOf(e)?.toSet().orEmpty() else saved
-                        ToolList(cm, e, active) {
+                        ToolList(
+                            cm, e, active,
+                            onExpand = { cm.discoverDefaultTools(e) },
+                            canDiscover = cm.canDiscoverMainTools,
+                        ) {
                             cm.setDefaultTools(e, it)   // config.yaml; applies to new chats
                         }
                     }

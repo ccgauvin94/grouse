@@ -69,6 +69,14 @@ pub(crate) trait DispatchHost: Send + Sync {
     fn background(&self, key: &str);
     /// A connection reached ready; queued intents may flush.
     fn endpoint_ready(&self, label: Option<&str>);
+    /// Stable identity of the Core that owns this dispatch host. Zero means an
+    /// unowned/test host and is treated as a wildcard by listener registries.
+    fn owner_id(&self) -> usize {
+        0
+    }
+    /// A session's working directory changed on this connection's owning Core.
+    /// The default keeps test hosts and non-Core transports inert.
+    fn working_dir_updated(&self, _session_id: &str, _cwd: &str) {}
     /// One line in the user-visible turn log (CONTRACT §7). The shared load
     /// lifecycle records its paint verdict and any merge gap here, so "it reloaded
     /// from scratch" can be told apart from "it waited on a probe" from the app,
@@ -266,6 +274,14 @@ impl DispatchHost for PrefixHost {
     fn endpoint_ready(&self, _label: Option<&str>) {
         if let Some(host) = self.host() {
             host.endpoint_ready(Some(&self.label));
+        }
+    }
+    fn owner_id(&self) -> usize {
+        self.host().map(|host| host.owner_id()).unwrap_or(0)
+    }
+    fn working_dir_updated(&self, session_id: &str, cwd: &str) {
+        if let Some(host) = self.host() {
+            host.working_dir_updated(session_id, cwd);
         }
     }
     /// FORWARDED like the stamp accessors above: the trait's default is a no-op,

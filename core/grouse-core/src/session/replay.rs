@@ -96,6 +96,22 @@ pub(crate) fn freshness_token(message_count: i64) -> String {
     }
 }
 
+/// Freshness for one session summary. Goose's message count remains the
+/// authoritative token. A plain ACP server has no Goose count metadata, so its
+/// standard last-activity timestamp is the fallback; unlike Goose's write-time
+/// probe timestamp, a compliant plain `session/list` does not move it on load.
+pub(crate) fn freshness_token_for_session(
+    message_count: i64,
+    updated_at: &str,
+    goose: bool,
+) -> String {
+    if goose || message_count > 0 {
+        freshness_token(message_count)
+    } else {
+        updated_at.to_string()
+    }
+}
+
 /// Confirm a "the cache is current, throw the replay away" decision against the
 /// server before honouring it, and turn it into a bounded merge when it is wrong.
 ///
@@ -118,6 +134,17 @@ pub(crate) async fn verified_ask(
     key: &str,
     ask: ReplayAsk,
 ) -> ReplayAsk {
+    // A plain ACP endpoint has neither `_goose/unstable/session/info` nor the
+    // replay metadata needed for a safe tail merge. A fresh-cache suppression
+    // therefore cannot be verified: rebuild from the server with a FULL load
+    // (no tail, no merge, no backlog claim) instead of preserving suppression.
+    if !endpoint.supports_goose() {
+        return ReplayAsk {
+            suppress: false,
+            merge: false,
+            tail: 0,
+        };
+    }
     if !ask.suppress {
         return ask;
     }
@@ -280,9 +307,9 @@ fn apply_paint_decision(
     // The reply corrects it either way.
     store.set_server_more(!plan.complete);
     match &plan.items {
-        Some(items) if suppress => store.replace_rich(items.clone(), false),
+        Some(items) if suppress => store.replace_rich_cached(items.clone(), false),
         Some(items) if merge => store.replace_rich_for_merge(items.clone()),
-        Some(items) => store.replace_rich(items.clone(), true),
+        Some(items) => store.replace_rich_cached(items.clone(), true),
         None => store.clear(),
     }
 }
@@ -441,7 +468,8 @@ impl Drop for ReplayGuard<'_> {
             self.host.end_replay(self.key);
         }
         if self.holds {
-            self.store.release_held_replay();
+            // A failed or cancelled load did not settle the cache paint.
+            self.store.release_held_replay_with_status(false);
         }
     }
 }
@@ -468,8 +496,28 @@ async fn replay_held(
     let ReplayAsk {
         suppress,
         merge,
-        tail,
+        mut tail,
     } = ask;
+    // A plain ACP endpoint does not honour `_meta.replayTail` / report
+    // `_meta.replaySkipped`. A tail request would either be ignored (the server
+    // replays everything anyway) or silently truncate. Do a SAFE FULL LOAD for
+    // any load that would otherwise ask for a bounded window or merge: no tail,
+    // no merge, no backlog claim. Only the live-turn bind-only path keeps its
+    // one-message suppression; a fresh-cache suppression was already converted
+    // to a full load by `verified_ask`.
+    let goose = endpoint.supports_goose();
+    let mut merge = merge;
+    if !goose {
+        // Every plain load omits Goose replay metadata. A live-turn bind-only
+        // load keeps its suppression (so replayed rows cannot overwrite the
+        // live store) but asks for no tail at all; other plain loads become a
+        // provisional full rebuild.
+        if !suppress {
+            store.downgrade_merge_to_provisional();
+        }
+        merge = false;
+        tail = 0;
+    }
     // `0` = the whole session (`first_tail` says which mode wants that).
     //
     // Otherwise the tail is a LOWER BOUND on what the replay must cover: it
@@ -549,7 +597,10 @@ async fn replay_held(
     // fill that re-fetched the whole conversation behind a chat that was already
     // complete (and re-saved it, and spliced in a second copy of any row the
     // server names differently). Only a gap makes the server's count the truth.
-    let skipped = if painted_to_origin && !gap {
+    let skipped = if !goose || (painted_to_origin && !gap) {
+        // A plain ACP endpoint sends no `_meta.replaySkipped`: we cannot know
+        // whether older history exists, so claim none (no `has_older`, no
+        // background backfill). A suppressed load already covers this.
         0
     } else {
         replay_skipped(&reply)

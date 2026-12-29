@@ -20,11 +20,20 @@ Controls.Dialog {
     property var selectedSkill: null
     property string origContent: ""
     property bool discardRequested: false
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
 
     readonly property bool dirty: !!dialog.selectedSkill && dialog.selectedSkill.writable
                                   && skillTextArea.text !== dialog.origContent
 
     onOpened: {
+        if (!dialog.mainGooseSupported) {
+            dialog.close()
+            return
+        }
         dialog.discardRequested = false
         Mgr.refreshSkills()
     }
@@ -142,8 +151,9 @@ Controls.Dialog {
                     Controls.Button {
                         text: qsTr("Save")
                         icon.name: "document-save"
-                        enabled: dialog.selectedSkill && dialog.selectedSkill.writable
+                        enabled: dialog.mainGooseSupported && dialog.selectedSkill && dialog.selectedSkill.writable
                         onClicked: {
+                            if (!dialog.mainGooseSupported) return
                             Mgr.saveSkill(dialog.selectedSkill.path,
                                           dialog.selectedSkill.name,
                                           dialog.selectedSkill.description,
@@ -154,8 +164,9 @@ Controls.Dialog {
                     Controls.Button {
                         text: qsTr("Delete")
                         icon.name: "edit-delete"
-                        enabled: dialog.selectedSkill && dialog.selectedSkill.writable
+                        enabled: dialog.mainGooseSupported && dialog.selectedSkill && dialog.selectedSkill.writable
                         onClicked: {
+                            if (!dialog.mainGooseSupported) return
                             deleteConfirm.targetPath = dialog.selectedSkill.path
                             deleteConfirm.targetName = dialog.selectedSkill.name
                             deleteConfirm.open()
@@ -192,6 +203,7 @@ Controls.Dialog {
             standardButtons: Controls.Dialog.Ok | Controls.Dialog.Cancel
             closePolicy: Controls.Popup.CloseOnEscape
             onAccepted: {
+                if (!dialog.mainGooseSupported) return
                 Mgr.deleteSkill(targetPath)
                 dialog.selectedSkill = null
                 skillsList.currentIndex = -1

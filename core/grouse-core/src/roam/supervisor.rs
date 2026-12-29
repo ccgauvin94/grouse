@@ -206,6 +206,7 @@ impl RoamPeer {
                 crate::spine::dispatch_custom_notification(
                     method,
                     RoamPeer::prefix_notification_key(&params, notification_peer.label()),
+                    notification_peer.host.owner_id(),
                 )
             }),
             permission: std::sync::Arc::new(move |req, responder| {
@@ -215,9 +216,11 @@ impl RoamPeer {
                 let tool_call_id = crate::session::permission_request(&req).tool_call_id;
                 let peer = permission_peer.clone();
                 peer.on_permission_request(req, responder);
+                let owner_id = peer.host.owner_id();
                 crate::spine::register_permission_answer(
                     tool_call_id,
                     std::sync::Arc::new(move |id, outcome| peer.respond_permission(id, outcome)),
+                    owner_id,
                 );
             }),
             request: std::sync::Arc::new(move |method, params, responder| {
@@ -249,6 +252,39 @@ impl RoamPeer {
             // supervisor decide (retry vs give up). `connection_ended` stays
             // the single teardown seam the tests and close paths use.
             Err(error) => {
+                if crate::session::is_goose_enrichment_exhausted(&error) {
+                    // An identity oscillation is not a transient network outage.
+                    // Refuse this peer instead of returning to ordinary reconnect,
+                    // where begin_attempt would otherwise reset the capability
+                    // budget and allow another discovery cycle.
+                    let reason = error.to_string();
+                    self.connection_ended(Err(error));
+                    self.fail(reason);
+                    let s = transport_stream.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        s.shutdown();
+                        s.cancel();
+                    })
+                    .await;
+                    return Outcome::Refused;
+                }
+                if crate::session::is_goose_enrichment_retry(&error) {
+                    // Capability discovery requires an immediate redial, not the
+                    // ordinary reconnect budget. Clear the old snapshot before
+                    // the next attempt so no Goose-gated caller can use it.
+                    {
+                        let mut inner = self.inner.lock();
+                        inner.conn = None;
+                        inner.server_capabilities = None;
+                    }
+                    let s = transport_stream.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        s.shutdown();
+                        s.cancel();
+                    })
+                    .await;
+                    return Outcome::Redial;
+                }
                 let reason = error.to_string();
                 self.connection_ended(Err(error));
                 // `transport_stream` is our clone of the same dialed stream:
@@ -265,6 +301,23 @@ impl RoamPeer {
                 Outcome::Retry(reason)
             }
         }
+    }
+
+    /// Record one capability-mode change, or return the terminal error when the
+    /// bounded discovery sequence cannot converge. Kept separate from the async
+    /// handshake so the retry lifecycle can be tested without a live iroh peer.
+    pub(crate) fn request_enrichment_retry(&self, target: bool, current: bool) -> AcpError {
+        let mut inner = self.inner.lock();
+        if inner.enrichment_retries >= crate::session::MAX_GOOSE_ENRICHMENT_RETRIES
+            || target == current
+        {
+            inner.server_capabilities = None;
+            return crate::session::goose_enrichment_exhausted();
+        }
+        inner.enrichment_retries += 1;
+        inner.enrich_goose = target;
+        inner.enrichment_retry = true;
+        crate::session::goose_enrichment_retry_for(target)
     }
 
     /// The browse-mode handshake + command loop, run inside `connect_with`'s
@@ -287,16 +340,31 @@ impl RoamPeer {
         const PHASE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
         self.emit_status("connecting: handshake");
+        let enrich_goose = self.inner.lock().enrich_goose;
         let init = tokio::time::timeout(
             PHASE_TIMEOUT,
-            cx.send_request(crate::session::initialize_request())
+            cx.send_request(crate::session::initialize_request_for(enrich_goose))
                 .block_task(),
         )
         .await;
         match init {
             Ok(Ok(reply)) => {
-                let capabilities = crate::session::ServerCapabilities::from_typed(&reply);
+                let mut capabilities = crate::session::ServerCapabilities::from_typed(&reply);
+                let needs_probe = capabilities.goose_support.is_none();
                 self.inner.lock().server_capabilities = Some(capabilities.clone());
+                if needs_probe {
+                    let supported = crate::session::probe_goose_support(&cx).await;
+                    capabilities.goose_support = Some(supported);
+                    self.inner.lock().server_capabilities = Some(capabilities.clone());
+                }
+                if let Some(target) =
+                    crate::session::goose_enrichment_retry_target(&capabilities, enrich_goose)
+                {
+                    // A peer can change identity between dials just like the main
+                    // wire. Bound the mode changes and never carry a verified
+                    // snapshot across the retry boundary.
+                    return Err(self.request_enrichment_retry(target, enrich_goose));
+                }
                 debug_assert_eq!(self.server_capabilities(), Some(capabilities));
             }
             Ok(Err(error)) => {
@@ -316,9 +384,17 @@ impl RoamPeer {
             }
         }
 
-        self.emit_status("connecting: listing sessions");
-        let list: ListSessionsResponse =
-            match tokio::time::timeout(PHASE_TIMEOUT, list_all_peer_sessions(&cx, &[])).await {
+        let capabilities = self.server_capabilities();
+        let can_list = capabilities
+            .as_ref()
+            .is_some_and(|caps| caps.session_list);
+        let list: ListSessionsResponse = if can_list {
+            self.emit_status("connecting: listing sessions");
+            match tokio::time::timeout(
+                PHASE_TIMEOUT,
+                list_all_peer_sessions(&cx, &[], self.supports_goose()),
+            )
+            .await {
                 Ok(Ok(reply)) => reply,
                 Ok(Err(error)) => {
                     eprintln!(
@@ -335,10 +411,20 @@ impl RoamPeer {
                     return Err(AcpError::internal_error()
                         .data("handshake timed out waiting for session/list reply"));
                 }
-            };
+            }
+        } else {
+            // A server without session/list is new-session-only. Do not make
+            // the whole Roam connection fail just because history is absent.
+            ListSessionsResponse::new(Vec::new())
+        };
         // A tag is write-only, so a peer's modes cost one filtered list per known
         // non-default value. Best-effort: a failed walk leaves rows reading as chats.
-        let modes = peer_session_modes(&cx).await;
+        // Plain ACP has no tag filtering and must not receive those walks.
+        let modes = if can_list && self.supports_goose() {
+            peer_session_modes(&cx, self.supports_goose()).await
+        } else {
+            HashMap::new()
+        };
         self.apply_sessions_with_modes(&list, &modes);
 
         // Resume owed from a supervised reconnect: re-open the session that
@@ -408,9 +494,20 @@ impl RoamPeer {
                     // peer; re-fetch its list so the drawer reflects it. The
                     // remote goose does not reliably notify us of our own
                     // mutation, so we re-list explicitly.
-                    if let Ok(list) = list_all_peer_sessions(&cx, &[]).await {
-                        let modes = peer_session_modes(&cx).await;
-                        self.apply_sessions_with_modes(&list, &modes);
+                    if self
+                        .server_capabilities()
+                        .is_some_and(|caps| caps.session_list)
+                    {
+                        if let Ok(list) =
+                            list_all_peer_sessions(&cx, &[], self.supports_goose()).await
+                        {
+                            let modes = if self.supports_goose() {
+                                peer_session_modes(&cx, self.supports_goose()).await
+                            } else {
+                                HashMap::new()
+                            };
+                            self.apply_sessions_with_modes(&list, &modes);
+                        }
                     }
                 }
                 PeerCommand::Close => break,
@@ -436,7 +533,7 @@ impl RoamPeer {
         // reply on, and its responder used to sit in this map across every
         // re-dial. Drop them all with the connection.
         for id in inner.pending_permission.keys() {
-            crate::spine::unregister_permission_answer(id);
+            crate::spine::unregister_permission_answer(id, self.host.owner_id());
         }
         inner.pending_permission.clear();
         if inner.closing {
@@ -522,6 +619,7 @@ impl RoamPeer {
 pub(crate) async fn list_all_peer_sessions(
     cx: &agent_client_protocol::ConnectionTo<Agent>,
     tags: &[(String, String)],
+    goose: bool,
 ) -> Result<ListSessionsResponse, AcpError> {
     // Every page needs the bound, not just the first one in the handshake:
     // the mode walk and Relist call this helper too, and a stalled page there
@@ -531,7 +629,8 @@ pub(crate) async fn list_all_peer_sessions(
     let mut cursor: Option<String> = None;
     let mut first = true;
     for _ in 0..crate::session::SESSION_LIST_MAX_PAGES {
-        let mut req = ListSessionsRequest::new().meta(crate::session::session_list_meta(tags));
+        let mut req = ListSessionsRequest::new()
+            .meta(crate::session::session_list_meta_for_endpoint(tags, goose));
         if let Some(next) = cursor.clone() {
             req = req.cursor(next);
         }
@@ -574,6 +673,7 @@ pub(crate) async fn list_all_peer_sessions(
 /// covers the one this client just created.
 pub(crate) async fn peer_session_modes(
     cx: &agent_client_protocol::ConnectionTo<Agent>,
+    goose: bool,
 ) -> HashMap<String, String> {
     let mut modes = HashMap::new();
     for value in crate::session::MODE_VALUES
@@ -584,7 +684,7 @@ pub(crate) async fn peer_session_modes(
             crate::session::MODE_TAG_KEY.to_string(),
             (*value).to_string(),
         )];
-        if let Ok(list) = list_all_peer_sessions(cx, &tags).await {
+        if let Ok(list) = list_all_peer_sessions(cx, &tags, goose).await {
             for info in list.sessions {
                 modes.insert(info.session_id.to_string(), (*value).to_string());
             }

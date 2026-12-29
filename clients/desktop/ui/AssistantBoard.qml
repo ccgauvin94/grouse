@@ -13,6 +13,8 @@ Rectangle {
     id: board
     objectName: "assistantBoard"
     property bool expanded: false
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
 
     readonly property int duePastDays: 2
     readonly property int dueAheadDays: 3
@@ -86,7 +88,7 @@ Rectangle {
     readonly property int waitingCount: waiting()
     readonly property string summary: line(callRows.length, workingCount, waitingCount)
 
-    onVisibleChanged: if (visible) Mgr.refreshTasks()
+    onVisibleChanged: if (visible && board.gooseSupported) Mgr.refreshTasks()
     implicitHeight: col.implicitHeight
     radius: 6
     color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g,
@@ -123,19 +125,21 @@ Rectangle {
             }
             Controls.ToolButton {
                 objectName: "boardAll"
+                visible: board.gooseSupported
                 text: qsTr("All")
-                onClicked: Mgr.openMyDay()
+                onClicked: if (board.gooseSupported) Mgr.openMyDay()
             }
         }
 
         Repeater {
-            model: board.expanded ? board.callRows.slice(0, 3) : []
+            model: board.expanded && board.gooseSupported ? board.callRows.slice(0, 3) : []
             delegate: Controls.ItemDelegate {
                 objectName: "boardRow"
                 readonly property var row: modelData
                 Layout.fillWidth: true
                 text: String(modelData.title || "")
-                onClicked: Mgr.discussItem(modelData.id, modelData.title || "", modelData.thread || "")
+                onClicked: if (board.gooseSupported)
+                    Mgr.discussItem(modelData.id, modelData.title || "", modelData.thread || "")
             }
         }
     }

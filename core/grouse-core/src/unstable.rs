@@ -42,6 +42,14 @@ pub struct GrouseUnstable {
     project_backoff: Mutex<HashMap<String, std::time::Instant>>,
     /// Client-side project feature gate, mirrored from Core by each client.
     projects_enabled: AtomicBool,
+    /// Owning Core for independently constructed shims. When present, routing
+    /// stays on this Core even if another Core becomes the process-global current
+    /// connection; standalone/test shims retain the legacy fallback.
+    owner: Arc<Mutex<Option<std::sync::Weak<crate::Core>>>>,
+    /// Test-only direct connection, avoiding process-global current-connection
+    /// races when many Core/shim tests run concurrently.
+    #[allow(dead_code)]
+    test_connection: Mutex<Option<Arc<dyn RpcConn>>>,
 }
 
 #[uniffi::export]
@@ -49,6 +57,8 @@ impl GrouseUnstable {
     #[uniffi::constructor]
     pub fn new(listener: Box<dyn GrouseUnstableListener>) -> Arc<Self> {
         let listener: Arc<dyn GrouseUnstableListener> = Arc::from(listener);
+        let owner: Arc<Mutex<Option<std::sync::Weak<crate::Core>>>> = Arc::new(Mutex::new(None));
+        let notification_owner = owner.clone();
         // Server → client requests (recipe-params / elicitation) arrive at the spine; it
         // parks the responder and fans out the raw request here so the UI can opt into
         // answering via respond_recipe_params / respond_elicitation (CONTRACT §5).
@@ -63,7 +73,12 @@ impl GrouseUnstable {
         let _notifications = spine::register_notification_listener({
             let listener = Arc::clone(&listener);
             Arc::new(move |method: &str, params: Value| {
-                Self::dispatch_notification(&*listener, method, params);
+                let active = notification_owner
+                    .lock()
+                    .as_ref()
+                    .and_then(|owner| owner.upgrade())
+                    .and_then(|core| core.active_session_id());
+                Self::dispatch_notification_with_active(&*listener, method, params, active);
             })
         });
         Arc::new(Self {
@@ -73,7 +88,19 @@ impl GrouseUnstable {
             project_sessions: Mutex::new(HashMap::new()),
             project_backoff: Mutex::new(HashMap::new()),
             projects_enabled: AtomicBool::new(false),
+            owner,
+            test_connection: Mutex::new(None),
         })
+    }
+
+    /// Bind this shim to its owning Core. Clients construct Core and the shim
+    /// independently; without this, a second Core could redirect routing and
+    /// cwd invalidation through the process-global current connection.
+    pub fn set_owner(&self, core: Arc<crate::Core>) {
+        let owner_id = Arc::as_ptr(&core) as usize;
+        self._requests.set_owner(owner_id);
+        self._notifications.set_owner(owner_id);
+        *self.owner.lock() = Some(Arc::downgrade(&core));
     }
 
     // -----------------------------------------------------------------------
@@ -91,7 +118,7 @@ impl GrouseUnstable {
         // The DISPLAYED chat, whichever connection owns it. Reading the main
         // connection's bound id steered the wrong session while a peer owned
         // the screen (and reported "no session" on a roam-only client).
-        let Some(active) = spine::active_session() else {
+        let Some(active) = self.active_session() else {
             // No wire at all: nothing to steer, and no user action to report.
             if spine::current_conn().is_none() {
                 return;
@@ -168,7 +195,11 @@ impl GrouseUnstable {
         // older than 1.58" (fine, the panel keeps what it had) or a real fault worth
         // seeing — and swallowing it made a peer that never answered indistinguishable
         // from one that answered instantly with nothing.
-        match conn.rpc("_goose/unstable/context/report", json!({ "sessionId": session_id })) {
+        match self.rpc_ready(
+            &*conn,
+            "_goose/unstable/context/report",
+            json!({ "sessionId": session_id }),
+        ) {
             Ok(report) => self.listener.on_context_report(session_id, report.to_string()),
             Err(error) => eprintln!("grouse-core: context report for {session_id} failed: {error}"),
         }
@@ -726,7 +757,8 @@ impl GrouseUnstable {
     pub fn resources_read(&self, session_id: String, uri: String, extension: String) {
         let Some(conn) = self.route(&session_id) else { return };
         let app_key = format!("{extension}|{uri}");
-        match conn.rpc(
+        match self.rpc_ready(
+            &*conn,
             "_goose/unstable/resources/read",
             json!({"sessionId": session_id, "uri": uri, "extensionName": extension}),
         ) {
@@ -843,11 +875,14 @@ impl GrouseUnstable {
     /// Optimistic: nothing to reflect on the reply.
     pub fn working_dir_update(&self, session_id: String, dir: String) {
         let Some(conn) = self.route(&session_id) else { return };
-        self.call(
+        let result = self.call(
             &*conn,
             "_goose/unstable/session/working-dir/update",
-            json!({"sessionId": session_id, "workingDir": dir}),
+            json!({"sessionId": session_id.clone(), "workingDir": dir.clone()}),
         );
+        if result.is_some() {
+            conn.working_dir_updated(&session_id, &dir);
+        }
     }
 
     /// DEPRECATED: use [`Self::tools_call_named`].
@@ -891,7 +926,8 @@ impl GrouseUnstable {
             self.listener.on_tool_result("extensionName is required".to_string(), true);
             return;
         }
-        match conn.rpc(
+        match self.rpc_ready(
+            &*conn,
             "_goose/unstable/tools/call",
             json!({
                 "sessionId": session_id,
@@ -955,6 +991,7 @@ impl GrouseUnstable {
             PendingRequest::RecipeParams,
             &request_id,
             Self::recipe_params_answer(&action, &values),
+            self.responder_owner(),
         ) {
             // Disconnected with no waiter left: the shim's no-op contract. Connected (on ANY
             // wire) an unknown id is a real error — a stale form was answered.
@@ -977,6 +1014,7 @@ impl GrouseUnstable {
             PendingRequest::Elicitation,
             &request_id,
             Self::elicitation_answer(&action, &content),
+            self.responder_owner(),
         ) {
             if spine::current_conn().is_none() && spine::any_peer().is_none() {
                 return;
@@ -1019,6 +1057,10 @@ impl GrouseUnstable {
 
     /// Get or create the hidden auto-mode session used for deterministic project calls.
     fn project_wire(&self, conn: &dyn RpcConn, label: &str) -> Result<String, String> {
+        if !conn.is_ready() || !conn.supports_goose() {
+            self.project_sessions.lock().remove(label);
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+        }
         if let Some(wire) = self.project_sessions.lock().get(label).cloned() {
             return Ok(wire);
         }
@@ -1070,7 +1112,7 @@ impl GrouseUnstable {
             &tool,
             arguments,
         );
-        match conn.rpc("_goose/unstable/tools/call", params) {
+        match self.rpc_ready(&*conn, "_goose/unstable/tools/call", params) {
             Ok(reply) => {
                 let (text, is_error, _) = parse_tool_call_reply(&reply);
                 // A tool-level error is a valid RPC response (for example a CAS
@@ -1165,7 +1207,17 @@ impl GrouseUnstable {
     /// Fan out a goose-custom notification: `status_message` → compaction status,
     /// `message_usage` → per-message tok/s + cost. The desktop tolerates both the
     /// `{update: {...}}` wrapper and the direct/raw form.
+    #[cfg(test)]
     fn dispatch_notification(listener: &dyn GrouseUnstableListener, method: &str, params: Value) {
+        Self::dispatch_notification_with_active(listener, method, params, spine::active_session());
+    }
+
+    fn dispatch_notification_with_active(
+        listener: &dyn GrouseUnstableListener,
+        method: &str,
+        params: Value,
+        active_session: Option<String>,
+    ) {
         if method != "_goose/unstable/session/update" {
             return;
         }
@@ -1178,7 +1230,7 @@ impl GrouseUnstable {
         // (older servers) passes through untouched.
         let session_id = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
         if !session_id.is_empty() {
-            match spine::active_session() {
+            match active_session {
                 Some(active) if active == session_id => {}
                 // A status/usage update for a backgrounded session is
                 // meaningless to the screen it would color; drop it.
@@ -1253,12 +1305,31 @@ impl GrouseUnstable {
 // ---------------------------------------------------------------------------
 
 impl GrouseUnstable {
+    /// Synchronous RPC boundary for every direct `_goose` call in the shim.
+    /// The async handshake path is deliberately separate: project-instruction
+    /// setup may run while initialize is still in progress.
+    fn rpc_ready(
+        &self,
+        conn: &dyn RpcConn,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, spine::AcpError> {
+        if !conn.is_ready() || !conn.supports_goose() {
+            return Err(spine::AcpError::method_not_found().data(format!(
+                "{method} requires a Ready Goose connection"
+            )));
+        }
+        conn.rpc(method, params)
+    }
+
     /// Run one RPC; on error emit `on_error(method, message)` and return `None`.
     fn call(&self, conn: &dyn RpcConn, method: &str, params: Value) -> Option<Value> {
-        match conn.rpc(method, params) {
+        match self.rpc_ready(conn, method, params) {
             Ok(result) => Some(result),
             Err(e) => {
-                self.listener.on_error(method.to_string(), format!("{e}"));
+                if conn.is_ready() && conn.supports_goose() {
+                    self.listener.on_error(method.to_string(), format!("{e}"));
+                }
                 None
             }
         }
@@ -1269,7 +1340,8 @@ impl GrouseUnstable {
     /// fails for one provider) must not empty a picker — the list call that follows
     /// still paints whatever inventory goose already has.
     fn refresh_providers(&self, conn: &dyn RpcConn) {
-        let _ = conn.rpc(
+        let _ = self.rpc_ready(
+            conn,
             "_goose/unstable/providers/inventory/refresh",
             json!({ "providerIds": [] }),
         );
@@ -1359,7 +1431,8 @@ impl GrouseUnstable {
     /// that predates the method keeps the `configured`-only behavior instead of hiding
     /// every provider.
     fn provider_has_credentials(&self, conn: &dyn RpcConn, provider_id: &str) -> bool {
-        match conn.rpc(
+        match self.rpc_ready(
+            conn,
             "_goose/unstable/providers/config/read",
             json!({ "providerId": provider_id }),
         ) {
@@ -1385,13 +1458,27 @@ impl GrouseUnstable {
     /// Only dictation is left here. Everything server-GLOBAL (catalogs, operator config)
     /// goes through [`Self::main_conn`] instead, because routing it through the displayed
     /// chat asked a roam peer for the main server's projects and recipes (gh #43, #50).
+    fn owner_main_conn(&self) -> Option<Arc<dyn RpcConn>> {
+        let core = self.owner_core()?;
+        if let Some(conn) = core.inner.conn.lock().clone() {
+            return Some(conn as Arc<dyn RpcConn>);
+        }
+        let peer = core.inner.peers.lock().first().cloned();
+        peer.map(|peer| peer as Arc<dyn RpcConn>)
+    }
+
     fn control_conn(&self) -> Option<Arc<dyn RpcConn>> {
-        if let Some(key) = spine::displayed_session() {
+        let displayed = if let Some(core) = self.owner_core() {
+            core.inner.hub.displayed_key()
+        } else {
+            spine::displayed_session()
+        };
+        if let Some(key) = displayed {
             if let Some(conn) = self.route(&key) {
                 return Some(conn);
             }
         }
-        spine::current_conn().or_else(spine::any_peer)
+        self.main_conn()
     }
 
     /// The MAIN wire, never the chat on screen. Catalogs (projects, skills, recipes,
@@ -1403,6 +1490,9 @@ impl GrouseUnstable {
     /// a bare `spine::current_conn()` here emptied the provider inventory on a phone
     /// (2026-12-04).
     fn main_conn(&self) -> Option<Arc<dyn RpcConn>> {
+        if self.owner_core().is_some() {
+            return self.owner_main_conn();
+        }
         spine::current_conn().or_else(spine::any_peer)
     }
 
@@ -1418,7 +1508,17 @@ impl GrouseUnstable {
         if peer.is_empty() {
             return self.main_conn();
         }
-        let conn = spine::peer_by_label(peer);
+        let conn = if let Some(core) = self.owner_core() {
+            core.inner
+                .peers
+                .lock()
+                .iter()
+                .find(|candidate| candidate.label() == peer)
+                .cloned()
+                .map(|candidate| candidate as Arc<dyn RpcConn>)
+        } else {
+            spine::peer_by_label(peer)
+        };
         if conn.is_none() {
             self.listener.on_error(
                 format!("peer:{peer}"),
@@ -1431,7 +1531,46 @@ impl GrouseUnstable {
     /// Resolve the RPC target for a session-bound call: the owning roam peer
     /// (`roam:<label>:` prefix — peer sessions answer their own tool and
     /// extension queries) or the main connection.
+    fn active_session(&self) -> Option<String> {
+        if let Some(core) = self.owner_core() {
+            return core.active_session_id();
+        }
+        spine::active_session()
+    }
+
+    fn responder_owner(&self) -> Option<usize> {
+        self.owner_core()
+            .map(|core| Arc::as_ptr(&core) as usize)
+    }
+
+    fn owner_core(&self) -> Option<Arc<crate::Core>> {
+        self.owner.lock().as_ref().and_then(|owner| owner.upgrade())
+    }
+
     fn route(&self, session_id: &str) -> Option<Arc<dyn RpcConn>> {
+        if let Some(core) = self.owner_core() {
+            if session_id.starts_with(crate::session::ROAM_PREFIX) {
+                return core
+                    .peer_for_session(session_id)
+                    .map(|peer| peer as Arc<dyn RpcConn>);
+            }
+            return core
+                .inner
+                .conn
+                .lock()
+                .clone()
+                .map(|conn| conn as Arc<dyn RpcConn>);
+        }
+        #[cfg(test)]
+        if session_id.starts_with(crate::session::ROAM_PREFIX) {
+            if let Some(peer) = spine::peer_for(session_id) {
+                return Some(peer);
+            }
+        }
+        #[cfg(test)]
+        if let Some(conn) = self.test_connection.lock().clone() {
+            return Some(conn);
+        }
         if let Some(peer) = spine::peer_for(session_id) {
             return Some(peer);
         }
@@ -1584,6 +1723,13 @@ pub(crate) fn extension_key_of(name: &str) -> String {
 }
 
 #[cfg(test)]
+impl GrouseUnstable {
+    fn set_test_connection(&self, conn: Arc<dyn RpcConn>) {
+        *self.test_connection.lock() = Some(conn);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use parking_lot::Mutex;
@@ -1602,6 +1748,8 @@ mod tests {
         calls: Mutex<Vec<(String, Value)>>,
         script: Mutex<Vec<Result<Value, spine::AcpError>>>,
         session: Mutex<Option<String>>,
+        ready: Mutex<bool>,
+        working_dir_updates: Mutex<Vec<(String, String)>>,
     }
 
     impl StubConn {
@@ -1610,6 +1758,8 @@ mod tests {
                 calls: Mutex::new(Vec::new()),
                 script: Mutex::new(Vec::new()),
                 session: Mutex::new(None),
+                ready: Mutex::new(true),
+                working_dir_updates: Mutex::new(Vec::new()),
             })
         }
 
@@ -1621,12 +1771,30 @@ mod tests {
             *self.session.lock() = Some(session_id.to_string());
         }
 
+        fn set_ready(&self, ready: bool) {
+            *self.ready.lock() = ready;
+        }
+
         fn calls(&self) -> Vec<(String, Value)> {
             self.calls.lock().clone()
         }
     }
 
     impl RpcConn for StubConn {
+        fn supports_goose(&self) -> bool {
+            true
+        }
+
+        fn is_ready(&self) -> bool {
+            *self.ready.lock()
+        }
+
+        fn working_dir_updated(&self, session_id: &str, cwd: &str) {
+            self.working_dir_updates
+                .lock()
+                .push((session_id.to_string(), cwd.to_string()));
+        }
+
         fn rpc(&self, method: &str, params: Value) -> Result<Value, spine::AcpError> {
             self.calls.lock().push((method.to_string(), params));
             let mut script = self.script.lock();
@@ -1773,9 +1941,10 @@ mod tests {
     /// Install a stub conn in the registry and build a GrouseUnstable over a recording
     /// listener; returns (unstable, listener).
     fn harness(stub: Arc<StubConn>) -> (Arc<GrouseUnstable>, Arc<RecordingListener>) {
-        spine::set_current_conn(Some(stub));
+        spine::set_current_conn(Some(stub.clone()));
         let rec = Arc::new(RecordingListener::default());
         let unstable = GrouseUnstable::new(Box::new(rec.clone()));
+        unstable.set_test_connection(stub);
         (unstable, rec)
     }
 
@@ -1796,6 +1965,255 @@ mod tests {
     // -----------------------------------------------------------------------
     // Reply / re-list patterns
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn public_unstable_calls_wait_for_the_ready_handshake() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.set_ready(false);
+        let (g, _rec) = harness(stub.clone());
+
+        g.recipes_list();
+        g.providers_refresh();
+        assert!(
+            stub.calls().is_empty(),
+            "a connecting connection must not receive _goose RPCs, including provider refresh"
+        );
+
+        stub.set_ready(true);
+        stub.script(vec![
+            Ok(json!({"recipes": []})),
+            Ok(Value::Null),
+            Ok(json!({"entries": []})),
+        ]);
+        g.recipes_list();
+        g.providers_refresh();
+        assert_calls(
+            &stub,
+            &[
+                ("_goose/unstable/recipes/list", json!({})),
+                (
+                    "_goose/unstable/providers/inventory/refresh",
+                    json!({"providerIds": []}),
+                ),
+                ("_goose/unstable/providers/list", json!({"providerIds": []})),
+            ],
+        );
+    }
+
+    #[test]
+    fn working_dir_update_notifies_only_after_success() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.script(vec![Ok(Value::Null), Err(err())]);
+        let (g, _rec) = harness(stub.clone());
+        g.working_dir_update("s1".to_string(), "/new".to_string());
+        assert_eq!(
+            *stub.working_dir_updates.lock(),
+            vec![("s1".to_string(), "/new".to_string())]
+        );
+        g.working_dir_update("s1".to_string(), "/bad".to_string());
+        assert_eq!(
+            stub.working_dir_updates.lock().len(),
+            1,
+            "a failed rewrite must not invalidate or change cwd metadata"
+        );
+    }
+
+    #[test]
+    fn working_dir_update_is_scoped_to_the_originating_core() {
+        struct OwnerConn {
+            core: Arc<crate::Core>,
+        }
+        impl RpcConn for OwnerConn {
+            fn supports_goose(&self) -> bool {
+                true
+            }
+
+            fn is_ready(&self) -> bool {
+                true
+            }
+
+            fn rpc(&self, _method: &str, _params: Value) -> Result<Value, spine::AcpError> {
+                Ok(Value::Null)
+            }
+
+            fn active_session_id(&self) -> Option<String> {
+                None
+            }
+
+            fn working_dir_updated(&self, session_id: &str, cwd: &str) {
+                self.core.on_working_dir_updated(session_id, cwd);
+            }
+        }
+
+        let make_core = |name: &str| {
+            let dir = std::env::temp_dir().join(format!(
+                "grouse-owner-{name}-{}",
+                std::process::id()
+            ));
+            crate::Core::new(
+                Box::new(crate::session::hub::NullListener),
+                dir.to_string_lossy().to_string(),
+            )
+        };
+        let core_a = make_core("a");
+        let core_b = make_core("b");
+        for (core, cwd, wire) in [(&core_a, "/old-a", "hidden-a"), (&core_b, "/old-b", "hidden-b")] {
+            core.inner
+                .state
+                .lock()
+                .session_cwds
+                .insert("shared".to_string(), cwd.to_string());
+            core.inner.file_sessions.lock().insert(
+                "main:shared".to_string(),
+                (wire.to_string(), cwd.to_string()),
+            );
+        }
+        let unstable = GrouseUnstable::new(Box::new(Arc::new(RecordingListener::default())));
+
+        let conn_a = Arc::new(OwnerConn {
+            core: core_a.clone(),
+        });
+        spine::set_current_conn(Some(conn_a.clone()));
+        unstable.working_dir_update("shared".to_string(), "/new-a".to_string());
+        assert_eq!(
+            core_a.inner.state.lock().session_cwds.get("shared").map(String::as_str),
+            Some("/new-a")
+        );
+        assert!(core_a.inner.file_sessions.lock().is_empty());
+        assert_eq!(
+            core_b.inner.state.lock().session_cwds.get("shared").map(String::as_str),
+            Some("/old-b")
+        );
+        assert_eq!(core_b.inner.file_sessions.lock().len(), 1);
+
+        let conn_b = Arc::new(OwnerConn {
+            core: core_b.clone(),
+        });
+        spine::set_current_conn(Some(conn_b.clone()));
+        unstable.working_dir_update("shared".to_string(), "/new-b".to_string());
+        assert_eq!(
+            core_b.inner.state.lock().session_cwds.get("shared").map(String::as_str),
+            Some("/new-b")
+        );
+        assert!(core_b.inner.file_sessions.lock().is_empty());
+        assert_eq!(
+            core_a.inner.state.lock().session_cwds.get("shared").map(String::as_str),
+            Some("/new-a")
+        );
+        spine::set_current_conn(None);
+    }
+
+    #[test]
+    fn owner_route_does_not_follow_another_cores_current_connection() {
+        fn attach_conn(core: &Arc<crate::Core>) -> Arc<crate::spine::Conn> {
+            let config = crate::ServerConfig {
+                host: "127.0.0.1".to_string(),
+                port: 1,
+                secret_key: String::new(),
+                use_tls: false,
+                accept_invalid_certs: false,
+                ca_cert_pem: None,
+                cwd: "/tmp".to_string(),
+                auto_connect: false,
+                client_id: "owner-route-test".to_string(),
+                initial_recipe_id: None,
+                initial_project_id: None,
+            };
+            let (conn, _ready) = crate::spine::Conn::new(
+                core.inner.listener.clone(),
+                core.inner.hub.clone(),
+                core.host(),
+                config,
+                crate::spine::ConnectSpec::Attach,
+            );
+            *core.inner.conn.lock() = Some(conn.clone());
+            conn
+        }
+        fn make_core(name: &str) -> Arc<crate::Core> {
+            let dir = std::env::temp_dir().join(format!(
+                "grouse-owner-route-{name}-{}",
+                std::process::id()
+            ));
+            crate::Core::new(
+                Box::new(crate::session::hub::NullListener),
+                dir.to_string_lossy().to_string(),
+            )
+        }
+
+        let core_a = make_core("a");
+        let core_b = make_core("b");
+        let conn_a = attach_conn(&core_a);
+        let conn_b = attach_conn(&core_b);
+        let unstable_a = GrouseUnstable::new(Box::new(Arc::new(RecordingListener::default())));
+        let unstable_b = GrouseUnstable::new(Box::new(Arc::new(RecordingListener::default())));
+        unstable_a.set_owner(core_a.clone());
+        unstable_b.set_owner(core_b.clone());
+
+        // Core B is the process-global current connection. Core A's bound shim
+        // must still route to Core A, and Core B's shim to Core B.
+        spine::set_current_conn(Some(conn_b.clone()));
+        let routed_a = unstable_a.route("shared").expect("Core A route");
+        let routed_b = unstable_b.route("shared").expect("Core B route");
+        let expected_a: Arc<dyn RpcConn> = conn_a.clone();
+        let expected_b: Arc<dyn RpcConn> = conn_b.clone();
+        assert!(Arc::ptr_eq(&routed_a, &expected_a));
+        assert!(Arc::ptr_eq(&routed_b, &expected_b));
+        let global_a = unstable_a.main_conn().expect("Core A global route");
+        let global_b = unstable_b.main_conn().expect("Core B global route");
+        assert!(Arc::ptr_eq(&global_a, &expected_a));
+        assert!(Arc::ptr_eq(&global_b, &expected_b));
+
+        core_a.inner.hub.display("shared-a");
+        core_b.inner.hub.display("shared-b");
+        spine::register_displayed_resolver(Arc::new(|| Some("shared-b".to_string())));
+        let control_a = unstable_a.control_conn().expect("Core A control route");
+        let control_b = unstable_b.control_conn().expect("Core B control route");
+        assert!(Arc::ptr_eq(&control_a, &expected_a));
+        assert!(Arc::ptr_eq(&control_b, &expected_b));
+        spine::register_displayed_resolver(Arc::new(|| None));
+        spine::set_current_conn(None);
+    }
+
+    #[test]
+    fn inbound_notifications_are_filtered_by_source_owner() {
+        fn make_core(name: &str) -> Arc<crate::Core> {
+            let dir = std::env::temp_dir().join(format!(
+                "grouse-listener-owner-{name}-{}",
+                std::process::id()
+            ));
+            crate::Core::new(
+                Box::new(crate::session::hub::NullListener),
+                dir.to_string_lossy().to_string(),
+            )
+        }
+        let core_a = make_core("a");
+        let core_b = make_core("b");
+        let rec_a = Arc::new(RecordingListener::default());
+        let rec_b = Arc::new(RecordingListener::default());
+        let unstable_a = GrouseUnstable::new(Box::new(rec_a.clone()));
+        let unstable_b = GrouseUnstable::new(Box::new(rec_b.clone()));
+        unstable_a.set_owner(core_a.clone());
+        unstable_b.set_owner(core_b.clone());
+        let params = json!({"update": {"sessionUpdate": "status_message", "status": {"message": "hello"}}});
+
+        spine::dispatch_custom_notification(
+            "_goose/unstable/session/update",
+            params.clone(),
+            Arc::as_ptr(&core_a) as usize,
+        );
+        assert_eq!(rec_a.events().len(), 1);
+        assert!(rec_b.events().is_empty());
+
+        spine::dispatch_custom_notification(
+            "_goose/unstable/session/update",
+            params,
+            Arc::as_ptr(&core_b) as usize,
+        );
+        assert_eq!(rec_a.events().len(), 1);
+        assert_eq!(rec_b.events().len(), 1);
+    }
 
     #[test]
     fn recipes_list_emits_payload() {

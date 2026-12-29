@@ -24,6 +24,7 @@ foreach(test_name tst_markdown tst_messagelistmodel tst_sessionlistmodel
     target_link_libraries(${test_name} PRIVATE grouse_core Qt6::Test)
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
+target_compile_definitions(tst_manager PRIVATE GROUSE_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../ui")
 
 # QML component tests: every tests/qml/tst_*.qml is picked up by the runner.
 # QuickTest cannot resolve relative imports against the test file, so the import

@@ -38,6 +38,15 @@ Controls.Dialog {
     signal openGooseConfig()
     signal openGrouseToolsInstall()
 
+    // Settings and the advisor pin belong to the main Goose endpoint, not to
+    // whichever Roam chat happens to be on screen. If that endpoint cannot be
+    // identified, stay safe rather than reading its config through the peer.
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    readonly property bool roamSessionActive: typeof Mgr.onRoamSession === "function"
+            && Mgr.onRoamSession()
+    readonly property bool mainGooseSupported: !roamSessionActive && gooseSupported
+
     Component.onCompleted: reload()
     function reload() {
         hostField.text = Mgr.host
@@ -80,14 +89,16 @@ Controls.Dialog {
         Mgr.notificationsEnabled = notifyBox.checked
         Mgr.configuredProvidersOnly = configuredOnlyBox.checked
         Mgr.roamEnabled = roamBox.checked
-        Mgr.runSummaries = runSummariesBox.checked
         Mgr.rescaleImages = rescaleBox.checked
         Mgr.debugTools = debugBox.checked
-        Mgr.features = featuresBox.checked
-        Mgr.grouseTools = grouseToolsBox.checked
-        Mgr.projectMemoryEnabled = projectsBox.checked
-        Mgr.assistantStack = assistantStackBox.checked
-        Mgr.advisor = advisorBox.checked
+        if (dialog.mainGooseSupported) {
+            Mgr.runSummaries = runSummariesBox.checked
+            Mgr.features = featuresBox.checked
+            Mgr.grouseTools = grouseToolsBox.checked
+            Mgr.projectMemoryEnabled = projectsBox.checked
+            Mgr.assistantStack = assistantStackBox.checked
+            Mgr.advisor = advisorBox.checked
+        }
     }
     onClosed: commit()
 
@@ -99,12 +110,14 @@ Controls.Dialog {
     // Both keys are non-secret, so a plain read is enough and the shared config
     // map (`Mgr.gooseConfig`, NOTIFY serverConfigChanged) carries them.
     readonly property string advisorModelValue: {
+        if (!dialog.mainGooseSupported) return ""
         const rows = Mgr.gooseConfig
         for (let i = 0; i < rows.length; ++i)
             if (rows[i].key === "GROUSE_ADVISOR_MODEL") return rows[i].value
         return ""
     }
     readonly property string advisorProviderValue: {
+        if (!dialog.mainGooseSupported) return ""
         const rows = Mgr.gooseConfig
         for (let i = 0; i < rows.length; ++i)
             if (rows[i].key === "GROUSE_ADVISOR_PROVIDER") return rows[i].value
@@ -120,6 +133,7 @@ Controls.Dialog {
            : advisorModelValue)
 
     function refreshAdvisorConfig() {
+        if (!dialog.mainGooseSupported) return
         // By name, not read-all: refreshGooseConfig() clears the shared map first,
         // which would blank the Goose config editor's rows for no reason here.
         Mgr.readGooseConfig("GROUSE_ADVISOR_MODEL", false)
@@ -127,10 +141,12 @@ Controls.Dialog {
     }
 
     function openAdvisorEditor() {
-        advisorModelDialog.open()
+        if (dialog.mainGooseSupported)
+            advisorModelDialog.open()
     }
 
     function clearAdvisor() {
+        if (!dialog.mainGooseSupported) return
         // DELETE both keys — "server default" is the absence of the keys, and only
         // a delete makes the advisor fall back to the chat's own model.
         Mgr.removeGooseConfig("GROUSE_ADVISOR_MODEL", false)
@@ -212,12 +228,14 @@ Controls.Dialog {
                 // the extra calls and the entry points disappear, so a server that is just
                 // `goose serve` is never asked for anything it cannot answer.
                 Controls.Label {
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Grouse features")
                     font.bold: true
                     Kirigami.FormData.label: ""
                 }
                 Controls.CheckBox {
                     id: featuresBox
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Enable everything grouse adds")
                     Kirigami.FormData.label: qsTr("Boundary:")
                 }
@@ -228,10 +246,12 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Off: no My Day, threads, advisor, run labels or notifications. Chat, recipes, tools, projects and config still work.")
                 }
                 Controls.CheckBox {
                     id: grouseToolsBox
+                    visible: dialog.mainGooseSupported
                     enabled: featuresBox.checked
                     text: qsTr("Grouse tools (files, push, My Day)")
                     Kirigami.FormData.label: qsTr("Sub-feature:")
@@ -242,9 +262,11 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
+                    visible: dialog.mainGooseSupported
                     text: qsTr("The versioned grouse-tools MCP contract. Off refuses file transfer and Grouse tool calls, unregisters push, and hides My Day. Attachments are never silently dropped.")
                 }
                 Controls.Button {
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Install grouse-tools…")
                     icon.name: "download"
                     Kirigami.FormData.label: ""
@@ -252,6 +274,7 @@ Controls.Dialog {
                 }
                 Controls.CheckBox {
                     id: projectsBox
+                    visible: dialog.mainGooseSupported
                     enabled: featuresBox.checked && grouseToolsBox.checked
                     text: qsTr("Project memory and instructions")
                     Kirigami.FormData.label: qsTr("Sub-feature:")
@@ -262,10 +285,12 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Project-scoped memory and versioned instructions, independent of working directories. Off preserves legacy Goose projects.")
                 }
                 Controls.CheckBox {
                     id: assistantStackBox
+                    visible: dialog.mainGooseSupported
                     enabled: featuresBox.checked && grouseToolsBox.checked
                     text: qsTr("Assistant stack (My Day and threads)")
                     Kirigami.FormData.label: qsTr("Sub-feature:")
@@ -277,6 +302,7 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Requires grouse-tools with the assistant-state backend on the goose host.")
                 }
 
@@ -400,6 +426,7 @@ Controls.Dialog {
                 // configured; this hides the rest. The current pick is always kept.
                 Controls.CheckBox {
                     id: configuredOnlyBox
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Show configured providers only")
                     Kirigami.FormData.label: qsTr("Providers:")
                 }
@@ -408,10 +435,11 @@ Controls.Dialog {
                 // A stock goose server never pushes — nothing depends on this.
                 Controls.CheckBox {
                     id: pushBox
+                    visible: dialog.mainGooseSupported
                     enabled: featuresBox.checked && grouseToolsBox.checked
                     text: qsTr("Register with the desktop's UnifiedPush distributor")
                     Kirigami.FormData.label: qsTr("Push:")
-                    onToggled: Push.enabled = checked
+                    onToggled: if (dialog.mainGooseSupported) Push.enabled = checked
                 }
                 Controls.TextField {
                     readOnly: true
@@ -450,6 +478,7 @@ Controls.Dialog {
                 // hidden session that never appears as a chat.
                 Controls.CheckBox {
                     id: runSummariesBox
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Summarize tool runs with the model")
                     Kirigami.FormData.label: qsTr("Tool runs:")
                 }
@@ -484,6 +513,7 @@ Controls.Dialog {
                 }
 
                 Controls.Label {
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Dev")
                     font.bold: true
                     Kirigami.FormData.label: ""
@@ -495,6 +525,7 @@ Controls.Dialog {
                 // hidden session, which is why it is off until asked for.
                 Controls.CheckBox {
                     id: advisorBox
+                    visible: dialog.mainGooseSupported
                     enabled: featuresBox.checked
                     text: qsTr("Review each dev turn with an advisor")
                     Kirigami.FormData.label: qsTr("Advisor:")
@@ -506,6 +537,7 @@ Controls.Dialog {
                     Layout.maximumWidth: Math.max(0, form.width - Kirigami.Units.gridUnit * 4)
                     color: Kirigami.Theme.disabledTextColor
                     Kirigami.FormData.label: ""
+                    visible: dialog.mainGooseSupported
                     text: qsTr("One extra model call per dev turn; its notes land in the transcript.")
                 }
                 // Which model the advisor asks. Server-owned, so it stays editable
@@ -513,6 +545,7 @@ Controls.Dialog {
                 // by every client that talks to this server.
                 RowLayout {
                     Layout.fillWidth: true
+                    visible: dialog.mainGooseSupported
                     spacing: Kirigami.Units.smallSpacing
                     Kirigami.FormData.label: qsTr("Advisor model:")
 
@@ -552,6 +585,7 @@ Controls.Dialog {
                 // Global tools (config.yaml extensions) are reached from Settings,
                 // not the sidebar.
                 Controls.Button {
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Global tools…")
                     icon.name: "configure"
                     Kirigami.FormData.label: ""
@@ -560,6 +594,7 @@ Controls.Dialog {
                 // The raw config editor sits beside Global tools: both are
                 // server-owned settings, and neither belongs in a chat.
                 Controls.Button {
+                    visible: dialog.mainGooseSupported
                     text: qsTr("Goose config…")
                     icon.name: "document-edit"
                     Kirigami.FormData.label: ""
@@ -586,7 +621,7 @@ Controls.Dialog {
     AdvisorModelDialog {
         id: advisorModelDialog
         parent: Overlay.overlay
-        inventory: Mgr.providerInventory
+        inventory: dialog.mainGooseSupported ? Mgr.providerInventory : []
         onClosed: dialog.refreshAdvisorConfig()
     }
 }

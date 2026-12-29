@@ -201,6 +201,9 @@ mod tests {
             fn label(&self) -> Option<String> {
                 None
             }
+            fn supports_goose(&self) -> bool {
+                true
+            }
         }
         LOAD_TIMEOUT_SECS.store(1, Ordering::SeqCst);
         let error = crate::roam::runtime()
@@ -333,9 +336,14 @@ mod tests {
             fn label(&self) -> Option<String> {
                 None
             }
+            fn supports_goose(&self) -> bool {
+                true
+            }
         }
 
-        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(
+            NullListener,
+        )));
         store.set_session("roam:Phaethon:s1");
         store.append_chunk("user", "a question", Some("m1"), false);
         store.append_chunk("agent", "the reply so far", Some("m2"), false);
@@ -421,9 +429,14 @@ mod tests {
             fn label(&self) -> Option<String> {
                 None
             }
+            fn supports_goose(&self) -> bool {
+                true
+            }
         }
 
-        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(
+            NullListener,
+        )));
         let painted = seed_painted(&store);
         let host = TestHost::new(store.clone());
         let server = GapServer {
@@ -601,6 +614,9 @@ mod tests {
         fn label(&self) -> Option<String> {
             None
         }
+        fn supports_goose(&self) -> bool {
+            true
+        }
     }
 
     fn shape(items: &[crate::Item]) -> Vec<(String, crate::ItemKind, String)> {
@@ -641,10 +657,15 @@ mod tests {
         fn label(&self) -> Option<String> {
             None
         }
+        fn supports_goose(&self) -> bool {
+            true
+        }
     }
 
     fn open_current(complete: bool) -> (Arc<crate::transcript::TranscriptStore>, Arc<TestHost>) {
-        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(
+            NullListener,
+        )));
         let painted = seed_painted(&store);
         let host = TestHost::new(store.clone());
         let plan = PaintPlan {
@@ -783,13 +804,20 @@ mod tests {
             fn label(&self) -> Option<String> {
                 None
             }
+            fn supports_goose(&self) -> bool {
+                true
+            }
         }
 
         // The cached rows come from the cache file; the display store starts
         // EMPTY, which is what the screen the client cleared holds.
-        let cache = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let cache = Arc::new(crate::transcript::TranscriptStore::new(Box::new(
+            NullListener,
+        )));
         let painted = seed_painted(&cache);
-        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(
+            NullListener,
+        )));
         store.set_session("s1");
         let host = TestHost::new(store.clone());
         let server = Server {
@@ -894,9 +922,14 @@ mod tests {
             fn label(&self) -> Option<String> {
                 None
             }
+            fn supports_goose(&self) -> bool {
+                true
+            }
         }
 
-        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(
+            NullListener,
+        )));
         let painted = seed_painted(&store);
         let host = TestHost::new(store.clone());
         let plan = PaintPlan {
@@ -956,7 +989,7 @@ mod tests {
         // column still drives instruction injection, the tag is what survives its
         // retirement. Writing both at creation is the whole P0 — and a server that
         // predates tags just ignores the key.
-        let params = session_new_params("grouse-test", "/w", None, Some("media"), None, true);
+        let params = session_new_params("grouse-test", "/w", None, Some("media"), None, true, true);
         assert_eq!(
             params.pointer("/_meta/projectId").and_then(Value::as_str),
             Some("media")
@@ -970,7 +1003,7 @@ mod tests {
         assert_eq!(PROJECT_TAG_KEY, "grouse.project");
 
         // No project, no tag: an unfiled chat must not grow an empty bag.
-        let unfiled = session_new_params("grouse-test", "/w", Some("recipe-1"), None, None, true);
+        let unfiled = session_new_params("grouse-test", "/w", Some("recipe-1"), None, None, true, true);
         assert!(unfiled.pointer("/_meta/tags").is_none());
         assert!(unfiled.pointer("/_meta/projectId").is_none());
     }
@@ -983,6 +1016,7 @@ mod tests {
             None,
             Some("media"),
             None,
+            true,
             true,
         );
         assert!(params.pointer("/_meta/projectId").is_none());
@@ -1002,6 +1036,7 @@ mod tests {
             Some("media"),
             None,
             false,
+            true,
         );
         assert_eq!(
             plain.pointer("/_meta/projectId").and_then(Value::as_str),
@@ -1015,13 +1050,13 @@ mod tests {
         // A mode is a client tag written ONCE, at creation: this server stores and
         // filters on tags but returns none and cannot mutate one, so creation is the
         // only moment a chat can be given a mode at all.
-        let dev = session_new_params("grouse-test", "/w", None, None, Some("dev"), true);
+        let dev = session_new_params("grouse-test", "/w", None, None, Some("dev"), true, true);
         assert_eq!(
             dev.pointer("/_meta/tags/grouse.mode").and_then(Value::as_str),
             Some("dev")
         );
         // A mode rides alongside a project rather than replacing its tag.
-        let both = session_new_params("grouse-test", "/w", None, Some("media"), Some("dev"), true);
+        let both = session_new_params("grouse-test", "/w", None, Some("media"), Some("dev"), true, true);
         assert_eq!(
             both.pointer("/_meta/tags/grouse.project").and_then(Value::as_str),
             Some("media")
@@ -1031,12 +1066,12 @@ mod tests {
             Some("dev")
         );
         // An unknown mode is dropped: a typo must not mint a tag nothing filters on.
-        let typo = session_new_params("grouse-test", "/w", None, None, Some("devel"), true);
+        let typo = session_new_params("grouse-test", "/w", None, None, Some("devel"), true, true);
         assert!(typo.pointer("/_meta/tags").is_none());
         assert_eq!(MODE_VALUES, &["chat", "dev"]);
         assert_eq!(DEFAULT_MODE, "chat");
         // "chat" is the default, so an explicit chat tag is legal but redundant.
-        let chat = session_new_params("grouse-test", "/w", None, None, Some("chat"), true);
+        let chat = session_new_params("grouse-test", "/w", None, None, Some("chat"), true, true);
         assert_eq!(
             chat.pointer("/_meta/tags/grouse.mode").and_then(Value::as_str),
             Some("chat")
@@ -1447,5 +1482,31 @@ pub(crate) trait ChatEndpoint: Send + Sync {
     }
     /// Clear any per-load replay gates before a full in-place rebuild.
     fn reset_replay_gates(&self) {}
+    /// Negotiated capabilities for this endpoint, when available. Test doubles
+    /// default to `None`; real transports return their InitializeResponse view.
+    fn server_capabilities(&self) -> Option<ServerCapabilities> {
+        None
+    }
+    /// Does this endpoint speak the Goose `_goose/unstable/*` extension
+    /// surface? Default `false`: a transport that never negotiated
+    /// capabilities (a test stub) must not trigger Goose-only probes.
+    fn supports_goose(&self) -> bool {
+        false
+    }
+    /// Whether this endpoint has completed its Ready handshake. Test doubles
+    /// retain the historical default; real transports override it so hidden
+    /// sessions and unstable calls cannot start during initialization.
+    fn is_ready(&self) -> bool {
+        true
+    }
+    /// Whether the endpoint supports `session/load`. Test doubles retain the
+    /// historical default; real transports override this from InitializeResponse.
+    fn supports_load_session(&self) -> bool {
+        true
+    }
+    /// Whether the endpoint supports `session/delete`. Test doubles retain the
+    /// historical default; real transports override this from InitializeResponse.
+    fn supports_session_delete(&self) -> bool {
+        true
+    }
 }
-

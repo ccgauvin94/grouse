@@ -17,7 +17,11 @@ Controls.Dialog {
     height: Math.min(620, parent ? parent.height - 32 : 620)
 
     property var artifacts: []
-    function refresh() { dialog.artifacts = Mgr.artifacts() }
+    readonly property bool gooseSupported: Mgr.endpointCapabilities === undefined
+            ? true : Mgr.endpointCapabilities.goose_support === true
+    function refresh() {
+        dialog.artifacts = dialog.gooseSupported ? Mgr.artifacts() : []
+    }
     onAboutToShow: refresh()
 
     function fmtBytes(n) {
@@ -66,11 +70,13 @@ Controls.Dialog {
                     }
                 }
                 Controls.Button {
-                    visible: modelData.kind === "file"
+                    visible: dialog.gooseSupported && modelData.kind === "file"
+                    enabled: dialog.gooseSupported
                     text: qsTr("Fetch")
                     onClicked: {
-                        Mgr.fetchFile(Mgr.currentSessionId, modelData.path, modelData.name,
-                                      modelData.mime, modelData.sha256)
+                        if (dialog.gooseSupported)
+                            Mgr.fetchFile(Mgr.currentSessionId, modelData.path, modelData.name,
+                                          modelData.mime, modelData.sha256)
                     }
                 }
             }
