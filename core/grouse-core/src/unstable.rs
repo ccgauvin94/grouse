@@ -1535,6 +1535,10 @@ impl GrouseUnstable {
         if let Some(core) = self.owner_core() {
             return core.active_session_id();
         }
+        #[cfg(test)]
+        if let Some(conn) = self.test_connection.lock().clone() {
+            return conn.active_session_id();
+        }
         spine::active_session()
     }
 
