@@ -90,6 +90,24 @@ pub(crate) fn request_id_from_params(kind: PendingRequest, params: &Value, owner
     format!("{wire}:{base}")
 }
 
+/// Select one owner-scoped registry key. An unscoped caller may answer only
+/// when exactly one owner has that request; with colliding ids across Cores,
+/// guessing would answer the wrong server's form or permission prompt.
+fn select_owner_key<K: Clone>(
+    keys: impl Iterator<Item = K>,
+    source_owner: Option<usize>,
+    owner_of: impl Fn(&K) -> usize,
+) -> Option<K> {
+    let mut matches = keys.filter(|key| {
+        source_owner.is_none_or(|wanted| owner_of(key) == wanted)
+    });
+    let first = matches.next()?;
+    if source_owner.is_none() && matches.next().is_some() {
+        return None;
+    }
+    Some(first)
+}
+
 /// Answer exactly one parked server request. An unknown or already-used id
 /// returns `false` and leaves every other responder untouched.
 pub fn answer_request(
@@ -100,14 +118,16 @@ pub fn answer_request(
 ) -> bool {
     let parked_request = {
         let mut parked = parked().lock();
-        let key = parked
-            .keys()
-            .find(|(candidate_kind, candidate_id, owner)| {
-                *candidate_kind == kind
-                    && candidate_id == request_id
-                    && source_owner.is_none_or(|wanted| *owner == wanted)
-            })
-            .cloned();
+        let key = select_owner_key(
+            parked
+                .keys()
+                .filter(|&(candidate_kind, candidate_id, _)| {
+                    *candidate_kind == kind && candidate_id == request_id
+                })
+                .cloned(),
+            source_owner,
+            |(_, _, owner)| *owner,
+        );
         key.and_then(|key| parked.remove(&key))
     };
     match parked_request {
@@ -253,12 +273,14 @@ pub(crate) fn respond_permission(
 ) -> Result<(), AcpError> {
     let registered = {
         let mut owners = permission_owners().lock();
-        let key = owners
-            .keys()
-            .find(|(id, owner)| {
-                id == tool_call_id && source_owner.is_none_or(|wanted| *owner == wanted)
-            })
-            .cloned();
+        let key = select_owner_key(
+            owners
+                .keys()
+                .filter(|&(id, _)| id == tool_call_id)
+                .cloned(),
+            source_owner,
+            |(_, owner)| *owner,
+        );
         key.and_then(|key| owners.remove(&key))
     };
     let owner = registered
@@ -510,6 +532,7 @@ impl Conn {
     }
 
 }
+
 /// Park a server request with the wire that raised it and return the reply key
 /// handed to the UI. With no listener the request is auto-answered (recipe
 /// defaults) or declined — desktop parity — and no key is emitted.
@@ -576,5 +599,25 @@ pub(crate) fn park_server_request_on(
     request_id
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    #[test]
+    fn unscoped_selection_rejects_collisions_but_preserves_one_owner() {
+        let keys = [("shared", 101), ("shared", 202)];
+        assert_eq!(
+            select_owner_key(keys.iter().cloned(), None, |(_, owner)| *owner),
+            None
+        );
+        assert_eq!(
+            select_owner_key(keys.iter().cloned(), Some(101), |(_, owner)| *owner),
+            Some(("shared", 101))
+        );
+        assert_eq!(
+            select_owner_key(keys[..1].iter().cloned(), None, |(_, owner)| *owner),
+            Some(("shared", 101))
+        );
+    }
+}
 
