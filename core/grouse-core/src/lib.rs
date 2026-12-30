@@ -1078,6 +1078,10 @@ pub use grouse_unstable::UNSTABLE_INTENTS;
 enum PendingIntent {
     SendPrompt(Prompt, Vec<crate::attachments::UploadedFile>, Option<SendExpect>, String),
     SetConfig(String, String),
+    /// An explicit open that arrived while a replay/page owned the session.
+    /// Coalesced by session id; `force` is sticky so a full refresh is never
+    /// downgraded by a later quick open.
+    OpenSession { session_id: String, force: bool },
 }
 
 /// The steps of a running turn that do not carry a model label yet, oldest first.
@@ -2519,6 +2523,7 @@ impl Core {
                         .is_some_and(|b| b.page.is_some())
             };
             if replay_busy {
+                self.queue_open(session_id.clone(), true);
                 return;
             }
             // A turn in flight is the ONE case a reload cannot improve on: goose
@@ -2543,6 +2548,7 @@ impl Core {
         // (which does not own `roam:<label>:<id>`).
         if let Some(peer) = self.peer_for_session(&session_id) {
             if !peer.claim_open(&session_id) {
+                self.queue_open(session_id.clone(), force);
                 return;
             }
             *self.inner.active_peer_label.write() = Some(peer.label().to_string());
@@ -2574,14 +2580,16 @@ impl Core {
         };
         if replay_busy {
             self.note(format!(
-                "open {session_id}: ignored while a replay/page owns the session"
+                "open {session_id}: queued while a replay/page owns the session"
             ));
+            self.queue_open(session_id.clone(), force_replay);
             return;
         }
         let Some(token) = self.claim_open(&session_id) else {
             self.note(format!(
-                "open {session_id}: ignored while another open owns the session"
+                "open {session_id}: queued while another open owns the session"
             ));
+            self.queue_open(session_id.clone(), force_replay);
             return;
         };
         // The guard is moved into whichever async load/ready path owns the
@@ -3450,6 +3458,7 @@ impl Core {
             return;
         }
         if !peer.claim_open(&session_id) {
+            self.queue_open(session_id.clone(), false);
             return;
         }
         *self.inner.active_peer_label.write() = Some(label.to_string());
@@ -5374,6 +5383,9 @@ impl Core {
                         break;
                     }
                 }
+                PendingIntent::OpenSession { session_id, force } => {
+                    self.start_queued_open("", session_id, force);
+                }
             }
         }
 
@@ -5421,7 +5433,51 @@ impl Core {
                         self.requeue(&key, PendingIntent::SetConfig(config_id, value));
                     }
                 }
+                PendingIntent::OpenSession { session_id, force } => {
+                    self.start_queued_open(&key, session_id, force);
+                }
             }
+        }
+    }
+
+    /// Park an explicit open until the session's replay/page and turn are idle.
+    /// Repeated taps coalesce; a forced refresh remains forced if a quick open
+    /// arrives later. The queued open repaints the cache when it actually runs,
+    /// so a client-side shelf cannot survive as a stale substitute for it.
+    fn queue_open(&self, session_id: String, force: bool) {
+        let mut state = self.inner.state.lock();
+        let queue = state.pending.entry(session_id.clone()).or_default();
+        if let Some(PendingIntent::OpenSession { force: existing, .. }) = queue
+            .iter_mut()
+            .find(|intent| matches!(intent, PendingIntent::OpenSession { session_id: id, .. } if id == &session_id))
+        {
+            *existing |= force;
+            return;
+        }
+        queue.push_back(PendingIntent::OpenSession { session_id, force });
+    }
+
+    fn start_queued_open(&self, key: &str, session_id: String, force: bool) {
+        if self.session_busy(&session_id) {
+            let requeue_key = if key.is_empty() {
+                session_id.clone()
+            } else {
+                key.to_string()
+            };
+            self.requeue(
+                &requeue_key,
+                PendingIntent::OpenSession { session_id, force },
+            );
+            return;
+        }
+        // A deferred open may be the first authoritative paint after Android
+        // restored its shelf. Force the cache paint even when the rows happen
+        // to be identical; the shelf is not allowed to win that comparison.
+        self.inner.hub.store(&session_id).mark_unpainted();
+        if force {
+            self.refresh_session(session_id, RefreshMode::Full);
+        } else {
+            self.open_session(session_id);
         }
     }
 

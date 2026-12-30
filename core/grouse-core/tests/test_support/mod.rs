@@ -438,6 +438,9 @@ pub(crate) struct FakeServer {
     /// The `_meta.messageCount` that probe reports — the cache-freshness token's
     /// source. A case moves it to play "another client wrote to this chat".
     pub(crate) info_count: Arc<Mutex<i64>>,
+    /// Change the visible count (and synthetic history length) when the next
+    /// session/load starts, modelling a write from another ACP connection.
+    pub(crate) info_count_on_load: Arc<Mutex<Option<i64>>>,
     /// The run that probe reports as live (`_meta.goose.activeRunId`); `None`
     /// reports an explicit null, which is what goose says when the chat is idle.
     pub(crate) info_run: Arc<Mutex<Option<String>>>,
@@ -579,6 +582,7 @@ impl FakeServer {
             replay_alt_id: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             info_stamp: Arc::new(Mutex::new("2026-08-12T13:00:00.000Z".to_string())),
             info_count: Arc::new(Mutex::new(3)),
+            info_count_on_load: Arc::new(Mutex::new(None)),
             info_run: Arc::new(Mutex::new(None)),
             extra_list_rows: Arc::new(Mutex::new(Vec::new())),
             push: Arc::new(Mutex::new(None)),
@@ -1104,6 +1108,10 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
+                if let Some(count) = server.info_count_on_load.lock().take() {
+                    *server.info_count.lock() = count;
+                    *server.history.lock() = count.max(0) as usize;
+                }
                 let empty = server
                     .empty_load
                     .swap(false, std::sync::atomic::Ordering::SeqCst);

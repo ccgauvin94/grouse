@@ -132,6 +132,16 @@ pub(crate) fn freshness_token_for_session(
 ///
 /// One `session/info` probe settles it. Cheap, and only on the suppress path:
 /// a cache that already knows it is stale takes the merge directly.
+async fn probe_freshness(endpoint: &dyn ChatEndpoint, key: &str) -> Option<String> {
+    let params = json!({ "sessionId": endpoint.wire_id(key) });
+    request(endpoint, "_goose/unstable/session/info", params)
+        .await
+        .ok()
+        .and_then(|reply| reply.pointer("/session/_meta/messageCount").and_then(Value::as_i64))
+        .map(freshness_token)
+        .filter(|token| !token.is_empty())
+}
+
 pub(crate) async fn verified_ask(
     endpoint: &dyn ChatEndpoint,
     host: &dyn DispatchHost,
@@ -152,13 +162,7 @@ pub(crate) async fn verified_ask(
     if !ask.suppress {
         return ask;
     }
-    let params = json!({ "sessionId": endpoint.wire_id(key) });
-    let probed = request(endpoint, "_goose/unstable/session/info", params)
-        .await
-        .ok()
-        .and_then(|reply| reply.pointer("/session/_meta/messageCount").and_then(Value::as_i64))
-        .map(freshness_token)
-        .filter(|token| !token.is_empty());
+    let probed = probe_freshness(endpoint, key).await;
     let listed = host.freshness(key);
     let ask = ask_with_stamp(ask, &listed, probed.as_deref());
     // The server has moved on since the baseline the paint plan was built from,
@@ -716,6 +720,11 @@ async fn replay_held(
     if merge {
         host.quiet_replay(key);
     }
+    // Keep the exact baseline used for this suppression. A session/list or
+    // probe can update the host baseline while the load is in flight; the
+    // post-load check must compare against THIS load's baseline, not a newer
+    // value that would make a stale cache look current again.
+    let suppression_baseline = if suppress { host.freshness(key) } else { String::new() };
     // Verification may have changed the paint decision. Publish the final
     // gates before any replay chunk can arrive on the wire.
     endpoint.set_replay_gates(suppress, merge);
@@ -759,6 +768,50 @@ async fn replay_held(
             // hold and ends the replay, so the chat can be reloaded again.
             Err(error) => return Err(error),
         };
+        // A suppression can only discard rows if the server was unchanged for
+        // the whole load. Check once more after the reply: a write from another
+        // ACP connection can land between the pre-load probe and this response.
+        // The retry is a bounded merge (or a full load only when freshness
+        // cannot be proved), never an unconditional full-history reload.
+        if suppress && goose && !host.turn_in_flight(key) {
+            let probed = probe_freshness(endpoint, key).await;
+            let post = ask_with_stamp(
+                ReplayAsk::bind_only(),
+                &suppression_baseline,
+                probed.as_deref(),
+            );
+            if !post.suppress {
+                host.note(format!(
+                    "open {key}: suppressed load moved during verification; retrying with tail={}",
+                    post.tail
+                ));
+                if merge {
+                    let _ = store.end_merge();
+                }
+                suppress = post.suppress;
+                merge = post.merge;
+                asked = if post.tail == 0 || post.suppress || post.merge {
+                    post.tail
+                } else {
+                    post.tail.max(store.len() + OPEN_TAIL)
+                };
+                tail = if asked == 0 { None } else { Some(asked) };
+                // A mode change must replace any client-side shelf as well as
+                // the core store. Otherwise an identical cached paint can be
+                // suppressed while the phone keeps showing its older rows.
+                store.mark_unpainted();
+                if merge {
+                    store.replace_rich_for_merge(store.rich_transcript());
+                } else {
+                    store.clear();
+                }
+                guard.merge = merge;
+                painted_to_origin = false;
+                endpoint.set_replay_gates(suppress, merge);
+                host.restart_replay(key, suppress);
+                continue;
+            }
+        }
         let rows = host.replay_row_count(key);
         let requested = tail.unwrap_or(0);
         let has_backlog_metadata = reply
