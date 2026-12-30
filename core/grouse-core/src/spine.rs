@@ -82,8 +82,8 @@ pub use responders::{
 pub(crate) use responders::{
     cancel_permissions_for_session, dispatch_custom_notification, elicitation_answer,
     elicitation_session_id, install_alert_hook, park_server_request_on,
-    register_permission_answer_for, request_id_from_params, respond_permission,
-    unregister_permission_answer,
+    register_fallback_server_request_listener, register_permission_answer_for,
+    request_id_from_params, respond_permission, unregister_permission_answer,
     unregister_permission_answer_owned, ParkedPermission, PermissionAnswer, PermissionReject,
 };
 #[allow(unused_imports)]
