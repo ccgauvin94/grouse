@@ -3,6 +3,11 @@
 - **Status:** Proposed
 - **Date:** 2026-12-28
 - **Architecture reference:** [Portable ACP client ADR](ACP-AGNOSTIC-CLIENT.md)
+- **L0 status (2026-12-29):** Implemented, reviewed, and validated; later layers remain planned
+
+## Design and implementation status
+
+The guiding principles, layer boundaries, and architecture reference are recorded design decisions. L0 is implemented and validated; this does not imply completion of Layers 1–6. The final L0 review found no remaining correctness blockers. Validation evidence below applies to the final L0 diff; CI results are tracked separately on its pull request.
 
 ## Guiding principles
 
@@ -30,8 +35,23 @@ Complete the architecture in [the ACP ADR](ACP-AGNOSTIC-CLIENT.md):
 - Add a non-Goose ACP fake server and two-client synchronization tests.
 - Keep client caches explicitly paint-only and marked with freshness/`cached` state.
 
-**Exit criteria:** basic ACP chat works against Goose and a non-Goose server; Grouse-only surfaces
-are hidden or disabled cleanly when capabilities are absent.
+**L0 exit evidence — completed against the final diff on 2026-12-29:**
+
+- [x] Final L0 diff review completed; no remaining correctness blockers.
+- [x] Standard ACP remains the base path, with Goose enrichment and grouse-tools gated by verified capabilities. Plain-ACP tests cover lookalike Goose metadata, unavailable capabilities, and degradation.
+- [x] Passing scripted-server coverage includes initialization capabilities, standard-only RPC/metadata behavior, turn-end and late chunks, replay/full-load fallback and rollback, cache freshness/`cached` state, and two-client synchronization.
+- [x] A real non-Goose ACP server built with the official Rust `agent-client-protocol` SDK passed chat, permission-response, and cancellation smoke tests. The temporary smoke server and its files were removed after recording the result.
+- [x] Two-client integration evidence includes both scripted plain-ACP servers and an explicit successful run of the opt-in live-Goose test, with exact user-marker rows checked for duplicates.
+- [x] Android and desktop degradation behavior checked: cached rows are identified, unknown message counts are not rendered as `-1`, and desktop capabilities refresh on disconnect/error.
+
+**Validation record**
+
+- Rust: 508 unit tests, 47 spine tests, 19 plain-ACP tests, and 2 two-core tests passed; Clippy passed with `-D warnings`; the parity ratchet passed.
+- grouse-tools: 45 tests passed.
+- Live Goose: `real_goose_two_clients_observe_a_server_owned_write` passed against a real server on the final core.
+- Non-Goose: real SDK-server chat, permission, and cancellation smoke tests passed; the temporary smoke server and files were removed afterward.
+- Desktop: all 10 CTest tests passed with `QT_QPA_PLATFORM=offscreen`; QML lint completed with only pre-existing warnings.
+- Android: release APK `versionCode 336` built and release-signature-verified, and was shared for installation. The earlier `versionCode 335` build was installed successfully by the user.
 
 ## Layer 1 — Fully functional Goose/oi-kit ACP client
 
