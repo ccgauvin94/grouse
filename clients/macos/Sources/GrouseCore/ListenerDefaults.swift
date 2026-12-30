@@ -32,6 +32,8 @@ public extension CoreListener {
     func onSpeak(text: String) {}
     func onConfig(options: [ConfigOption]) {}
     func onPermissionRequest(request: PermissionRequest) {}
+    func onElicitationRequest(request: ElicitationRequest) {}
+    func onSessionDeleted(sessionId: String) {}
     func onSessionTouched(sessionId: String, title: String, updatedAt: String) {}
     func onProjects(projects: [ProjectSummary]) {}
     func onRoamPeerStatus(label: String, status: String) {}

@@ -218,18 +218,7 @@ impl RoamPeer {
                 )
             }),
             permission: std::sync::Arc::new(move |req, responder| {
-                // Register the OWNER by tool_call_id before parking the responder,
-                // so Core::respond_permission can answer a main-wire prompt while
-                // this peer owns the screen (and this one while a main chat does).
-                let tool_call_id = crate::session::permission_request(&req).tool_call_id;
-                let peer = permission_peer.clone();
-                peer.on_permission_request(req, responder);
-                let owner_id = peer.host.owner_id();
-                crate::spine::register_permission_answer(
-                    tool_call_id,
-                    std::sync::Arc::new(move |id, outcome| peer.respond_permission(id, outcome)),
-                    owner_id,
-                );
+                permission_peer.on_permission_request(req, responder);
             }),
             request: std::sync::Arc::new(move |method, params, responder| {
                 request_peer.on_server_request(method, params, responder)

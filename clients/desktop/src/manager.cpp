@@ -985,7 +985,7 @@ QVariantMap Manager::endpointCapabilities() const
 {
     return m_chat.endpointCapabilities().toVariantMap();
 }
-QJsonObject Manager::capabilitiesForSession(const QString &sessionId) const
+QVariantMap Manager::capabilitiesForSession(const QString &sessionId) const
 {
     if (!m_bridge || !m_bridge->isAvailable())
         return {};
@@ -997,7 +997,7 @@ QJsonObject Manager::capabilitiesForSession(const QString &sessionId) const
     if (!raw)
         return {};
     const QJsonDocument doc = QJsonDocument::fromJson(m_bridge->takeString(raw).toUtf8());
-    return doc.isObject() ? doc.object() : QJsonObject();
+    return doc.isObject() ? doc.object().toVariantMap() : QVariantMap();
 }
 bool Manager::gooseSupportedForSession(const QString &sessionId) const
 {
@@ -1685,22 +1685,26 @@ void Manager::deleteSession(const QString &sessionId)
         return;
     const QByteArray sid = sessionId.toUtf8();
     m_bridge->api().grouse_delete_session(m_bridge->handle(), sid.constData());
-    if (sessionId == m_currentSessionId) {
-        resetContextUsage();
-        m_currentSessionId.clear();
-        m_currentSessionTitle.clear();
-        m_messageModel->clear();
-        m_tools.clear();
-        m_currentIndex = -1;
-        m_landing = true;
-        emit landingChanged();
-        emit messagesChanged();
-        emit currentSessionChanged();
-        m_chat.refreshEndpointCapabilities();
-        emit endpointCapabilitiesChanged();
+}
+
+void Manager::coreOnSessionDeleted(const QString &sessionId)
+{
+    if (sessionId != m_currentSessionId)
+        return;
+    resetContextUsage();
+    m_currentSessionId.clear();
+    m_currentSessionTitle.clear();
+    m_messageModel->clear();
+    m_tools.clear();
+    m_currentIndex = -1;
+    m_landing = true;
+    emit landingChanged();
+    emit messagesChanged();
+    emit currentSessionChanged();
+    m_chat.refreshEndpointCapabilities();
+    emit endpointCapabilitiesChanged();
     emit pinnedAppsChanged();
-        emit toolsChanged();
-    }
+    emit toolsChanged();
 }
 
 // ---- skills ----------------------------------------------------------------
@@ -2956,7 +2960,8 @@ void Manager::coreOnRecipeParams(const QString &owner, const QString &requestId,
 }
 
 void Manager::coreOnElicitation(const QString &owner, const QString &requestId,
-                                const QString &schema, const QString &sessionId)
+                                const QString &schema, const QString &sessionId,
+                                bool portable)
 {
     // elicitation/create, form mode: a tool wants structured input mid-turn.
     // Same shape as Android's ElicitationSheet — booleans, choices, typed text.
@@ -2999,6 +3004,7 @@ void Manager::coreOnElicitation(const QString &owner, const QString &requestId,
     form["title"] = where.isEmpty() ? base : QStringLiteral("%1 — %2").arg(base, where);
     form["message"] = o.value("description").toString();
     form["recipeParams"] = false;
+    form["portable"] = portable;
     form["owner"] = where;
     // The chat the form belongs to (display id, empty for a server that did not
     // scope it) — routing uses this, not the label string above.
@@ -3008,6 +3014,18 @@ void Manager::coreOnElicitation(const QString &owner, const QString &requestId,
     form["wireRequestId"] = requestId;
     form["fields"] = fields;
     queueForm(form);
+}
+
+void Manager::coreOnCoreElicitationRequest(const QString &json)
+{
+    const QJsonObject request = parseObj(json);
+    const QJsonObject owner = request.value("owner").toObject();
+    const QString label = owner.value("label").toString();
+    const QString kind = owner.value("kind").toString();
+    coreOnElicitation(label.isEmpty() ? kind : label,
+                      request.value("requestId").toString(),
+                      request.value("schema").toString(),
+                      request.value("sessionId").toString(), true);
 }
 
 void Manager::notifyFormQueue()
@@ -3103,8 +3121,13 @@ void Manager::answerFormFor(const QString &requestId, const QVariantMap &values,
     const QString act = accepted ? QStringLiteral("accept")
         : action == QLatin1String("cancel") ? QStringLiteral("cancel")
                                             : QStringLiteral("decline");
-    CoreApi::respondElicitationIntent(m_bridge->api().grouse_unstable_respond_elicitation,
-                             m_bridge->handle(), rid, act.toUtf8(), js);
+    if (form.value("portable").toBool()) {
+        CoreApi::respondElicitationIntent(m_bridge->api().grouse_respond_elicitation,
+                                 m_bridge->handle(), rid, act.toUtf8(), js);
+    } else {
+        CoreApi::respondElicitationIntent(m_bridge->api().grouse_unstable_respond_elicitation,
+                                 m_bridge->handle(), rid, act.toUtf8(), js);
+    }
 }
 
 void Manager::coreOnCompactionStatus(const QString &message)

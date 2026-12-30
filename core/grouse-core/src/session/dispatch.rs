@@ -44,10 +44,10 @@ pub(crate) trait DispatchHost: Send + Sync {
     /// connection knows the reply it was waiting for can no longer arrive.
     fn turn_lost(&self, key: &str);
     /// A config snapshot (only while `key` is displayed).
-    fn config(&self, key: &str, options: Vec<ConfigOption>);
+    fn config(&self, key: &str, options: Vec<ConfigOption>, full: bool);
     fn usage(&self, key: &str, used: i64, size: i64, cost: f64, currency: String);
     fn commands(&self, key: &str, commands: Vec<crate::SlashCommand>);
-    /// A permission prompt (only while `key` is displayed).
+    /// A permission prompt, including one for a background session.
     fn permission(&self, key: &str, request: PermissionRequest);
     /// Claim the open/verification window before painting or awaiting a probe.
     /// The token is released only by the matching owner.
@@ -281,9 +281,9 @@ impl DispatchHost for PrefixHost {
             host.turn_lost(key);
         }
     }
-    fn config(&self, key: &str, options: Vec<ConfigOption>) {
+    fn config(&self, key: &str, options: Vec<ConfigOption>, full: bool) {
         if let Some(host) = self.host() {
-            host.config(key, options);
+            host.config(key, options, full);
         }
     }
     fn usage(&self, key: &str, used: i64, size: i64, cost: f64, currency: String) {
@@ -774,7 +774,7 @@ pub(crate) fn dispatch(
                     choices: Vec::new(),
                 })
                 .collect();
-            host.config(&key, options);
+            host.config(&key, options, false);
         }
         SessionUpdate::AvailableCommandsUpdate(commands) => {
             // The full record, not just the name: recipe slash commands (and

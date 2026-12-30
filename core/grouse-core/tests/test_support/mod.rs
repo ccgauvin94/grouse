@@ -21,8 +21,8 @@ use async_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 use async_tungstenite::tungstenite::Message as WsMessage;
 use futures::stream::StreamExt;
 use grouse_core::{
-    ConfigOption, ConnectionStatus, Core, CoreListener, GrouseUnstable, GrouseUnstableListener,
-    PermissionRequest, ProjectSummary, SessionSummary, SlashCommand, TranscriptOp,
+    ConfigOption, ConnectionStatus, Core, CoreListener, ElicitationRequest, GrouseUnstable,
+    GrouseUnstableListener, PermissionRequest, ProjectSummary, SessionSummary, SlashCommand, TranscriptOp,
 };
 pub(crate) use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -42,6 +42,7 @@ pub(crate) enum Ev {
     Speak(String),
     Config(Vec<ConfigOption>),
     Permission(PermissionRequest),
+    Elicitation(ElicitationRequest),
     Touched(String, String, String),
     Projects(Vec<ProjectSummary>),
     RoamPeerStatus(String, String),
@@ -103,6 +104,10 @@ impl CoreListener for RecordingListener {
     fn on_permission_request(&self, request: PermissionRequest) {
         let _ = self.tx.send(Ev::Permission(request));
     }
+    fn on_elicitation_request(&self, request: ElicitationRequest) {
+        let _ = self.tx.send(Ev::Elicitation(request));
+    }
+    fn on_session_deleted(&self, _: String) {}
     fn on_session_touched(&self, session_id: String, title: String, updated_at: String) {
         let _ = self.tx.send(Ev::Touched(session_id, title, updated_at));
     }
@@ -489,6 +494,8 @@ pub(crate) struct FakeServer {
     /// session) instead of replaying. Drives the "an open failure must report,
     /// never silently become a new session" coverage (grouse#19).
     pub(crate) fail_load: Arc<std::sync::atomic::AtomicBool>,
+    /// Reject session/delete while leaving the rest of the endpoint usable.
+    pub(crate) fail_delete: Arc<std::sync::atomic::AtomicBool>,
     /// Answer a load successfully without replaying any content rows. Used to
     /// prove an ambiguous empty replay cannot certify stale paint.
     pub(crate) empty_load: Arc<std::sync::atomic::AtomicBool>,
@@ -568,6 +575,7 @@ impl FakeServer {
             tool_turn: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             last_prompt: Arc::new(Mutex::new(String::new())),
             fail_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail_delete: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             empty_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             gate_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             gate_load_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -644,6 +652,12 @@ impl FakeServer {
     }
 
     #[allow(dead_code)] // used by the plain_acp integration target
+    pub(crate) fn set_fail_delete(&self, enabled: bool) {
+        self.fail_delete
+            .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[allow(dead_code)] // used by the plain_acp integration target
     pub(crate) fn set_goose_probe_fail(&self, enabled: bool) {
         self.goose_probe_fail
             .store(enabled, std::sync::atomic::Ordering::SeqCst);
@@ -713,6 +727,7 @@ pub(crate) fn check_request(
         "session/load" => &["sessionId", "cwd", "mcpServers"],
         "session/prompt" => &["sessionId", "prompt"],
         "session/cancel" => &["sessionId"],
+        "session/delete" => &["sessionId"],
         "$/cancel_request" => &["requestId"],
         "session/set_config_option" => &["sessionId", "configId", "value"],
         "session/set_mode" => &["sessionId", "modeId"],
@@ -1118,7 +1133,10 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     let mut reply = json!({
                         "sessionId": session,
                         "configOptions": [
-                            { "id": "provider", "name": "Provider", "currentValue": "openai" }
+                            { "id": "provider", "name": "Provider", "currentValue": "openai" },
+                            { "id": "model", "name": "Model", "currentValue": "m-a",
+                              "options": [ { "value": "m-a", "name": "A" },
+                                           { "value": "m-b", "name": "B" } ] }
                         ]
                     });
                     if skip > 0 && !plain_acp {
@@ -1185,7 +1203,10 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 json!({
                     "sessionId": session,
                     "configOptions": [
-                        { "id": "provider", "name": "Provider", "currentValue": "openai" }
+                        { "id": "provider", "name": "Provider", "currentValue": "openai" },
+                            { "id": "model", "name": "Model", "currentValue": "m-a",
+                              "options": [ { "value": "m-a", "name": "A" },
+                                           { "value": "m-b", "name": "B" } ] }
                     ]
                 })
                 }
@@ -1369,6 +1390,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
             "session/set_mode" => json!({
                 "modeId": params.get("modeId").cloned().unwrap_or(Value::Null)
             }),
+            "session/delete" => json!({}),
             "_goose/unstable/session/conversation/truncate" => json!({}),
             // Goose's ConfigReadAllResponse: a HashMap of NON-SECRET values. Key
             // order is deliberately not the wire's — the shim must sort before
@@ -1404,8 +1426,10 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 continue;
             }
         };
-        let reply = if server.fail_load.load(std::sync::atomic::Ordering::SeqCst)
-            && method == "session/load"
+        let reply = if (server.fail_load.load(std::sync::atomic::Ordering::SeqCst)
+            && method == "session/load")
+            || (server.fail_delete.load(std::sync::atomic::Ordering::SeqCst)
+                && method == "session/delete")
         {
             // A stale/archived session: goose answers session/load with an
             // error. The core must REPORT this, never substitute a session

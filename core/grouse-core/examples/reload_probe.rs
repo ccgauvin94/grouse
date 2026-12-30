@@ -34,6 +34,8 @@ impl CoreListener for L {
     }
     fn on_item(&self, _op: grouse_core::TranscriptOp) {}
     fn on_sessions(&self, _s: Vec<grouse_core::SessionSummary>) {}
+    fn on_elicitation_request(&self, _: grouse_core::ElicitationRequest) {}
+    fn on_session_deleted(&self, _: String) {}
     fn on_session_touched(&self, _i: String, _t: String, _u: String) {}
     fn on_usage(&self, _u: i64, _s: i64, _c: f64, _cur: String) {}
     fn on_run_ended(&self, _s: String, _r: String) {}

@@ -458,6 +458,8 @@ sealed interface AcpEvent {
         val requestKey: String, val message: String, val title: String,
         val fields: List<ElicitField>,
         val recipeParams: Boolean = false,
+        /** True for the portable Core elicitation API; unstable Goose forms use the legacy path. */
+        val portable: Boolean = false,
     ) : AcpEvent
 }
 

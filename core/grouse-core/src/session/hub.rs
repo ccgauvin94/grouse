@@ -255,6 +255,8 @@ impl crate::CoreListener for NullListener {
     fn on_speak(&self, _: String) {}
     fn on_config(&self, _: Vec<crate::ConfigOption>) {}
     fn on_permission_request(&self, _: crate::PermissionRequest) {}
+    fn on_elicitation_request(&self, _: crate::ElicitationRequest) {}
+    fn on_session_deleted(&self, _: String) {}
     fn on_session_touched(&self, _: String, _: String, _: String) {}
     fn on_projects(&self, _: Vec<crate::ProjectSummary>) {}
     fn on_roam_peer_status(&self, _: String, _: String) {}
@@ -374,6 +376,12 @@ impl crate::CoreListener for SessionGate {
     }
     fn on_permission_request(&self, request: crate::PermissionRequest) {
         self.inner.on_permission_request(request);
+    }
+    fn on_elicitation_request(&self, request: crate::ElicitationRequest) {
+        self.inner.on_elicitation_request(request);
+    }
+    fn on_session_deleted(&self, session_id: String) {
+        self.inner.on_session_deleted(session_id);
     }
     fn on_session_touched(&self, session_id: String, title: String, updated_at: String) {
         self.inner.on_session_touched(session_id, title, updated_at);

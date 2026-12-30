@@ -1159,24 +1159,7 @@ impl GrouseUnstable {
     /// ACP session scope as a top-level `sessionId` (raw on both wires), so a roam
     /// peer's id needs this client's `roam:<label>:` namespace prefix to be openable.
     fn elicitation_session_id(owner: &SessionOwner, params: &Value) -> String {
-        let raw = params
-            .get("sessionId")
-            .or_else(|| params.get("session_id"))
-            .or_else(|| params.get("session"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim();
-        if raw.is_empty() {
-            return String::new();
-        }
-        if raw.starts_with("roam:") {
-            return raw.to_string();
-        }
-        if owner.kind == "roam" && !owner.label.is_empty() {
-            format!("roam:{}:{}", owner.label, raw)
-        } else {
-            raw.to_string()
-        }
+        spine::elicitation_session_id(owner, params)
     }
 
     /// Fan out a server→client request to the listener: recipe-params and
@@ -1290,13 +1273,7 @@ impl GrouseUnstable {
     /// `{action: <action>}` plus `content` when the UI passed one (decline/cancel carry
     /// neither, matching the Android shapes).
     fn elicitation_answer(action: &str, content: &str) -> Value {
-        let mut result = json!({"action": action});
-        if !content.trim().is_empty() {
-            if let Ok(content) = serde_json::from_str::<Value>(content) {
-                result["content"] = content;
-            }
-        }
-        result
+        spine::elicitation_answer(action, content)
     }
 }
 

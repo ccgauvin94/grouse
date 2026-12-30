@@ -832,6 +832,109 @@ fn plain_acp_standard_permission_request_can_be_answered() {
 }
 
 #[test]
+fn plain_acp_permission_then_cancel_answers_the_parked_request() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "plain Ready",
+    );
+
+    server.push_notification(json!({
+        "jsonrpc": "2.0",
+        "id": "perm-cancel-1",
+        "method": "session/request_permission",
+        "params": {
+            "sessionId": "sess-e2e",
+            "toolCall": {
+                "toolCallId": "tc-cancel-perm",
+                "title": "Run command",
+                "rawInput": {"command": "echo hi"}
+            },
+            "options": [
+                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}
+            ]
+        }
+    }));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Permission(_)), "permission before cancel");
+
+    core.cancel();
+    let response = wait_for_response(&server, "perm-cancel-1");
+    assert_eq!(
+        response.pointer("/result/outcome/outcome").and_then(Value::as_str),
+        Some("cancelled")
+    );
+    let cancels = wait_for_frames(&server, "session/cancel", 1, "plain cancellation");
+    assert_eq!(
+        cancels[0].pointer("/params/sessionId").and_then(Value::as_str),
+        Some("sess-e2e")
+    );
+    core.disconnect();
+}
+
+#[test]
+fn plain_acp_permission_uses_its_request_session_not_the_bound_session() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "plain Ready",
+    );
+
+    // The bound chat is sess-e2e.  This request belongs to a background chat;
+    // attributing it to the bound chat would put the approval on the wrong row.
+    server.push_notification(json!({
+        "jsonrpc": "2.0",
+        "id": "perm-background-1",
+        "method": "session/request_permission",
+        "params": {
+            "sessionId": "sess-background",
+            "toolCall": {
+                "toolCallId": "tc-background-perm",
+                "title": "Run background command",
+                "rawInput": {"command": "echo background"}
+            },
+            "options": [
+                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}
+            ]
+        }
+    }));
+    let ev = wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Permission(_)),
+        "background permission",
+    );
+    let Ev::Permission(request) = ev else {
+        unreachable!()
+    };
+    assert_eq!(request.session_id, "sess-background");
+    assert_eq!(request.owner, "main");
+
+    core.respond_permission(
+        "tc-background-perm".to_string(),
+        PermissionOutcome::Cancelled,
+    );
+    let response = wait_for_response(&server, "perm-background-1");
+    assert_eq!(
+        response.pointer("/result/outcome/outcome").and_then(Value::as_str),
+        Some("cancelled")
+    );
+    core.disconnect();
+}
+
+#[test]
 fn plain_acp_standard_cancel_notification() {
     let h = spine_harness();
     let (server, port) = h.server();
@@ -1107,6 +1210,41 @@ fn plain_acp_does_not_render_goose_lookalike_tool_metadata() {
     };
     assert_ne!(item.kind, ItemKind::McpApp);
     assert_eq!(item.app_key, "");
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}
+
+
+#[test]
+fn plain_acp_core_elicitation_can_be_answered_without_unstable_shim() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "plain Ready");
+
+    server.push_notification(json!({
+        "jsonrpc": "2.0",
+        "id": "elicit-plain-1",
+        "method": "elicitation/create",
+        "params": {
+            "sessionId": "sess-e2e",
+            "requestedSchema": {"type": "object", "properties": {"answer": {"type": "string"}}}
+        }
+    }));
+    let ev = wait_for(&ev_rx, |ev| matches!(ev, Ev::Elicitation(_)), "plain elicitation");
+    let Ev::Elicitation(request) = ev else { unreachable!() };
+    assert!(request.request_id.starts_with("main:elicit:"));
+    assert_eq!(request.session_id, "sess-e2e");
+    assert_eq!(request.owner.kind, "main");
+    assert!(request.schema.contains("answer"));
+
+    core.respond_elicitation(request.request_id, "accept".into(), r#"{"answer":"yes"}"#.into());
+    let response = wait_for_response(&server, "elicit-plain-1");
+    assert_eq!(response.pointer("/result/action").and_then(Value::as_str), Some("accept"));
+    assert_eq!(response.pointer("/result/content/answer").and_then(Value::as_str), Some("yes"));
     assert_no_goose_calls(&server);
     core.disconnect();
 }

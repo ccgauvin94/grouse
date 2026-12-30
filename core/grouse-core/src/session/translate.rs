@@ -447,7 +447,7 @@ fn compact_json(value: &Value) -> String {
 /// Parse a reply's `configOptions`. Selectable values arrive under `options`
 /// (never `choices`); preserving them across partial updates is the caller's
 /// merge job.
-pub(crate) fn parse_config_options(result: &Value) -> Vec<ConfigOption> {
+pub(crate) fn parse_config_options_present(result: &Value) -> Option<Vec<ConfigOption>> {
     result
         .get("configOptions")
         .and_then(Value::as_array)
@@ -497,7 +497,10 @@ pub(crate) fn parse_config_options(result: &Value) -> Vec<ConfigOption> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
+}
+
+pub(crate) fn parse_config_options(result: &Value) -> Vec<ConfigOption> {
+    parse_config_options_present(result).unwrap_or_default()
 }
 
 /// The goose project that holds the assistant's OWN conversations — one chat per

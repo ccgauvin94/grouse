@@ -82,6 +82,10 @@ configure_file(qml/tst_slidingicontoggle.qml.in
 set(PANEL_UI_URL "file://${CMAKE_CURRENT_SOURCE_DIR}/../ui")
 configure_file(qml/tst_chatpanel.qml.in
     ${CMAKE_CURRENT_BINARY_DIR}/qml/tst_chatpanel.qml @ONLY)
+# Session capability policy: per-target Main/Roam queries and legacy fallback.
+set(SESSION_CAPABILITIES_UI_URL "file://${CMAKE_CURRENT_SOURCE_DIR}/../ui")
+configure_file(qml/tst_sessioncapabilities.qml.in
+    ${CMAKE_CURRENT_BINARY_DIR}/qml/tst_sessioncapabilities.qml @ONLY)
 # Plain QML tests pass through unchanged (no placeholders).
 configure_file(qml/tst_combobox.qml
     ${CMAKE_CURRENT_BINARY_DIR}/qml/tst_combobox.qml COPYONLY)

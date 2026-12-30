@@ -473,7 +473,7 @@ impl RoamPeer {
                 store.repaint_window();
                 let config = self.host.session_config(&key);
                 if !config.is_empty() {
-                    self.host.config(&key, config);
+                    self.host.config(&key, config, false);
                 }
                 self.report_session_opened(&key);
             }
@@ -645,12 +645,10 @@ impl RoamPeer {
     /// where a peer's model picker gets its choices. A reply without
     /// `configOptions` yields an empty vec — the app tolerates that.
     pub(crate) fn emit_config(&self, reply: &Value, key: &str) {
-        let options = crate::session::parse_config_options(reply);
-        // Through the CORE's merge (the host), never straight to the UI: a
-        // partial update keeps each option's choices, and the host gates it on
-        // this session being the displayed one.
-        if !options.is_empty() {
-            self.host.config(key, options);
+        if let Some(options) = crate::session::parse_config_options_present(reply) {
+            // session/new|load is authoritative, including an explicit empty
+            // list. The host still gates painting on this session being shown.
+            self.host.config(key, options, true);
         }
     }
 

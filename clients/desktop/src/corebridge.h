@@ -265,6 +265,8 @@ public:
                                                       const char *action, const char *values_json);
         void (*grouse_unstable_respond_elicitation)(void *h, const char *request_id,
                                                     const char *action, const char *content_json);
+        void (*grouse_respond_elicitation)(void *h, const char *request_id,
+                                           const char *action, const char *content_json);
         /// What fills this session's context window if it were prompted right now; the
         /// answer rides `on_context_report` as raw JSON (ABI 13). Deliberately SILENT on a
         /// server older than goose 1.58 — that is a missing capability, not a fault.
@@ -442,5 +444,9 @@ struct GrouseCoreListener {
     // desktop — only Android holds a process for a review, so the slot exists
     // to keep the table's LAYOUT ABI-locked. Appended at the END; ABI 33.
     void (*on_hidden_work)(void *, const char *, int);
+    // ABI 40: portable Core elicitation, serialized as ElicitationRequest JSON.
+    void (*on_core_elicitation_request)(void *, const char *);
+    // ABI 41: successful server-side session deletion.
+    void (*on_core_session_deleted)(void *, const char *);
 };
 }

@@ -681,48 +681,54 @@ internal interface UniffiCallbackInterfaceCoreListenerMethod9 : com.sun.jna.Call
     fun callback(`uniffiHandle`: Long,`request`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceCoreListenerMethod10 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`updatedAt`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`request`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceCoreListenerMethod11 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`projects`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceCoreListenerMethod12 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`status`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceCoreListenerMethod13 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessions`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceCoreListenerMethod14 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceCoreListenerMethod15 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`runId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceCoreListenerMethod16 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`commands`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceCoreListenerMethod17 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceCoreListenerMethod18 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-internal interface UniffiCallbackInterfaceCoreListenerMethod19 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`tasks`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+internal interface UniffiCallbackInterfaceCoreListenerMethod12 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`updatedAt`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-internal interface UniffiCallbackInterfaceCoreListenerMethod20 : com.sun.jna.Callback {
+internal interface UniffiCallbackInterfaceCoreListenerMethod13 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`projects`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod14 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`status`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod15 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessions`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod16 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceCoreListenerMethod17 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`runId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod18 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`commands`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod19 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod20 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceCoreListenerMethod21 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`loaded`: Long,`total`: Long,`done`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`tasks`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceCoreListenerMethod22 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceCoreListenerMethod23 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`loaded`: Long,`total`: Long,`done`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceCoreListenerMethod24 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod25 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod26 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`count`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceGrouseUnstableListenerMethod0 : com.sun.jna.Callback {
@@ -812,7 +818,7 @@ internal interface UniffiCallbackInterfaceFileSourceMethod2 : com.sun.jna.Callba
 internal interface UniffiCallbackInterfaceFileSourceMethod3 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`offset`: Long,`len`: Int,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onStatus", "onSessions", "onItem", "onUsage", "onRunEnded", "onThreadTimeline", "onSensitivity", "onSpeak", "onConfig", "onPermissionRequest", "onSessionTouched", "onProjects", "onRoamPeerStatus", "onRoamSessions", "onPeerNewSession", "onActiveRun", "onCommands", "onSessionOpenFailed", "onSessionOpened", "onTasks", "onThreadReady", "onReplayProgress", "onFile", "onAdvisorReport", "onHiddenWork")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onStatus", "onSessions", "onItem", "onUsage", "onRunEnded", "onThreadTimeline", "onSensitivity", "onSpeak", "onConfig", "onPermissionRequest", "onElicitationRequest", "onSessionDeleted", "onSessionTouched", "onProjects", "onRoamPeerStatus", "onRoamSessions", "onPeerNewSession", "onActiveRun", "onCommands", "onSessionOpenFailed", "onSessionOpened", "onTasks", "onThreadReady", "onReplayProgress", "onFile", "onAdvisorReport", "onHiddenWork")
 internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -826,21 +832,23 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `onSpeak`: UniffiCallbackInterfaceCoreListenerMethod7? = null,
     @JvmField internal var `onConfig`: UniffiCallbackInterfaceCoreListenerMethod8? = null,
     @JvmField internal var `onPermissionRequest`: UniffiCallbackInterfaceCoreListenerMethod9? = null,
-    @JvmField internal var `onSessionTouched`: UniffiCallbackInterfaceCoreListenerMethod10? = null,
-    @JvmField internal var `onProjects`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
-    @JvmField internal var `onRoamPeerStatus`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
-    @JvmField internal var `onRoamSessions`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
-    @JvmField internal var `onPeerNewSession`: UniffiCallbackInterfaceCoreListenerMethod14? = null,
-    @JvmField internal var `onActiveRun`: UniffiCallbackInterfaceCoreListenerMethod15? = null,
-    @JvmField internal var `onCommands`: UniffiCallbackInterfaceCoreListenerMethod16? = null,
-    @JvmField internal var `onSessionOpenFailed`: UniffiCallbackInterfaceCoreListenerMethod17? = null,
-    @JvmField internal var `onSessionOpened`: UniffiCallbackInterfaceCoreListenerMethod18? = null,
-    @JvmField internal var `onTasks`: UniffiCallbackInterfaceCoreListenerMethod19? = null,
-    @JvmField internal var `onThreadReady`: UniffiCallbackInterfaceCoreListenerMethod20? = null,
-    @JvmField internal var `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod21? = null,
-    @JvmField internal var `onFile`: UniffiCallbackInterfaceCoreListenerMethod22? = null,
-    @JvmField internal var `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod23? = null,
-    @JvmField internal var `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod24? = null,
+    @JvmField internal var `onElicitationRequest`: UniffiCallbackInterfaceCoreListenerMethod10? = null,
+    @JvmField internal var `onSessionDeleted`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
+    @JvmField internal var `onSessionTouched`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
+    @JvmField internal var `onProjects`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
+    @JvmField internal var `onRoamPeerStatus`: UniffiCallbackInterfaceCoreListenerMethod14? = null,
+    @JvmField internal var `onRoamSessions`: UniffiCallbackInterfaceCoreListenerMethod15? = null,
+    @JvmField internal var `onPeerNewSession`: UniffiCallbackInterfaceCoreListenerMethod16? = null,
+    @JvmField internal var `onActiveRun`: UniffiCallbackInterfaceCoreListenerMethod17? = null,
+    @JvmField internal var `onCommands`: UniffiCallbackInterfaceCoreListenerMethod18? = null,
+    @JvmField internal var `onSessionOpenFailed`: UniffiCallbackInterfaceCoreListenerMethod19? = null,
+    @JvmField internal var `onSessionOpened`: UniffiCallbackInterfaceCoreListenerMethod20? = null,
+    @JvmField internal var `onTasks`: UniffiCallbackInterfaceCoreListenerMethod21? = null,
+    @JvmField internal var `onThreadReady`: UniffiCallbackInterfaceCoreListenerMethod22? = null,
+    @JvmField internal var `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod23? = null,
+    @JvmField internal var `onFile`: UniffiCallbackInterfaceCoreListenerMethod24? = null,
+    @JvmField internal var `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod25? = null,
+    @JvmField internal var `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod26? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -855,22 +863,24 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onSpeak`: UniffiCallbackInterfaceCoreListenerMethod7? = null,
         `onConfig`: UniffiCallbackInterfaceCoreListenerMethod8? = null,
         `onPermissionRequest`: UniffiCallbackInterfaceCoreListenerMethod9? = null,
-        `onSessionTouched`: UniffiCallbackInterfaceCoreListenerMethod10? = null,
-        `onProjects`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
-        `onRoamPeerStatus`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
-        `onRoamSessions`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
-        `onPeerNewSession`: UniffiCallbackInterfaceCoreListenerMethod14? = null,
-        `onActiveRun`: UniffiCallbackInterfaceCoreListenerMethod15? = null,
-        `onCommands`: UniffiCallbackInterfaceCoreListenerMethod16? = null,
-        `onSessionOpenFailed`: UniffiCallbackInterfaceCoreListenerMethod17? = null,
-        `onSessionOpened`: UniffiCallbackInterfaceCoreListenerMethod18? = null,
-        `onTasks`: UniffiCallbackInterfaceCoreListenerMethod19? = null,
-        `onThreadReady`: UniffiCallbackInterfaceCoreListenerMethod20? = null,
-        `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod21? = null,
-        `onFile`: UniffiCallbackInterfaceCoreListenerMethod22? = null,
-        `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod23? = null,
-        `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod24? = null,
-    ): UniffiVTableCallbackInterfaceCoreListener(`uniffiFree`,`uniffiClone`,`onStatus`,`onSessions`,`onItem`,`onUsage`,`onRunEnded`,`onThreadTimeline`,`onSensitivity`,`onSpeak`,`onConfig`,`onPermissionRequest`,`onSessionTouched`,`onProjects`,`onRoamPeerStatus`,`onRoamSessions`,`onPeerNewSession`,`onActiveRun`,`onCommands`,`onSessionOpenFailed`,`onSessionOpened`,`onTasks`,`onThreadReady`,`onReplayProgress`,`onFile`,`onAdvisorReport`,`onHiddenWork`,), Structure.ByValue
+        `onElicitationRequest`: UniffiCallbackInterfaceCoreListenerMethod10? = null,
+        `onSessionDeleted`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
+        `onSessionTouched`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
+        `onProjects`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
+        `onRoamPeerStatus`: UniffiCallbackInterfaceCoreListenerMethod14? = null,
+        `onRoamSessions`: UniffiCallbackInterfaceCoreListenerMethod15? = null,
+        `onPeerNewSession`: UniffiCallbackInterfaceCoreListenerMethod16? = null,
+        `onActiveRun`: UniffiCallbackInterfaceCoreListenerMethod17? = null,
+        `onCommands`: UniffiCallbackInterfaceCoreListenerMethod18? = null,
+        `onSessionOpenFailed`: UniffiCallbackInterfaceCoreListenerMethod19? = null,
+        `onSessionOpened`: UniffiCallbackInterfaceCoreListenerMethod20? = null,
+        `onTasks`: UniffiCallbackInterfaceCoreListenerMethod21? = null,
+        `onThreadReady`: UniffiCallbackInterfaceCoreListenerMethod22? = null,
+        `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod23? = null,
+        `onFile`: UniffiCallbackInterfaceCoreListenerMethod24? = null,
+        `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod25? = null,
+        `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod26? = null,
+    ): UniffiVTableCallbackInterfaceCoreListener(`uniffiFree`,`uniffiClone`,`onStatus`,`onSessions`,`onItem`,`onUsage`,`onRunEnded`,`onThreadTimeline`,`onSensitivity`,`onSpeak`,`onConfig`,`onPermissionRequest`,`onElicitationRequest`,`onSessionDeleted`,`onSessionTouched`,`onProjects`,`onRoamPeerStatus`,`onRoamSessions`,`onPeerNewSession`,`onActiveRun`,`onCommands`,`onSessionOpenFailed`,`onSessionOpened`,`onTasks`,`onThreadReady`,`onReplayProgress`,`onFile`,`onAdvisorReport`,`onHiddenWork`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCoreListener) {
         `uniffiFree` = other.`uniffiFree`
@@ -885,6 +895,8 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onSpeak` = other.`onSpeak`
         `onConfig` = other.`onConfig`
         `onPermissionRequest` = other.`onPermissionRequest`
+        `onElicitationRequest` = other.`onElicitationRequest`
+        `onSessionDeleted` = other.`onSessionDeleted`
         `onSessionTouched` = other.`onSessionTouched`
         `onProjects` = other.`onProjects`
         `onRoamPeerStatus` = other.`onRoamPeerStatus`
@@ -1099,6 +1111,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_fetch_file(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_finish_session_delete(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_flush_caches(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_grouse_tools_enabled(
@@ -1150,6 +1164,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_core_refresh_session(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_rename_session(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_respond_elicitation(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_respond_permission(
     ): Int
@@ -1379,6 +1395,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_corelistener_on_permission_request(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_corelistener_on_elicitation_request(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_corelistener_on_session_deleted(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_corelistener_on_session_touched(
     ): Int
     external fun uniffi_grouse_core_checksum_method_corelistener_on_projects(
@@ -1534,6 +1554,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_grouse_core_fn_method_core_fetch_file(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,`sha256`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_finish_session_delete(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_flush_caches(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_grouse_tools_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1585,6 +1607,8 @@ internal object UniffiLib {
     external fun uniffi_grouse_core_fn_method_core_refresh_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_rename_session(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
+    external fun uniffi_grouse_core_fn_method_core_respond_elicitation(`ptr`: Long,`requestId`: RustBuffer.ByValue,`action`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_respond_permission(`ptr`: Long,`toolCallId`: RustBuffer.ByValue,`outcome`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
@@ -1997,7 +2021,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_decision_answer() and 0xFFFF) != 60064) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_delete_session() and 0xFFFF) != 3698) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_delete_session() and 0xFFFF) != 6666) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_disconnect() and 0xFFFF) != 29396) {
@@ -2010,6 +2034,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_fetch_file() and 0xFFFF) != 39749) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_finish_session_delete() and 0xFFFF) != 53240) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_flush_caches() and 0xFFFF) != 885) {
@@ -2088,6 +2115,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_rename_session() and 0xFFFF) != 51923) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_respond_elicitation() and 0xFFFF) != 3791) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_respond_permission() and 0xFFFF) != 49597) {
@@ -2432,49 +2462,55 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_permission_request() and 0xFFFF) != 12299) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_session_touched() and 0xFFFF) != 15568) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_elicitation_request() and 0xFFFF) != 51415) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_projects() and 0xFFFF) != 34163) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_session_deleted() and 0xFFFF) != 9802) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_roam_peer_status() and 0xFFFF) != 45093) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_session_touched() and 0xFFFF) != 39335) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_roam_sessions() and 0xFFFF) != 1840) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_projects() and 0xFFFF) != 23935) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_peer_new_session() and 0xFFFF) != 62724) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_roam_peer_status() and 0xFFFF) != 59371) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_active_run() and 0xFFFF) != 4384) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_roam_sessions() and 0xFFFF) != 33953) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_commands() and 0xFFFF) != 35769) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_peer_new_session() and 0xFFFF) != 48466) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_session_open_failed() and 0xFFFF) != 43841) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_active_run() and 0xFFFF) != 6776) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_session_opened() and 0xFFFF) != 18349) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_commands() and 0xFFFF) != 37321) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_tasks() and 0xFFFF) != 5911) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_session_open_failed() and 0xFFFF) != 40338) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_thread_ready() and 0xFFFF) != 45433) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_session_opened() and 0xFFFF) != 32263) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_replay_progress() and 0xFFFF) != 52552) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_tasks() and 0xFFFF) != 55701) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_file() and 0xFFFF) != 515) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_thread_ready() and 0xFFFF) != 19163) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_advisor_report() and 0xFFFF) != 27852) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_replay_progress() and 0xFFFF) != 60946) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_hidden_work() and 0xFFFF) != 17254) {
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_file() and 0xFFFF) != 35972) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_advisor_report() and 0xFFFF) != 26224) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_corelistener_on_hidden_work() and 0xFFFF) != 57561) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstablelistener_on_export() and 0xFFFF) != 3482) {
@@ -3232,8 +3268,9 @@ public interface CoreInterface {
     fun `decisionAnswer`(`id`: kotlin.String, `option`: kotlin.String)
 
     /**
-     * Delete a session outright (irreversible); re-lists. If it was the open
-     * chat, the transcript view is dropped too.
+     * Delete a session outright (irreversible). Local transcript, cache and
+     * display state are cleared ONLY after the server accepts the delete; a
+     * rejection or missing capability leaves the visible chat intact.
      */
     fun `deleteSession`(`sessionId`: kotlin.String)
 
@@ -3277,6 +3314,8 @@ public interface CoreInterface {
      * arrive on `CoreListener::on_file`, keyed by the server-side `path`.
      */
     fun `fetchFile`(`sessionId`: kotlin.String, `path`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String, `sha256`: kotlin.String)
+
+    fun `finishSessionDelete`(`sessionId`: kotlin.String)
 
     /**
      * Persist every open transcript NOW: the main session's and each roam
@@ -3501,6 +3540,14 @@ public interface CoreInterface {
      * Rename a session; the reply re-lists sessions (desktop response table).
      */
     fun `renameSession`(`sessionId`: kotlin.String, `title`: kotlin.String)
+
+    /**
+     * Answer one standard ACP `elicitation/create` request. `action` is
+     * `accept`, `decline`, or `cancel`; `content` is a JSON object for an
+     * accepted form and may be empty for the other actions. The request id is
+     * scoped to this Core, so a stale id cannot answer another client's form.
+     */
+    fun `respondElicitation`(`requestId`: kotlin.String, `action`: kotlin.String, `content`: kotlin.String)
 
     /**
      * Answer a permission request (CONTRACT §5); routes to the active peer
@@ -4306,8 +4353,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
 
     /**
-     * Delete a session outright (irreversible); re-lists. If it was the open
-     * chat, the transcript view is dropped too.
+     * Delete a session outright (irreversible). Local transcript, cache and
+     * display state are cleared ONLY after the server accepts the delete; a
+     * rejection or missing capability leaves the visible chat intact.
      */override fun `deleteSession`(`sessionId`: kotlin.String)
         =
     callWithHandle {
@@ -4404,6 +4452,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         FfiConverterString.lower(`name`),
         FfiConverterString.lower(`mime`),
         FfiConverterString.lower(`sha256`),_status)
+}
+    }
+
+
+
+    override fun `finishSessionDelete`(`sessionId`: kotlin.String)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_finish_session_delete(
+        it,
+
+        FfiConverterString.lower(`sessionId`),_status)
 }
     }
 
@@ -4927,6 +4988,27 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
         FfiConverterString.lower(`sessionId`),
         FfiConverterString.lower(`title`),_status)
+}
+    }
+
+
+
+
+    /**
+     * Answer one standard ACP `elicitation/create` request. `action` is
+     * `accept`, `decline`, or `cancel`; `content` is a JSON object for an
+     * accepted form and may be empty for the other actions. The request id is
+     * scoped to this Core, so a stale id cannot answer another client's form.
+     */override fun `respondElicitation`(`requestId`: kotlin.String, `action`: kotlin.String, `content`: kotlin.String)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_respond_elicitation(
+        it,
+
+        FfiConverterString.lower(`requestId`),
+        FfiConverterString.lower(`action`),
+        FfiConverterString.lower(`content`),_status)
 }
     }
 
@@ -8254,6 +8336,63 @@ public object FfiConverterTypeConfigOption: FfiConverterRustBuffer<ConfigOption>
 
 
 /**
+ * A standard ACP `elicitation/create` request, independent of the Goose
+ * unstable shim. `schema` is the requested JSON schema; `request_id` is the
+ * opaque key to pass back to [`Core::respond_elicitation`].
+ */
+data class ElicitationRequest (
+    var `requestId`: kotlin.String
+    ,
+    var `schema`: kotlin.String
+    ,
+    /**
+     * Display session id (`roam:<label>:<id>` for a peer), or empty when the
+     * server did not scope the form to a session.
+     */
+    var `sessionId`: kotlin.String
+    ,
+    var `owner`: SessionOwner
+
+){
+
+
+
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeElicitationRequest: FfiConverterRustBuffer<ElicitationRequest> {
+    override fun read(buf: ByteBuffer): ElicitationRequest {
+        return ElicitationRequest(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeSessionOwner.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ElicitationRequest) = (
+            FfiConverterString.allocationSize(value.`requestId`) +
+            FfiConverterString.allocationSize(value.`schema`) +
+            FfiConverterString.allocationSize(value.`sessionId`) +
+            FfiConverterTypeSessionOwner.allocationSize(value.`owner`)
+    )
+
+    override fun write(value: ElicitationRequest, buf: ByteBuffer) {
+            FfiConverterString.write(value.`requestId`, buf)
+            FfiConverterString.write(value.`schema`, buf)
+            FfiConverterString.write(value.`sessionId`, buf)
+            FfiConverterTypeSessionOwner.write(value.`owner`, buf)
+    }
+}
+
+
+
+/**
  * A read-only snapshot of the capabilities one endpoint negotiated at
  * `initialize`. Clients use it to degrade the UI per endpoint: hide Goose-only
  * controls (`goose_support`) and history/list/delete controls when the
@@ -11188,6 +11327,19 @@ public interface CoreListener {
 
     fun `onPermissionRequest`(`request`: PermissionRequest)
 
+    /**
+     * A standard ACP elicitation form. This is the portable counterpart of
+     * the Goose unstable form callback; answer it with
+     * [`Core::respond_elicitation`].
+     */
+    fun `onElicitationRequest`(`request`: ElicitationRequest)
+
+    /**
+     * A session was deleted successfully on the server. Clients clear only
+     * their matching local state; rejected deletes never emit this event.
+     */
+    fun `onSessionDeleted`(`sessionId`: kotlin.String)
+
     fun `onSessionTouched`(`sessionId`: kotlin.String, `title`: kotlin.String, `updatedAt`: kotlin.String)
 
     fun `onProjects`(`projects`: List<ProjectSummary>)
@@ -11452,7 +11604,31 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onSessionTouched`: UniffiCallbackInterfaceCoreListenerMethod10 {
+    internal object `onElicitationRequest`: UniffiCallbackInterfaceCoreListenerMethod10 {
+        override fun callback(`uniffiHandle`: Long,`request`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onElicitationRequest`(
+                    FfiConverterTypeElicitationRequest.lift(`request`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onSessionDeleted`: UniffiCallbackInterfaceCoreListenerMethod11 {
+        override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onSessionDeleted`(
+                    FfiConverterString.lift(`sessionId`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onSessionTouched`: UniffiCallbackInterfaceCoreListenerMethod12 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`updatedAt`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11466,7 +11642,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onProjects`: UniffiCallbackInterfaceCoreListenerMethod11 {
+    internal object `onProjects`: UniffiCallbackInterfaceCoreListenerMethod13 {
         override fun callback(`uniffiHandle`: Long,`projects`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11478,7 +11654,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onRoamPeerStatus`: UniffiCallbackInterfaceCoreListenerMethod12 {
+    internal object `onRoamPeerStatus`: UniffiCallbackInterfaceCoreListenerMethod14 {
         override fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`status`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11491,7 +11667,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onRoamSessions`: UniffiCallbackInterfaceCoreListenerMethod13 {
+    internal object `onRoamSessions`: UniffiCallbackInterfaceCoreListenerMethod15 {
         override fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessions`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11504,7 +11680,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onPeerNewSession`: UniffiCallbackInterfaceCoreListenerMethod14 {
+    internal object `onPeerNewSession`: UniffiCallbackInterfaceCoreListenerMethod16 {
         override fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11517,7 +11693,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onActiveRun`: UniffiCallbackInterfaceCoreListenerMethod15 {
+    internal object `onActiveRun`: UniffiCallbackInterfaceCoreListenerMethod17 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`runId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11530,7 +11706,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onCommands`: UniffiCallbackInterfaceCoreListenerMethod16 {
+    internal object `onCommands`: UniffiCallbackInterfaceCoreListenerMethod18 {
         override fun callback(`uniffiHandle`: Long,`commands`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11542,7 +11718,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onSessionOpenFailed`: UniffiCallbackInterfaceCoreListenerMethod17 {
+    internal object `onSessionOpenFailed`: UniffiCallbackInterfaceCoreListenerMethod19 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`message`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11555,7 +11731,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onSessionOpened`: UniffiCallbackInterfaceCoreListenerMethod18 {
+    internal object `onSessionOpened`: UniffiCallbackInterfaceCoreListenerMethod20 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11567,7 +11743,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onTasks`: UniffiCallbackInterfaceCoreListenerMethod19 {
+    internal object `onTasks`: UniffiCallbackInterfaceCoreListenerMethod21 {
         override fun callback(`uniffiHandle`: Long,`tasks`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11579,7 +11755,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onThreadReady`: UniffiCallbackInterfaceCoreListenerMethod20 {
+    internal object `onThreadReady`: UniffiCallbackInterfaceCoreListenerMethod22 {
         override fun callback(`uniffiHandle`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11592,7 +11768,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod21 {
+    internal object `onReplayProgress`: UniffiCallbackInterfaceCoreListenerMethod23 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`loaded`: Long,`total`: Long,`done`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11607,7 +11783,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onFile`: UniffiCallbackInterfaceCoreListenerMethod22 {
+    internal object `onFile`: UniffiCallbackInterfaceCoreListenerMethod24 {
         override fun callback(`uniffiHandle`: Long,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11619,7 +11795,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod23 {
+    internal object `onAdvisorReport`: UniffiCallbackInterfaceCoreListenerMethod25 {
         override fun callback(`uniffiHandle`: Long,`sessionId`: RustBuffer.ByValue,`notes`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11632,7 +11808,7 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod24 {
+    internal object `onHiddenWork`: UniffiCallbackInterfaceCoreListenerMethod26 {
         override fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`count`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -11671,6 +11847,8 @@ internal object uniffiCallbackInterfaceCoreListener {
         `onSpeak`,
         `onConfig`,
         `onPermissionRequest`,
+        `onElicitationRequest`,
+        `onSessionDeleted`,
         `onSessionTouched`,
         `onProjects`,
         `onRoamPeerStatus`,

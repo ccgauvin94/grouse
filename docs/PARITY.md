@@ -156,6 +156,10 @@ excluded = 38
 | `permission.options` | yes: ConnectionManager.kt#request.options.map | yes: src/coreapi.cpp#req.value("options").toArray() |
 | `permission.session_id` | yes: ConnectionManager.kt#sessionId = request.sessionId | yes: src/coreapi.cpp#req.value("session_id") |
 | `permission.owner` | yes: ConnectionManager.kt#owner = request.owner | yes: src/coreapi.cpp#req.value("owner") |
+| `elicitation.owner` | yes: ConnectionManager.kt#request.owner | yes: src/manager.cpp#request.value("owner") |
+| `elicitation.request_id` | yes: ConnectionManager.kt#request.requestId | yes: src/manager.cpp#request.value("requestId") |
+| `elicitation.schema` | yes: ConnectionManager.kt#request.schema | yes: src/manager.cpp#request.value("schema") |
+| `elicitation.session_id` | yes: ConnectionManager.kt#request.sessionId | yes: src/manager.cpp#request.value("sessionId") |
 | `permission_option.option_id` | yes: ConnectionManager.kt#it.optionId | yes: src/coreapi.cpp#oo.value("option_id") |
 | `permission_option.name` | yes: ConnectionManager.kt#it.name | yes: src/coreapi.cpp#oo.value("name") |
 | `permission_option.kind` | yes: ConnectionManager.kt#it.kind | yes: src/coreapi.cpp#oo.value("kind") |
@@ -198,6 +202,8 @@ excluded = 38
 | `listener.on_speak` | yes: ConnectionManager.kt#override fun onSpeak | excluded: `cb_on_speak` accepts and drops the chunk — the desktop has no TTS engine yet |
 | `listener.on_config` | yes: ConnectionManager.kt#override fun onConfig | yes: src/corebridge.cpp#cb_on_config |
 | `listener.on_permission_request` | yes: ConnectionManager.kt#override fun onPermissionRequest | yes: src/corebridge.cpp#cb_on_permission |
+| `listener.on_elicitation_request` | yes: ConnectionManager.kt#override fun onElicitationRequest | yes: src/corebridge.cpp#cb_on_core_elicitation_request |
+| `listener.on_session_deleted` | yes: ConnectionManager.kt#override fun onSessionDeleted | yes: src/corebridge.cpp#cb_on_core_session_deleted |
 | `listener.on_session_touched` | yes: ConnectionManager.kt#override fun onSessionTouched | yes: src/corebridge.cpp#cb_on_session_touched |
 | `listener.on_projects` | yes: ConnectionManager.kt#override fun onProjects | yes: src/corebridge.cpp#cb_on_projects |
 | `listener.on_roam_peer_status` | yes: ConnectionManager.kt#override fun onRoamPeerStatus | yes: src/corebridge.cpp#cb_on_roam_peer_status |

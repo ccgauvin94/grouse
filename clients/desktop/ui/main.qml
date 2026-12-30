@@ -89,25 +89,21 @@ Controls.ApplicationWindow {
     function currentRoamPeer() {
         return root.roamSessionActive ? root.peerForSession(Mgr.currentSessionId) : ""
     }
+    SessionCapabilityPolicy {
+        id: sessionCapabilityPolicy
+        facade: Mgr
+        displayedCapabilities: Mgr.endpointCapabilities
+        roamSessionActive: root.roamSessionActive
+        currentRoamPeer: root.currentRoamPeer()
+    }
     function peerGooseSupported(label) {
-        // A peer row has no capability role. Only the currently displayed peer
-        // can be checked without inventing a new facade API; unknown peers stay
-        // behind the facade's per-peer guard.
-        return root.currentRoamPeer() === label && root.gooseSupported
+        return sessionCapabilityPolicy.gooseSupportedForPeer(label)
     }
     function sessionGooseSupported(sessionId) {
-        const peer = root.peerForSession(sessionId)
-        if (peer.length > 0)
-            return root.currentRoamPeer() === peer && root.gooseSupported
-        return !root.roamSessionActive && root.gooseSupported
+        return sessionCapabilityPolicy.gooseSupported(sessionId)
     }
     function sessionDeleteSupported(sessionId) {
-        const peer = root.peerForSession(sessionId)
-        const supported = peer.length > 0
-            ? root.currentRoamPeer() === peer
-            : !root.roamSessionActive
-        return supported && (Mgr.endpointCapabilities === undefined
-                || Mgr.endpointCapabilities.session_delete === true)
+        return sessionCapabilityPolicy.deleteSupported(sessionId)
     }
 
     // ---- pending server requests: route to their owning chat (grouse#104) ----

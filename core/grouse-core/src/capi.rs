@@ -188,7 +188,11 @@ use crate::{
 /// unconditionally, so an older `.so` must be refused at load.
 /// COORDINATOR: bump `kExpectedAbiVersion` in `clients/desktop/src/corebridge.cpp`
 /// to 39 with the declaration.
-pub const GROUSE_ABI_VERSION: u32 = 39;
+/// 40: append `on_core_elicitation_request` and add `grouse_respond_elicitation`
+/// for the portable Core API. Desktop must mirror both before loading this .so.
+/// 41: append `on_core_session_deleted` so clients clear state only after a
+/// successful server-side deletion.
+pub const GROUSE_ABI_VERSION: u32 = 41;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
 #[no_mangle]
@@ -468,6 +472,11 @@ pub struct GrouseCoreListener {
     /// `"advisor"` or `"labels"`; `count` is how many passes of that kind run
     /// now (0 = none). Appended at the END; ABI 33.
     pub on_hidden_work: Option<extern "C" fn(*mut c_void, *const c_char, i32)>,
+    /// Stable Core elicitation request, serialized as ElicitationRequest JSON.
+    /// Appended at ABI 40; distinct from the unstable raw-form slot above.
+    pub on_core_elicitation_request: Option<extern "C" fn(*mut c_void, *const c_char)>,
+    /// Successful server-side session deletion. Appended at ABI 41.
+    pub on_core_session_deleted: Option<extern "C" fn(*mut c_void, *const c_char)>,
 }
 
 /// Bridges the core's typed listener traits to the installed C table. The raw
@@ -736,6 +745,13 @@ impl CoreListener for CoreCallbackForwarder {
             }
             grouse_string_free(p);
         }
+    }
+    fn on_elicitation_request(&self, request: crate::ElicitationRequest) {
+        let json = serde_json::to_string(&request).unwrap_or_default();
+        unsafe { cb_str1(table_fn!(self, on_core_elicitation_request), self.user_data, &json) };
+    }
+    fn on_session_deleted(&self, session_id: String) {
+        unsafe { cb_str1(table_fn!(self, on_core_session_deleted), self.user_data, &session_id) };
     }
     fn on_session_touched(&self, session_id: String, title: String, updated_at: String) {
         unsafe {
@@ -2516,6 +2532,25 @@ pub extern "C" fn grouse_unstable_respond_recipe_params(
 }
 
 #[no_mangle]
+pub extern "C" fn grouse_respond_elicitation(
+    h: *mut c_void,
+    request_id: *const c_char,
+    action: *const c_char,
+    content_json: *const c_char,
+) {
+    let (Some(request_id), Some(action), Some(content_json)) = (
+        (unsafe { c_param(request_id) }).map(str::to_owned),
+        (unsafe { c_param(action) }).map(str::to_owned),
+        (unsafe { c_param(content_json) }).map(str::to_owned),
+    ) else {
+        return;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        handle(h).core.respond_elicitation(request_id, action, content_json)
+    }))
+    .ok();
+}
+
 pub extern "C" fn grouse_unstable_respond_elicitation(
     h: *mut c_void,
     request_id: *const c_char,
@@ -2641,7 +2676,7 @@ mod capi_tests {
         /// The literal below is exhaustive, so adding a slot breaks this test at
         /// compile time; this catches the other direction (a case that never got
         /// written).
-        const SLOT_COUNT: usize = 52;
+        const SLOT_COUNT: usize = 54;
 
         #[derive(Clone, Copy)]
         enum Payload {
@@ -2815,6 +2850,17 @@ mod capi_tests {
                     detail: "d".into(), options: Vec::new(), session_id: "s".into(),
                     owner: "main".into() }),
                 check: |e, n| expect(e, n, &[Payload::Json("slot_on_permission_request")]) },
+            SlotCase { name: "on_core_elicitation_request", fire: |l, _, _|
+                CoreListener::on_elicitation_request(l, crate::ElicitationRequest {
+                    request_id: "req_slot_core_elicitation".into(),
+                    schema: r#"{"marker":"slot_core_elicitation"}"#.into(),
+                    session_id: "slot_session".into(),
+                    owner: owner(),
+                }),
+                check: |e, n| expect(e, n, &[Payload::Json("slot_core_elicitation")]) },
+            SlotCase { name: "on_core_session_deleted", fire: |l, _, _|
+                CoreListener::on_session_deleted(l, "slot_session_deleted".into()),
+                check: |e, n| expect(e, n, &[Payload::Text("slot_session_deleted")]) },
             SlotCase { name: "on_session_touched", fire: |l, _, _|
                 CoreListener::on_session_touched(l, "session".into(),
                     "slot_on_session_touched\u{0}tail".into(), "stamp".into()),
@@ -3032,6 +3078,8 @@ mod capi_tests {
                 on_speak: Some(rec_1),
                 on_config: Some(rec_1),
                 on_permission_request: Some(rec_1),
+                on_core_elicitation_request: Some(rec_1),
+                on_core_session_deleted: Some(rec_1),
                 on_session_touched: Some(rec_3),
                 on_projects: Some(rec_1),
                 on_roam_peer_status: Some(rec_2),

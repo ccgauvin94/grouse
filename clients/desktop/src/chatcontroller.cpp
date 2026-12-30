@@ -179,7 +179,8 @@ QString ChatController::capabilitySessionId() const
 
 void ChatController::refreshEndpointCapabilities()
 {
-    m_endpointCaps = m_manager.capabilitiesForSession(capabilitySessionId());
+    m_endpointCaps = QJsonObject::fromVariantMap(
+        m_manager.capabilitiesForSession(capabilitySessionId()));
 }
 
 

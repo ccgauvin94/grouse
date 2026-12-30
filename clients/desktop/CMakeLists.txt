@@ -101,6 +101,7 @@ qt_add_resources(grouse-desktop "app"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui"
     FILES
         ui/main.qml
+        ui/SessionCapabilityPolicy.qml
         ui/GrouseTheme.qml
         ui/ChatPage.qml
         ui/MyDayPage.qml

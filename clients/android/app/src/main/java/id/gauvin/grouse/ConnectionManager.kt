@@ -32,6 +32,7 @@ import uniffi.grouse_core.TimelineRow
 import uniffi.grouse_core.ConfigOption as CoreConfigOption
 import uniffi.grouse_core.ConnectionStatus
 import uniffi.grouse_core.EndpointCapabilities
+import uniffi.grouse_core.ElicitationRequest
 import uniffi.grouse_core.Core
 import uniffi.grouse_core.CoreListener
 import uniffi.grouse_core.SlashCommand
@@ -650,6 +651,11 @@ class ConnectionManager private constructor(context: Context) {
         }
         override fun onConfig(options: List<CoreConfigOption>) { main.post { onCoreConfig(options) } }
         override fun onPermissionRequest(request: PermissionRequest) { main.post { onCorePermission(request) } }
+        override fun onElicitationRequest(request: ElicitationRequest) {
+            val label = request.owner.label.ifBlank { request.owner.kind }
+            main.post { onElicitation(label, request.requestId, request.schema, request.sessionId, true) }
+        }
+        override fun onSessionDeleted(sessionId: String) { main.post { onCoreSessionDeleted(sessionId) } }
         override fun onSessionTouched(sessionId: String, title: String, updatedAt: String) {
             main.post { onCoreSessionTouched(sessionId, title, updatedAt) }
         }
@@ -2381,7 +2387,7 @@ class ConnectionManager private constructor(context: Context) {
         freshChatSeq.value += 1
         shelveShownChat(null)
         discardRepaint(); endOpenWait()
-        messages.clear(); lastSessionId = null; currentSession.value = null; config.value = emptyList()
+        messages.clear(); lastSessionId = null; currentSession.value = null; clearSessionConfigState()
         voiceChatChanged()
         resetContextUsage()
         currentRoamPeer = peer
@@ -2389,7 +2395,7 @@ class ConnectionManager private constructor(context: Context) {
         // Empty composer AND the turn routing for "no session on screen": no stale
         // busy/activeRunId from the chat we just left.
         resetTurnRouting(null)
-        config.value = emptyList()
+        clearSessionConfigState()
         publishQueue(null)
         // There is no session id until the peer answers session/new. Refresh this
         // peer's snapshot now; currentCapabilities must not fall back to Main while
@@ -2500,7 +2506,7 @@ class ConnectionManager private constructor(context: Context) {
         val (h, p) = normalizeHostPort(host, port)
         store.host = h; store.port = p; store.secretKey = key
         store.workingDir = workingDir
-        lastSessionId = null; config.value = emptyList()
+        lastSessionId = null; clearSessionConfigState()
         endRetry(MAIN_RETRY_KEY)
         linkFailed.value = false
         open(resume = null)
@@ -2581,13 +2587,14 @@ class ConnectionManager private constructor(context: Context) {
      *  The DTO overload keeps the existing sheet call site; the id overload is the one that
      *  talks to the core, so a stale sheet cannot answer a newer request. */
     fun answerElicitation(e: AcpEvent.Elicitation, values: Map<String, JsonPrimitive>?, cancelled: Boolean = false) =
-        answerElicitation(e.requestKey, e.recipeParams, values, cancelled)
+        answerElicitation(e.requestKey, e.recipeParams, values, cancelled, e.portable)
 
     fun answerElicitation(
         requestId: String,
         recipeParams: Boolean,
         values: Map<String, JsonPrimitive>?,
         cancelled: Boolean = false,
+        portable: Boolean = false,
     ) {
         if (!permitted(AgentIntent.ANSWER_ELICITATION)) return
         if (requestId.isBlank()) return
@@ -2604,11 +2611,14 @@ class ConnectionManager private constructor(context: Context) {
                     "submit",
                     buildJsonObject { values.forEach { (k, v) -> put(k, v.content) } }.toString())
             } else {
+                val respond = { action: String, content: String ->
+                    if (portable) core.respondElicitation(requestId, action, content)
+                    else unstable.respondElicitation(requestId, action, content)
+                }
                 when {
-                    cancelled -> unstable.respondElicitation(requestId, "cancel", "")
-                    values == null -> unstable.respondElicitation(requestId, "decline", "")
-                    else -> unstable.respondElicitation(
-                        requestId,
+                    cancelled -> respond("cancel", "")
+                    values == null -> respond("decline", "")
+                    else -> respond(
                         "accept",
                         buildJsonObject { values.forEach { (k, v) -> put(k, v) } }.toString())
                 }
@@ -2619,9 +2629,24 @@ class ConnectionManager private constructor(context: Context) {
 
     /** Delete a session outright (history gone server-side). Archive remains the soft option. */
     fun deleteSession(sessionId: String) {
+        // The core emits onSessionDeleted only after the server accepts the
+        // deletion. A rejected or unsupported delete leaves this row intact.
         core.deleteSession(sessionId)
-        sessions.value = sessions.value.filterNot { it.sessionId == sessionId }   // optimistic
+    }
+
+    private fun onCoreSessionDeleted(sessionId: String) {
+        sessions.value = sessions.value.filterNot { it.sessionId == sessionId }
         if (sessionId == store.assistantSessionId) store.assistantSessionId = null
+        if (currentSession.value != sessionId) return
+        freshChatSeq.value += 1
+        shelveShownChat(null)
+        discardRepaint(); endOpenWait()
+        messages.clear(); lastSessionId = null; currentSession.value = null
+        clearSessionConfigState()
+        voiceChatChanged()
+        resetContextUsage()
+        resetTurnRouting(null)
+        publishQueue(null)
     }
 
     /** Move a chat into a project (or back to /state): the sanctioned working_dir rewrite.
@@ -2646,6 +2671,11 @@ class ConnectionManager private constructor(context: Context) {
 
     fun openSession(sessionId: String, knownKind: SessionKind? = null) {
         if (!permitted(AgentIntent.OPEN_SESSION)) return
+        // Do not leave the previous chat's provider/model picker visible while
+        // this destination loads (or when its config response is empty).
+        if (currentSession.value != sessionId || currentEndpointPeer != peerOf(sessionId)) {
+            clearSessionConfigState()
+        }
         // An explicit open supersedes any Roam session/new still in flight. Otherwise
         // a later Main new-chat with currentSession=null could inherit the old peer.
         newChatPendingPeer = null
@@ -2820,7 +2850,7 @@ class ConnectionManager private constructor(context: Context) {
         freshChatSeq.value += 1
         shelveShownChat(null)
         discardRepaint(); endOpenWait()
-        messages.clear(); lastSessionId = null; currentSession.value = null; config.value = emptyList()
+        messages.clear(); lastSessionId = null; currentSession.value = null; clearSessionConfigState()
         voiceChatChanged()
         resetContextUsage()
         // A new chat always leaves any peer-owned session (the core clears its own routing too).
@@ -3774,20 +3804,45 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         } else {
             // Streaming sources: the core pulls 8 MiB at a time, so a 100 MB
             // file never exists as a whole in either language.
-            val sources = files.mapNotNull { f ->
-                runCatching {
-                    UriFileSource(appContext.contentResolver, f.uri, f.name, f.mimeType)
-                }.getOrNull()
+            val sources = mutableListOf<UriFileSource>()
+            val failures = mutableListOf<String>()
+            files.forEach { f ->
+                try {
+                    sources.add(UriFileSource(appContext.contentResolver, f.uri, f.name, f.mimeType))
+                } catch (error: Exception) {
+                    failures.add("${f.name}: ${error.message ?: error.javaClass.simpleName}")
+                }
             }
-            if (sources.isEmpty()) {
-                noteApp("app: every attachment source failed to open — sending text only")
-                if (blocking) io { core.sendPrompt(prompt, exp) } else core.sendPrompt(prompt, exp)
-            } else {
-                // The upload is already asynchronous (the core streams it); the only
-                // synchronous cost is the image policy when the file went out with photos.
-                if (blocking) io { core.sendPromptWithFiles(prompt, sources, exp) }
-                else core.sendPromptWithFiles(prompt, sources, exp)
+            if (failures.isNotEmpty()) {
+                // Preparing one source must not silently discard the others (or
+                // turn a failed attachment prompt into a text-only prompt).
+                sources.forEach { it.close() }
+                val detail = failures.joinToString("; ").take(180)
+                val message = "Could not prepare ${files.size} attachment(s): $detail — the message was NOT sent"
+                noteApp("app: $message")
+                if (expect != null) inFlight.remove(expect)
+                if (expect == null || expect == currentSession.value) {
+                    busy.value = false
+                    turnInFlight = false
+                    turnInFlightSession = null
+                }
+                wake.release(wakeOwnerKey("send", expect ?: "<none>", "1"), "attachment-prepare-failed")
+                main.removeCallbacks(thinkingFiller)
+                val pending = pendingAttachments[text]
+                val pair = images to files
+                if (pending != null) {
+                    val index = pending.indexOfFirst { it == pair }
+                    if (index >= 0) pending.removeAt(index)
+                    if (pending.isEmpty()) pendingAttachments.remove(text)
+                }
+                backgroundNotice.value = message
+                syncService()
+                return
             }
+            // Every file produced a source. The core uploads asynchronously; the
+            // only synchronous cost is the image policy with photos.
+            if (blocking) io { core.sendPromptWithFiles(prompt, sources, exp) }
+            else core.sendPromptWithFiles(prompt, sources, exp)
         }
     }
 
@@ -5478,9 +5533,24 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         syncService()
     }
 
+    /** A session/endpoint boundary invalidates the old chat's picker and live model list.
+     *  Saved defaults and the endpoint's provider inventory are deliberately retained. */
+    private fun clearSessionConfigState() {
+        config.value = emptyList()
+        knownModels.value = emptySet()
+        liveModelsFetchedFor = null
+    }
+
     private fun onCoreConfig(options: List<CoreConfigOption>) {
-        if (options.isEmpty()) return
-        config.value = options.map { it.toApp() }
+        // An empty response is authoritative for the newly bound session, not a
+        // transient notification to ignore. Non-empty responses are already
+        // merged snapshots from the core; keep that merge behavior intact.
+        val updated = configOptionsAfterResponse(config.value, options.map { it.toApp() })
+        if (options.isEmpty()) {
+            clearSessionConfigState()
+            return
+        }
+        config.value = updated
         // A federated session's options are the PEER's (session/load passes them
         // through). Persisting them would overwrite the sticky local defaults with
         // the peer's model/provider, and fetching "supported models" would ask
@@ -6021,6 +6091,7 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
         requestId: String,
         schemaJson: String,
         sessionId: String = "",
+        portable: Boolean = false,
     ) {
         val schema = try {
             Json.parseToJsonElement(schemaJson).jsonObject
@@ -6067,7 +6138,8 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
                 id,
                 schemaMessage,
                 schemaTitle,
-                fields),
+                fields,
+                portable = portable),
             owner = owner,
             sessionId = sessionId,
         ))

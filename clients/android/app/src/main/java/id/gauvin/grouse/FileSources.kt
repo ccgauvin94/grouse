@@ -8,6 +8,18 @@ import android.provider.OpenableColumns
 import uniffi.grouse_core.FileSource
 
 /**
+ * A provider must report a real, non-negative length. In particular, a missing
+ * column or a failed query is not an empty file: the core treats zero as an
+ * authoritative length and would commit an empty upload.
+ */
+internal fun requireAuthoritativeFileSize(size: Long?, name: String): Long {
+    if (size == null || size < 0) {
+        throw IllegalArgumentException("Could not determine a valid size for $name")
+    }
+    return size
+}
+
+/**
  * Streams a picked file into the core, one chunk at a time.
  *
  * The core drives the upload: it asks for 8 MiB at a time and base64-encodes
@@ -27,12 +39,17 @@ class UriFileSource(
     private val mimeType: String,
 ) : FileSource {
 
-    /** `-1` when the provider will not report a size; the core treats 0 specially. */
-    private val total: Long = runCatching {
-        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
-        } ?: -1L
-    }.getOrDefault(-1L)
+    /** The provider's authoritative length; an unknown length is a hard error. */
+    private val total: Long = requireAuthoritativeFileSize(
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+            }
+        }.getOrElse { error ->
+            throw IllegalArgumentException("Could not read the size of $displayName", error)
+        },
+        displayName,
+    )
 
     private var stream: java.io.InputStream? = null
     private var position: Long = 0
@@ -41,7 +58,7 @@ class UriFileSource(
 
     override fun mime(): String = mimeType
 
-    override fun size(): ULong = if (total > 0) total.toULong() else 0uL
+    override fun size(): ULong = total.toULong()
 
     @Synchronized
     override fun read(offset: ULong, len: UInt): ByteArray {

@@ -4016,6 +4016,8 @@ mod tests {
         }
         fn on_config(&self, _options: Vec<ConfigOption>) {}
         fn on_permission_request(&self, _request: PermissionRequest) {}
+        fn on_elicitation_request(&self, _request: crate::ElicitationRequest) {}
+        fn on_session_deleted(&self, _: String) {}
         fn on_session_touched(&self, _session_id: String, _title: String, _updated_at: String) {}
         fn on_projects(&self, _projects: Vec<ProjectSummary>) {}
         fn on_roam_peer_status(&self, _label: String, _status: String) {}

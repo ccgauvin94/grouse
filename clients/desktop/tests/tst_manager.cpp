@@ -522,7 +522,12 @@ void TstManager::invokableSurfaceRunsWithoutCrash()
     QMetaObject::invokeMethod(&mgr, "readServerConfig", Qt::DirectConnection, Q_ARG(QString, QStringLiteral("model")));
     QMetaObject::invokeMethod(&mgr, "refreshSupportedModels", Qt::DirectConnection, Q_ARG(QString, QStringLiteral("anthropic")));
 
-    // Result-returning intents stay callable and return a string.
+    // Result-returning intents stay callable. The per-session capability map is
+    // QML-facing, so it must survive meta-object invocation as a QVariantMap.
+    QVariantMap capabilities;
+    QVERIFY(QMetaObject::invokeMethod(&mgr, "capabilitiesForSession", Qt::DirectConnection,
+                                      Q_RETURN_ARG(QVariantMap, capabilities),
+                                      Q_ARG(QString, QStringLiteral("roam:Phaethon:s1"))));
     QString id, pk;
     QVERIFY(QMetaObject::invokeMethod(&mgr, "roamIdentity", Qt::DirectConnection, Q_RETURN_ARG(QString, id)));
     QVERIFY(QMetaObject::invokeMethod(&mgr, "roamPublicKey", Qt::DirectConnection, Q_RETURN_ARG(QString, pk)));
