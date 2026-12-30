@@ -2502,22 +2502,6 @@ impl Core {
         self.open_session_inner(session_id, force);
     }
 
-    fn live_completion_current(&self, gen: u64) -> bool {
-        !self
-            .inner
-            .endpoint_transitioning
-            .load(std::sync::atomic::Ordering::SeqCst)
-            && self.inner.state.lock().conn_gen == gen
-    }
-
-    fn endpoint_change_open_failed(&self, session_id: &str) {
-        let message = "endpoint change in progress; retry the refresh".to_string();
-        self.note(format!("open {session_id}: {message}"));
-        self.inner
-            .listener
-            .on_session_open_failed(session_id.to_string(), message);
-    }
-
     fn open_session_inner(&self, session_id: String, force_replay: bool) {
         if self.endpoint_transition_blocks(&session_id) {
             self.endpoint_change_open_failed(&session_id);
@@ -4335,6 +4319,22 @@ fn merge_config_options(existing: &mut Vec<ConfigOption>, options: Vec<ConfigOpt
 }
 
 impl Core {
+    fn live_completion_current(&self, gen: u64) -> bool {
+        !self
+            .inner
+            .endpoint_transitioning
+            .load(std::sync::atomic::Ordering::SeqCst)
+            && self.inner.state.lock().conn_gen == gen
+    }
+
+    fn endpoint_change_open_failed(&self, session_id: &str) {
+        let message = "endpoint change in progress; retry the refresh".to_string();
+        self.note(format!("open {session_id}: {message}"));
+        self.inner
+            .listener
+            .on_session_open_failed(session_id.to_string(), message);
+    }
+
     fn clear_grouse_tool_state(&self) {
         self.inner.tool_prefix.lock().clear();
         *self.inner.tasks_session.lock() = None;
