@@ -76,6 +76,8 @@ struct CachedTranscript {
     #[serde(default)]
     complete: bool,
     #[serde(default)]
+    endpoint: Option<String>,
+    #[serde(default)]
     items: Vec<Item>,
 }
 
@@ -87,6 +89,7 @@ struct CachedTranscriptRef<'a> {
     #[serde(rename = "updatedAt")]
     updated_at: &'a str,
     complete: bool,
+    endpoint: Option<&'a str>,
     items: &'a [Item],
 }
 
@@ -135,11 +138,89 @@ pub struct ExtensionDef {
 /// Dumb per-session cache I/O under a fixed directory.
 pub struct CacheStore {
     cache_dir: PathBuf,
+    endpoint: parking_lot::RwLock<Option<String>>,
+    /// Legacy unscoped files are compatible only before the first main-wire
+    /// identity is known. A real A -> B transition revokes them.
+    legacy_allowed: std::sync::atomic::AtomicBool,
+    /// Test/migration inspection readers may inspect an endpoint-scoped file
+    /// before negotiation. Production readers keep this false.
+    allow_scoped_without_endpoint: std::sync::atomic::AtomicBool,
 }
 
 impl CacheStore {
     pub fn new(cache_dir: PathBuf) -> Self {
-        Self { cache_dir }
+        Self {
+            cache_dir,
+            endpoint: parking_lot::RwLock::new(None),
+            legacy_allowed: std::sync::atomic::AtomicBool::new(true),
+            allow_scoped_without_endpoint: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Construct an inspection reader for tests and migration tools that must
+    /// inspect endpoint-scoped files before negotiation. The core never uses
+    /// this constructor for endpoint-authoritative paint decisions.
+    pub fn new_for_inspection(cache_dir: PathBuf) -> Self {
+        let store = Self::new(cache_dir);
+        store
+            .allow_scoped_without_endpoint
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        store
+    }
+
+    /// Bind subsequent cache reads/writes to one server endpoint. Returns true
+    /// when the identity changed, so the core can discard endpoint-local paint.
+    pub fn set_endpoint(&self, endpoint: &str) -> bool {
+        if endpoint.is_empty() {
+            return false;
+        }
+        let mut current = self.endpoint.write();
+        if current.as_deref() == Some(endpoint) {
+            return false;
+        }
+        if current.is_some() {
+            self.legacy_allowed
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+        *current = Some(endpoint.to_string());
+        true
+    }
+
+    pub fn endpoint(&self) -> Option<String> {
+        self.endpoint.read().clone()
+    }
+
+    /// Make an independent cache view for one owning endpoint. The directory is
+    /// shared (including Roam identity and pin files), but transcript, directory,
+    /// and tool-cache identity is not: a main-wire URL must never tag a peer's
+    /// cache, and two peers must not share one mutable endpoint tag.
+    pub fn scoped(&self, endpoint: &str) -> Self {
+        let scoped = Self::new(self.cache_dir.clone());
+        scoped.set_endpoint(endpoint);
+        scoped
+    }
+
+    fn endpoint_matches(&self, cached: Option<&str>) -> bool {
+        match (self.endpoint(), cached) {
+            // Before negotiation, only an unscoped legacy file is eligible.
+            // A file explicitly written for another server must not preload.
+            (None, None) => true,
+            (None, Some(_)) => self
+                .allow_scoped_without_endpoint
+                .load(std::sync::atomic::Ordering::SeqCst),
+            // Legacy unscoped paint is readable only during the initial main-wire
+            // negotiation; it is revalidated by the next authoritative replay.
+            // An A -> B transition revokes it, and a peer cache must never inherit
+            // an unscoped/main-wire file: session ids and cwds belong to another
+            // server.
+            (Some(current), None) => {
+                !current.starts_with("roam:")
+                    && self
+                        .legacy_allowed
+                        .load(std::sync::atomic::Ordering::SeqCst)
+            },
+            (Some(current), Some(cached)) => current == cached,
+        }
     }
 
     /// The cache root the core was constructed with (roam identity etc.).
@@ -175,7 +256,25 @@ impl CacheStore {
         // process) must read as "no cache", never as a payload the tab parses.
         let parsed: Value = serde_json::from_str(&text).ok()?;
         parsed.as_object()?;
-        Some(text)
+        // New files carry their endpoint and payload in one atomic write. The
+        // old raw-envelope shape remains a legacy main-wire cache; a peer view
+        // rejects it rather than borrowing another server's board.
+        let (endpoint, payload) = if let Some(envelope) = parsed.get("envelope") {
+            (
+                parsed
+                    .get("_grouseCacheEndpoint")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                envelope.clone(),
+            )
+        } else {
+            (None, parsed)
+        };
+        if !self.endpoint_matches(endpoint.as_deref()) {
+            return None;
+        }
+        payload.as_object()?;
+        Some(payload.to_string())
     }
 
     /// Persist a My Day envelope. `complete` is the caller's judgement that every
@@ -185,7 +284,17 @@ impl CacheStore {
         if !complete {
             return;
         }
-        let _ = atomic_write(&self.tasks_path(), json.as_bytes());
+        let Ok(envelope) = serde_json::from_str::<Value>(json) else {
+            return;
+        };
+        if !envelope.is_object() {
+            return;
+        }
+        let wrapped = serde_json::json!({
+            "_grouseCacheEndpoint": self.endpoint(),
+            "envelope": envelope,
+        });
+        let _ = write_json(&self.tasks_path(), &wrapped);
     }
 
     /// Persist a session transcript as the RICH item list. An empty transcript
@@ -218,10 +327,12 @@ impl CacheStore {
         // still page the server for its history, and a complete one must not.
         // Absent (every cache written before this) reads as false, which costs
         // one page once and then self-heals.
+        let endpoint = self.endpoint();
         let file = CachedTranscriptRef {
             v: TRANSCRIPT_CACHE_VERSION,
             updated_at,
             complete,
+            endpoint: endpoint.as_deref(),
             items,
         };
         let Ok(bytes) = serde_json::to_vec(&file) else {
@@ -244,11 +355,13 @@ impl CacheStore {
         // runs on the UI thread on EVERY chat switch (plan_cache_paint).
         if let Ok(file) = serde_json::from_slice::<CachedTranscript>(&bytes) {
             if file.v == TRANSCRIPT_CACHE_VERSION {
-                return if file.items.is_empty() {
-                    None
-                } else {
-                    Some((file.items, file.updated_at, file.complete))
-                };
+                if !self.endpoint_matches(file.endpoint.as_deref()) {
+                    return None;
+                }
+                if file.items.is_empty() {
+                    return None;
+                }
+                return Some((file.items, file.updated_at, file.complete));
             }
             // Right shape, wrong version: a pre-rich cache is lossy and its own
             // stamp can make it look fresh, so treat it as absent (the caller then
@@ -259,14 +372,17 @@ impl CacheStore {
         // read, which SKIPS an item it cannot parse instead of throwing away the
         // whole conversation — a half-broken cache is still a better paint than an
         // empty chat, and the replay repairs it.
-        Self::load_transcript_lenient(&bytes)
+        self.load_transcript_lenient(&bytes)
     }
 
     /// The pre-2026-11-20 read: `Value` tree, per-item parse, bad rows skipped.
     /// Kept as the fallback for a file the typed parse rejects.
-    fn load_transcript_lenient(bytes: &[u8]) -> Option<(Vec<Item>, String, bool)> {
+    fn load_transcript_lenient(&self, bytes: &[u8]) -> Option<(Vec<Item>, String, bool)> {
         let root: Value = serde_json::from_slice(bytes).ok()?;
         if root.get("v").and_then(Value::as_u64) != Some(TRANSCRIPT_CACHE_VERSION) {
+            return None;
+        }
+        if !self.endpoint_matches(root.get("endpoint").and_then(Value::as_str)) {
             return None;
         }
         let updated_at = root
@@ -274,7 +390,10 @@ impl CacheStore {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let complete = root.get("complete").and_then(Value::as_bool).unwrap_or(false);
+        let complete = root
+            .get("complete")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let arr = root.get("items")?.as_array()?;
         if arr.is_empty() {
             return None;
@@ -346,7 +465,14 @@ impl CacheStore {
                 })
             })
             .collect::<Vec<_>>();
-        write_json(&self.directory_path(), &serde_json::json!({ "sessions": arr }))
+        write_json(
+            &self.directory_path(),
+            &serde_json::json!({
+                "cached": true,
+                "endpoint": self.endpoint(),
+                "sessions": arr,
+            }),
+        )
     }
 
     /// Load the cached session directory (names + cwds). `None` when missing
@@ -354,6 +480,9 @@ impl CacheStore {
     pub fn load_directory(&self) -> Option<(Vec<SessionSummary>, BTreeMap<String, String>)> {
         let bytes = fs::read(self.directory_path()).ok()?;
         let root: Value = serde_json::from_slice(&bytes).ok()?;
+        if !self.endpoint_matches(root.get("endpoint").and_then(Value::as_str)) {
+            return None;
+        }
         let arr = root.get("sessions")?.as_array()?;
         if arr.is_empty() {
             return None;
@@ -369,17 +498,39 @@ impl CacheStore {
                 Some(SessionSummary {
                     mode: None,
                     id,
-                    title: el.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
-                    updated_at: el.get("updatedAt").and_then(Value::as_str).unwrap_or("").to_string(),
-                    last_message_snippet: el.get("lastMessageSnippet").and_then(Value::as_str).map(|s| s.to_string()),
-                    project_id: el.get("projectId").and_then(Value::as_str).map(|s| s.to_string()),
+                    title: el
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    updated_at: el
+                        .get("updatedAt")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    last_message_snippet: el
+                        .get("lastMessageSnippet")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_string()),
+                    project_id: el
+                        .get("projectId")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_string()),
                     message_count: el.get("messageCount").and_then(Value::as_i64).unwrap_or(0),
-                    model: el.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
-                    has_recipe: el.get("hasRecipe").and_then(Value::as_bool).unwrap_or(false),
+                    model: el
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    has_recipe: el
+                        .get("hasRecipe")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                     // The cache is a replay of the last list; a cached summary is
                     // never "new" — has_new is live-only, derived from the hub.
                     has_new: false,
                     archived: false,
+                    cached: true,
                 })
             })
             .collect::<Vec<_>>();
@@ -461,19 +612,58 @@ impl CacheStore {
     /// Persist the tool catalog for a session. Returns whether the file was
     /// written.
     pub fn save_tools(&self, session_id: &str, tools: &ToolCache) -> bool {
+        self.save_tools_with_freshness(session_id, tools, "")
+    }
+
+    /// Persist a tool catalog as paint-only data with its endpoint and
+    /// freshness token. The token is supplied by the caller, never inferred
+    /// from the catalog contents.
+    pub fn save_tools_with_freshness(
+        &self,
+        session_id: &str,
+        tools: &ToolCache,
+        freshness: &str,
+    ) -> bool {
         if session_id.is_empty() {
             return true;
         }
-        let Ok(root) = serde_json::to_value(tools) else {
+        let Ok(mut root) = serde_json::to_value(tools) else {
             return false;
         };
+        let Some(object) = root.as_object_mut() else {
+            return false;
+        };
+        object.insert("cached".into(), Value::Bool(true));
+        object.insert(
+            "endpoint".into(),
+            self.endpoint().map_or(Value::Null, Value::String),
+        );
+        object.insert("freshness".into(), Value::String(freshness.to_string()));
         write_json(&self.tools_path(session_id), &root)
+    }
+
+    /// Load the tool catalog and its cache metadata. `None` when missing,
+    /// corrupt, or written for a different endpoint.
+    pub fn load_tools_with_state(&self, session_id: &str) -> Option<(ToolCache, String, bool)> {
+        let bytes = fs::read(self.tools_path(session_id)).ok()?;
+        let root: Value = serde_json::from_slice(&bytes).ok()?;
+        if !self.endpoint_matches(root.get("endpoint").and_then(Value::as_str)) {
+            return None;
+        }
+        let cached = root.get("cached").and_then(Value::as_bool).unwrap_or(true);
+        let freshness = root
+            .get("freshness")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let tools = serde_json::from_value(root).ok()?;
+        Some((tools, freshness, cached))
     }
 
     /// Load the tool catalog for a session. `None` when missing or corrupt.
     pub fn load_tools(&self, session_id: &str) -> Option<ToolCache> {
-        let bytes = fs::read(self.tools_path(session_id)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        self.load_tools_with_state(session_id)
+            .map(|(tools, _, _)| tools)
     }
 }
 
@@ -564,6 +754,50 @@ mod tests {
             message_id: String::new(),
             card: String::new(),
         }
+    }
+
+    #[test]
+    fn endpoint_scoped_cache_rejects_foreign_identity_and_accepts_legacy() {
+        let dir = temp_cache_dir("endpoint");
+        let store = CacheStore::new(dir.clone());
+        assert!(store.set_endpoint("ws://one"));
+        let items = vec![text("m1", ItemKind::Agent, "one")];
+        assert!(store.save_transcript("s", &items, "messages:1", true));
+        assert!(store.load_transcript("s").is_some());
+        assert!(store.set_endpoint("ws://two"));
+        assert!(
+            store.load_transcript("s").is_none(),
+            "foreign endpoint cache was painted"
+        );
+
+        let legacy = CacheStore::new(dir);
+        assert!(legacy.save_transcript("legacy", &items, "messages:1", true));
+        assert!(legacy.set_endpoint("ws://two"));
+        let (_, stamp, complete) = legacy
+            .load_transcript("legacy")
+            .expect("legacy paint remains");
+        assert_eq!(stamp, "messages:1");
+        assert!(complete);
+
+        let peer = legacy.scoped("roam:peer:fingerprint");
+        assert!(
+            peer.load_transcript("legacy").is_none(),
+            "a peer must not inherit an unscoped/main-wire cache"
+        );
+        let other = legacy.scoped("ws://other");
+        assert!(other.load_transcript("s").is_none());
+
+        let tools = ToolCache::default();
+        assert!(legacy.save_tools_with_freshness("tools", &tools, "stamp-1"));
+        let (_, freshness, cached) = legacy.load_tools_with_state("tools").unwrap();
+        assert_eq!(freshness, "stamp-1");
+        assert!(cached);
+
+        // The first negotiation accepted the legacy file, but a real endpoint
+        // transition must revoke that compatibility for colliding session ids.
+        assert!(legacy.set_endpoint("ws://three"));
+        assert!(legacy.load_transcript("legacy").is_none());
+        let _ = fs::remove_dir_all(legacy.dir());
     }
 
     #[test]
@@ -851,6 +1085,7 @@ mod tests {
             has_recipe: true,
             has_new: false,
             archived: false,
+            cached: false,
         }];
         let mut cwds = BTreeMap::new();
         cwds.insert("sess/1".into(), "/tmp".into());

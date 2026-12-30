@@ -141,6 +141,7 @@ excluded = 38
 | `session.has_new` | yes: Wire.kt#hasNew = hasNew | excluded: no green-dot state in the desktop sidebar model; a staged chat is not marked there |
 | `session.mode` | yes: Wire.kt#mode = mode.orEmpty() | yes: src/manager.cpp#o.value("mode") |
 | `session.archived` | yes: Wire.kt#archived = archived | yes: src/manager.cpp#o.value("archived") |
+| `session.cached` | yes: Drawer.kt#cached | yes: src/manager.cpp#cached |
 | `owner.kind` | yes: ConnectionManager.kt#classifyOwner(kind: String?, label: String?) | yes: src/manager.cpp#grouse_session_owner |
 | `owner.label` | yes: ConnectionManager.kt#classifyOwner(kind: String?, label: String?) | yes: src/manager.cpp#grouse_session_owner |
 | `config.id` | yes: Wire.kt#id = id | yes: src/manager.cpp#o.value("id").toString() |

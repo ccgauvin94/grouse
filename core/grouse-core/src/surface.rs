@@ -188,6 +188,7 @@ record_surface!(
     has_new,
     mode,
     archived,
+    cached,
 );
 
 record_surface!(
@@ -529,7 +530,7 @@ mod tests {
             (CALL_FIELDS, 8),
             (STEP_FIELDS, 2),
             (FILE_FIELDS, 5),
-            (SESSION_FIELDS, 11),
+            (SESSION_FIELDS, 12),
             (WINDOW_FIELDS, 4),
             (OWNER_FIELDS, 2),
             (CAPABILITIES_FIELDS, 7),

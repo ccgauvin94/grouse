@@ -58,7 +58,9 @@ pub use agent_client_protocol::Error as AcpError;
 // The wire → record translators and ACP parameter builders live in `session`
 // so the roam transport shares them verbatim. Re-exported here because the
 // pinned seams (INTERNAL.md) name this module.
-pub(crate) use crate::session::{parse_config_options, parse_sessions};
+pub(crate) use crate::session::parse_config_options;
+#[cfg(test)]
+pub(crate) use crate::session::parse_sessions;
 
 // The connection's concerns live in `wire/`; the seams below stay re-exported
 // at their existing `spine::` paths.
@@ -273,6 +275,11 @@ struct ConnInner {
     /// Display-id namespace for this connection (`None` = main).
     label: Option<String>,
     config: ServerConfig,
+    /// Core connection generation. List/replay work captures this with the
+    /// connection so a late reply cannot publish into a newer endpoint.
+    generation: AtomicU64,
+    /// Forced-refresh claim captured by the open that created this connection.
+    cache_claim: Mutex<crate::session::CacheInvalidationClaim>,
     spec: Mutex<Option<ConnectSpec>>,
     /// The live SDK connection handle, set by the handshake.
     connection: Mutex<Option<ConnectionTo<Agent>>>,
@@ -373,6 +380,8 @@ impl Conn {
                 host,
                 label: None,
                 config,
+                generation: AtomicU64::new(0),
+                cache_claim: Mutex::new(crate::session::CacheInvalidationClaim::default()),
                 spec: Mutex::new(Some(spec)),
                 connection: Mutex::new(None),
                 server_capabilities: Mutex::new(None),

@@ -307,7 +307,7 @@ impl SpineHarness {
 
     #[allow(dead_code)] // used by the spine integration target
     pub(crate) fn cache_store(&self) -> grouse_core::cache::CacheStore {
-        grouse_core::cache::CacheStore::new(self.cache_dir())
+        grouse_core::cache::CacheStore::new_for_inspection(self.cache_dir())
     }
 
     /// A fresh event recorder. Call once per Core; the receiver is returned to
@@ -475,6 +475,9 @@ pub(crate) struct FakeServer {
     /// `push` field above is overwritten by every new connection; this map is
     /// not, so per-connection routing survives multiple simultaneous clients.
     pub(crate) connections: Arc<Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<Value>>>>,
+    /// Connection-order routes for plain ACP, where session/new deliberately
+    /// has no `_meta.client` with which to name a connection.
+    pub(crate) connection_order: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Value>>>>,
     /// When set, `session/prompt` on the MAIN session also emits a thinking
     /// chunk and a tool call — a turn with a run for the summarizer to label.
     pub(crate) tool_turn: Arc<std::sync::atomic::AtomicBool>,
@@ -486,6 +489,9 @@ pub(crate) struct FakeServer {
     /// session) instead of replaying. Drives the "an open failure must report,
     /// never silently become a new session" coverage (grouse#19).
     pub(crate) fail_load: Arc<std::sync::atomic::AtomicBool>,
+    /// Answer a load successfully without replaying any content rows. Used to
+    /// prove an ambiguous empty replay cannot certify stale paint.
+    pub(crate) empty_load: Arc<std::sync::atomic::AtomicBool>,
     /// When set, `session/load` streams its replay rows and then WAITS for
     /// `release_load` before replying — the window in which the core must
     /// ingest the replay silently (grouse#18).
@@ -504,6 +510,8 @@ pub(crate) struct FakeServer {
     /// followed the cursor silently truncated (2026-11-08: the Media project
     /// showed one chat where it used to show five).
     pub(crate) page_lists: Arc<std::sync::atomic::AtomicBool>,
+    /// Fail the second page of a paged `session/list` walk.
+    pub(crate) fail_list_page: Arc<std::sync::atomic::AtomicBool>,
     /// Hold the FIRST `initialize` until `release_initialize` fires, so a test
     /// can start a handshake, supersede it with a newer connect, and then let
     /// the stale handshake continue.
@@ -556,14 +564,17 @@ impl FakeServer {
             extra_list_rows: Arc::new(Mutex::new(Vec::new())),
             push: Arc::new(Mutex::new(None)),
             connections: Arc::new(Mutex::new(HashMap::new())),
+            connection_order: Arc::new(Mutex::new(Vec::new())),
             tool_turn: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             last_prompt: Arc::new(Mutex::new(String::new())),
             fail_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            empty_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             gate_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             gate_load_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             history: Arc::new(Mutex::new(0)),
             release_load: Arc::new(tokio::sync::Notify::new()),
             page_lists: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail_list_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             hold_first_initialize: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             release_initialize: Arc::new(tokio::sync::Notify::new()),
             fresh_session_row: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -669,6 +680,19 @@ impl FakeServer {
             let _ = tx.send(value);
         }
     }
+
+    /// Route to a connection by accept order. This is the plain-ACP equivalent
+    /// of the client-id route above and makes a missed notification visible in
+    /// the test instead of silently pushing into the void.
+    #[allow(dead_code)] // used by the plain two-client integration target
+    pub(crate) fn push_notification_to_connection(&self, index: usize, value: Value) {
+        let tx = self.connection_order.lock().get(index).cloned();
+        if let Some(tx) = tx {
+            let _ = tx.send(value);
+        } else {
+            panic!("no fake connection at index {index}");
+        }
+    }
 }
 
 /// The strict method/param table. Anything else is a PROTOCOL FAILURE, not
@@ -741,6 +765,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
 
     let (push_tx, mut push_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     *server.push.lock() = Some(push_tx.clone());
+    server.connection_order.lock().push(push_tx.clone());
     let (mut tx, mut rx) = ws.split();
     loop {
         let next = tokio::select! {
@@ -859,6 +884,19 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
 
         // Notifications (no id): validated above, then recorded and never replied to.
         let Some(id) = id else { continue };
+
+        if method == "session/list"
+            && server.fail_list_page.load(std::sync::atomic::Ordering::SeqCst)
+            && params.get("cursor").and_then(Value::as_str) == Some("page-2")
+        {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32602, "message": "second page failed"}
+            });
+            let _ = tx.send(WsMessage::Text(reply.to_string().into())).await;
+            continue;
+        }
 
         if method == "_goose/unstable/config/read-all"
             && server
@@ -1039,7 +1077,10 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                let history = *server.history.lock();
+                let empty = server
+                    .empty_load
+                    .swap(false, std::sync::atomic::Ordering::SeqCst);
+                let history = if empty { 0 } else { *server.history.lock() };
                 if history > 0 {
                     // A synthetic conversation served the way goose serves one:
                     // only the trailing `_meta.replayTail` messages are replayed,
@@ -1099,6 +1140,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 }
                 rows.push(("agent_message_chunk", "replayed line one".to_string(), mid));
                 rows.push(("agent_message_chunk", " and two".to_string(), mid));
+                if !empty {
                 for (tag, text, message_id) in rows {
                     let frame = json!({
                         "jsonrpc": "2.0",
@@ -1138,6 +1180,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                         .gate_load_started
                         .store(true, std::sync::atomic::Ordering::SeqCst);
                     server.release_load.notified().await;
+                }
                 }
                 json!({
                     "sessionId": session,

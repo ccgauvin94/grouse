@@ -1093,6 +1093,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_disconnect(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_endpoint_change_open_failed(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_features(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_features_wanted(
@@ -1110,6 +1112,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_core_item(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_list_sessions(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_core_live_completion_current(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_load_cached_transcript(
     ): Int
@@ -1528,6 +1532,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_disconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_endpoint_change_open_failed(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_features(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     external fun uniffi_grouse_core_fn_method_core_features_wanted(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
@@ -1546,6 +1552,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_grouse_core_fn_method_core_list_sessions(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_live_completion_current(`ptr`: Long,`gen`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_grouse_core_fn_method_core_load_cached_transcript(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_load_older(`ptr`: Long,`count`: Int,uniffi_out_err: UniffiRustCallStatus,
@@ -2003,6 +2011,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_disconnect() and 0xFFFF) != 29396) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_core_endpoint_change_open_failed() and 0xFFFF) != 32858) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_core_features() and 0xFFFF) != 3788) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2028,6 +2039,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_list_sessions() and 0xFFFF) != 55827) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_core_live_completion_current() and 0xFFFF) != 35009) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_load_cached_transcript() and 0xFFFF) != 50836) {
@@ -3242,6 +3256,8 @@ public interface CoreInterface {
      */
     fun `disconnect`()
 
+    fun `endpointChangeOpenFailed`(`sessionId`: kotlin.String)
+
     fun `features`(): kotlin.Boolean
 
     /**
@@ -3318,6 +3334,8 @@ public interface CoreInterface {
      * following it.
      */
     fun `listSessions`()
+
+    fun `liveCompletionCurrent`(`gen`: kotlin.ULong): kotlin.Boolean
 
     /**
      * Render the cached transcript for a session WITHOUT connecting (cold
@@ -4336,6 +4354,19 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
 
 
+    override fun `endpointChangeOpenFailed`(`sessionId`: kotlin.String)
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_endpoint_change_open_failed(
+        it,
+
+        FfiConverterString.lower(`sessionId`),_status)
+}
+    }
+
+
+
     override fun `features`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -4513,6 +4544,20 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 }
     }
 
+
+
+    override fun `liveCompletionCurrent`(`gen`: kotlin.ULong): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_live_completion_current(
+        it,
+
+        FfiConverterULong.lower(`gen`),_status)
+}
+    }
+    )
+    }
 
 
 
@@ -9334,6 +9379,13 @@ data class SessionSummary (
      * roam peer sessions.
      */
     var `archived`: kotlin.Boolean
+    ,
+    /**
+     * True when this row came from the on-disk directory cache rather than a
+     * fresh `session/list` answer. Clients must render it as a paint cache,
+     * never as confirmation that the server currently lists the session.
+     */
+    var `cached`: kotlin.Boolean
 
 ){
 
@@ -9361,6 +9413,7 @@ public object FfiConverterTypeSessionSummary: FfiConverterRustBuffer<SessionSumm
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -9375,7 +9428,8 @@ public object FfiConverterTypeSessionSummary: FfiConverterRustBuffer<SessionSumm
             FfiConverterBoolean.allocationSize(value.`hasRecipe`) +
             FfiConverterBoolean.allocationSize(value.`hasNew`) +
             FfiConverterOptionalString.allocationSize(value.`mode`) +
-            FfiConverterBoolean.allocationSize(value.`archived`)
+            FfiConverterBoolean.allocationSize(value.`archived`) +
+            FfiConverterBoolean.allocationSize(value.`cached`)
     )
 
     override fun write(value: SessionSummary, buf: ByteBuffer) {
@@ -9390,6 +9444,7 @@ public object FfiConverterTypeSessionSummary: FfiConverterRustBuffer<SessionSumm
             FfiConverterBoolean.write(value.`hasNew`, buf)
             FfiConverterOptionalString.write(value.`mode`, buf)
             FfiConverterBoolean.write(value.`archived`, buf)
+            FfiConverterBoolean.write(value.`cached`, buf)
     }
 }
 

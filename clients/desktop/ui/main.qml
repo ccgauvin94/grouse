@@ -594,7 +594,7 @@ Controls.ApplicationWindow {
                                 }
                                 Controls.Label {
                                     id: sessionTitle
-                                    text: title
+                                    text: (cached === true ? "Cached · " : "") + title
                                     textFormat: Text.PlainText
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
@@ -613,7 +613,8 @@ Controls.ApplicationWindow {
                                 id: sessionSnippet
                                 // Header rows lack the snippet/messagecount roles — guard
                                 // so the binding doesn't throw while the column is hidden.
-                                text: snippet && snippet.length > 0 ? snippet : (messagecount || 0) + " msg"
+                                text: snippet && snippet.length > 0 ? snippet
+                                    : (messagecount >= 0 ? messagecount + " msg" : "")
                                 textFormat: Text.PlainText
                                 width: parent.width
                                 elide: Text.ElideRight
@@ -984,7 +985,7 @@ Controls.ApplicationWindow {
                                                 implicitHeight: Kirigami.Units.iconSizes.small
                                             }
                                             Controls.Label {
-                                                text: title
+                                                text: (cached === true ? "Cached · " : "") + title
                                                 textFormat: Text.PlainText
                                                 Layout.fillWidth: true
                                                 elide: Text.ElideRight
@@ -994,7 +995,7 @@ Controls.ApplicationWindow {
                                         }
                                         Controls.Label {
                                             text: snippet && snippet.length > 0 ? snippet
-                                                : (messageCount || 0) + " msg"
+                                                : (messageCount >= 0 ? messageCount + " msg" : "")
                                             textFormat: Text.PlainText
                                             width: parent.width
                                             elide: Text.ElideRight

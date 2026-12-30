@@ -112,11 +112,13 @@ fn advisor_reply_from_export(reply: &Value) -> Option<String> {
     None
 }
 
-/// Hidden file hosts are scoped to the target session on a peer, not merely to
-/// the endpoint. Two peer sessions can have different cwds; sharing a host
-/// would run the second session's tool call in the first session's directory.
+/// Hidden file hosts are scoped to the fingerprinted endpoint and target
+/// session, not merely to a reusable peer label. Two peer sessions can have
+/// different cwds; sharing a host would run the second session's tool call in
+/// the first session's directory. Re-pointing a label also cannot inherit the
+/// previous machine's hidden session id.
 pub(crate) fn file_host_key(owner: &dyn crate::session::ChatEndpoint, target: &str) -> String {
-    let endpoint = owner.label().unwrap_or_else(|| "main".to_string());
+    let endpoint = owner.endpoint_identity();
     format!("{endpoint}:{target}")
 }
 
@@ -199,6 +201,10 @@ impl Core {
         target: &str,
     ) -> Result<String, String> {
         let key = file_host_key(owner.as_ref(), target);
+        let hidden_generation = self
+            .inner
+            .hidden_generation
+            .load(std::sync::atomic::Ordering::SeqCst);
         if !owner.is_ready() || !owner.supports_goose() {
             self.inner.file_sessions.lock().remove(&key);
             return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
@@ -268,6 +274,14 @@ impl Core {
         {
             self.hidden_failed(&purpose);
             return Err(error.to_string());
+        }
+        if self
+            .inner
+            .hidden_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+            != hidden_generation
+        {
+            return Err("the endpoint changed while the file host was being created".to_string());
         }
         self.inner
             .file_sessions
@@ -345,8 +359,14 @@ impl Core {
             *self.inner.tasks_session.lock() = None;
             return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
         }
-        if let Some(wire) = self.inner.tasks_session.lock().clone() {
-            return Ok((conn, wire));
+        let gen = self.inner.state.lock().conn_gen;
+        if let Some((cached_gen, wire)) = self.inner.tasks_session.lock().clone() {
+            if cached_gen == gen {
+                return Ok((conn, wire));
+            }
+            // A hidden id from an earlier main endpoint must never be combined
+            // with the new connection, even when both servers reuse session ids.
+            *self.inner.tasks_session.lock() = None;
         }
         if !self.hidden_ready("tasks") {
             return Err("the task host session failed moments ago; retrying shortly".to_string());
@@ -391,7 +411,10 @@ impl Core {
         {
             self.alert(format!("My Day: task session could not be set to auto ({e})"));
         }
-        *self.inner.tasks_session.lock() = Some(wire.clone());
+        if self.inner.state.lock().conn_gen != gen {
+            return Err("the main endpoint changed while the task host was being created".to_string());
+        }
+        *self.inner.tasks_session.lock() = Some((gen, wire.clone()));
         self.hidden_created("tasks");
         Ok((conn, wire))
     }

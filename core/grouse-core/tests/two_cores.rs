@@ -14,7 +14,7 @@
 
 use std::time::{Duration, Instant};
 
-use grouse_core::{ConnectionStatus, Core, RefreshMode};
+use grouse_core::{ConnectionStatus, Core};
 use serde_json::{json, Value};
 
 mod test_support;
@@ -114,7 +114,7 @@ fn same_session_two_clients_catch_up_without_duplicates() {
     );
 
     // Both caches are stamped with the server's message count.
-    let cache_a_store = grouse_core::cache::CacheStore::new(cache_a);
+    let cache_a_store = grouse_core::cache::CacheStore::new_for_inspection(cache_a);
     let deadline = Instant::now() + Duration::from_secs(5);
     while cache_a_store.load_transcript("sess-shared").map(|(_, s, _)| s)
         != Some("messages:3".to_string())
@@ -280,7 +280,7 @@ fn same_session_two_clients_catch_up_without_duplicates() {
 }
 
 #[test]
-fn plain_two_clients_catch_up_on_refresh_without_goose_probes() {
+fn plain_two_clients_catch_up_on_notification_without_goose_probes() {
     let h = spine_harness();
     let (server, port) = h.server();
     server.set_plain_acp(true);
@@ -292,15 +292,13 @@ fn plain_two_clients_catch_up_on_refresh_without_goose_probes() {
             "sessionId": "sess-shared",
             "title": "Shared plain chat",
             "updatedAt": "2026-08-12T00:00:00Z",
-            "cwd": "/tmp",
-            "_meta": {"messageCount": 1}
+            "cwd": "/tmp"
         }),
         json!({
             "sessionId": "sess-other",
             "title": "Other plain chat",
             "updatedAt": "2026-08-12T00:00:00Z",
-            "cwd": "/tmp",
-            "_meta": {"messageCount": 1}
+            "cwd": "/tmp"
         }),
     ];
 
@@ -344,8 +342,8 @@ fn plain_two_clients_catch_up_on_refresh_without_goose_probes() {
 
     // The fake persisted B's turn. A standard notification starts A's refresh;
     // no Goose session/info probe is needed or allowed on this endpoint.
-    server.push_notification_to(
-        "plain-a",
+    server.push_notification_to_connection(
+        0,
         json!({
             "jsonrpc": "2.0",
             "method": "session/update",
@@ -359,9 +357,21 @@ fn plain_two_clients_catch_up_on_refresh_without_goose_probes() {
             }
         }),
     );
-    while rx_a.try_recv().is_ok() {}
-    core_a.refresh_session("sess-shared".to_string(), RefreshMode::Quick);
-    wait_for(&rx_a, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "plain A refresh Ready");
+    wait_for(
+        &rx_a,
+        |ev| matches!(ev, Ev::Touched(id, _, _) if id == "sess-shared"),
+        "plain A touch",
+    );
+    wait_for(
+        &rx_a,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Syncing)),
+        "plain A automatic resync",
+    );
+    wait_for(
+        &rx_a,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "plain A resync Ready",
+    );
 
     let texts: Vec<String> = core_a
         .rich_transcript()
@@ -379,14 +389,14 @@ fn plain_two_clients_catch_up_on_refresh_without_goose_probes() {
     assert!(!core_a.window().cached);
     // The plain resync must leave an authoritative, fresh cache stamp too;
     // otherwise the next open needlessly downloads the whole transcript again.
-    let cache_a_store = grouse_core::cache::CacheStore::new(cache_a);
+    let cache_a_store = grouse_core::cache::CacheStore::new_for_inspection(cache_a);
     let deadline = Instant::now() + Duration::from_secs(5);
     while cache_a_store.load_transcript("sess-shared").map(|(_, stamp, _)| stamp)
-        != Some("messages:3".to_string())
+        != Some("2026-08-12T16:00:00.000Z".to_string())
     {
         assert!(
             Instant::now() < deadline,
-            "plain resync did not refresh the cache stamp: {:?}",
+            "plain resync did not refresh the cache timestamp: {:?}",
             cache_a_store.load_transcript("sess-shared")
         );
         std::thread::sleep(Duration::from_millis(50));

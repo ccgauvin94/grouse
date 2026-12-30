@@ -1547,6 +1547,8 @@ void ChatController::onStatus(const QString &json)
             m_testPending = false;
             emit m_manager.connectionTested(false, QStringLiteral("Connection failed — disconnected."));
         }
+        refreshEndpointCapabilities();
+        emit m_manager.endpointCapabilitiesChanged();
     } else {
         // Error { "message": ... }
         QJsonObject o = parseObj(s);
@@ -1560,6 +1562,8 @@ void ChatController::onStatus(const QString &json)
             m_testPending = false;
             emit m_manager.connectionTested(false, msg.isEmpty() ? QStringLiteral("Connection failed.") : msg);
         }
+        refreshEndpointCapabilities();
+        emit m_manager.endpointCapabilitiesChanged();
     }
 }
 

@@ -1968,6 +1968,7 @@ void Manager::applySessionsJson(const QString &json)
         m["messageCount"] = o.value("message_count").toVariant();
         m["hasRecipe"] = o.value("has_recipe").toBool();
         m["archived"] = o.value("archived").toBool();
+        m["cached"] = o.value("cached").toBool();
         // The core DERIVES this (`grouse.mode`: chat | dev): the server returns no tags
         // on a row, so the core asks which sessions match the value and stamps it.
         m["mode"] = o.value("mode").toString();
@@ -2259,6 +2260,7 @@ void Manager::coreOnRoamSessions(const QString &label, const QString &json)
         m["projectId"] = projectKey(o.value("project_id").toString());
         m["hasRecipe"] = o.value("has_recipe").toBool();
         m["archived"] = o.value("archived").toBool();
+        m["cached"] = o.value("cached").toBool();
         // The effective mode the core stamped on this row ("chat" when the peer's
         // per-mode walk claimed nothing) — the roam sidebar's `</>` marker.
         m["mode"] = o.value("mode").toString();

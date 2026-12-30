@@ -812,6 +812,7 @@ fn cold_start_emits_cached_directory() {
         has_recipe: false,
         has_new: false,
         archived: false,
+        cached: false,
     }];
     let mut cwds = std::collections::BTreeMap::new();
     cwds.insert("sess-c".into(), "/tmp".into());
@@ -825,6 +826,7 @@ fn cold_start_emits_cached_directory() {
             assert_eq!(s.len(), 1);
             assert_eq!(s[0].id, "sess-c");
             assert_eq!(s[0].title, "Cached Chat");
+            assert!(s[0].cached, "directory paint must be marked cached");
         }
         _ => unreachable!(),
     }
@@ -851,6 +853,7 @@ fn cold_start_emits_cached_directory_from_supplied_dir() {
         has_recipe: false,
         has_new: false,
         archived: false,
+        cached: false,
     }];
     assert!(cache.save_directory(&sessions, &std::collections::BTreeMap::new()));
 
@@ -2032,6 +2035,54 @@ fn session_list_follows_the_cursor_instead_of_stopping_at_the_first_page() {
     core.disconnect();
 }
 
+#[test]
+fn session_list_later_page_failure_does_not_publish_partial_rows() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "ready");
+
+    // Establish a known-good directory first, then make the next walk fail on
+    // its second page. A partial first page must not look like a new directory.
+    core.list_sessions();
+    let _ = wait_for(&ev_rx, |ev| matches!(ev, Ev::Sessions(_)), "initial list");
+    while ev_rx.try_recv().is_ok() {}
+    server
+        .page_lists
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    server
+        .fail_list_page
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    core.list_sessions();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let second_page = server.frames.lock().iter().any(|frame| {
+            frame.get("method").and_then(Value::as_str) == Some("session/list")
+                && frame.pointer("/params/cursor").and_then(Value::as_str) == Some("page-2")
+        });
+        if second_page {
+            break;
+        }
+        assert!(Instant::now() < deadline, "second list page was not requested");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+
+    let late: Vec<Ev> = ev_rx.try_iter().collect();
+    assert!(
+        !late.iter().any(|ev| matches!(ev, Ev::Sessions(_))),
+        "a failed later page published a partial directory: {late:?}"
+    );
+    assert!(
+        !core.sessions().iter().any(|session| session.id == "sess-old"),
+        "the partial second page entered live state"
+    );
+    core.disconnect();
+}
+
 // ---------------------------------------------------------------------------
 // Run summaries (issue #13): a turn's tool run is labelled by the model
 // ---------------------------------------------------------------------------
@@ -2890,5 +2941,35 @@ fn a_reload_during_a_followed_turn_fetches_from_the_server() {
     let unique: std::collections::HashSet<&String> = rows.iter().collect();
     assert_eq!(unique.len(), rows.len(), "no row is shown twice: {rows:?}");
 
+    core.disconnect();
+}
+
+#[test]
+fn bounded_reply_without_backlog_metadata_falls_back_to_full_load() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    *server.history.lock() = 80;
+    *server.info_count.lock() = 80;
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect_resume(server_config(port), "sess-e2e".to_string());
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "fallback Ready",
+    );
+
+    let loads = server.frames_for("session/load");
+    assert_eq!(
+        loads.len(),
+        2,
+        "bounded ambiguity must retry once: {loads:?}"
+    );
+    assert!(loads[0].pointer("/params/_meta/replayTail").is_some());
+    assert!(
+        loads[1].pointer("/params/_meta").is_none(),
+        "fallback must be a full load: {:?}",
+        loads[1]
+    );
     core.disconnect();
 }

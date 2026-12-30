@@ -49,11 +49,29 @@ impl Core {
     /// replayed tail over rows that are still being written would cut off the
     /// message in progress (it is not on the server until it finishes).
     pub(crate) fn follow_adopted_run(&self, key: &str, run: &str) {
-        self.inner
-            .state
-            .lock()
-            .unstreamed_runs
-            .insert(key.to_string(), run.to_string());
+        // Do not record a follower unless a polling task can actually be
+        // started. An owner-less observation must remain retryable: marking
+        // `unstreamed_runs` here would make every later call take the
+        // already-following early return after an owner appears.
+        if self.owner_for(key).is_none() {
+            return;
+        }
+        // Several probes can observe the same run while a load is finishing.
+        // Start one follower, not one polling task per observation.
+        let already_following = {
+            let mut state = self.inner.state.lock();
+            if state.unstreamed_runs.get(key).map(String::as_str) == Some(run) {
+                true
+            } else {
+                state
+                    .unstreamed_runs
+                    .insert(key.to_string(), run.to_string());
+                false
+            }
+        };
+        if already_following {
+            return;
+        }
         self.note(format!(
             "run-follow {key} run={run}: no stream here, asking every {}s",
             FOLLOW_EVERY.as_secs()
@@ -68,6 +86,23 @@ impl Core {
                 state.unstreamed_runs.remove(&key);
             }
         });
+    }
+
+    /// Start following a run owned by another connection, if it is not already
+    /// being followed. A local prompt records `turn_mark` before it goes on the
+    /// wire; that mark is the evidence that this client owns the live stream.
+    /// Owner-less calls are deliberately left unmarked so a later probe with
+    /// an owning endpoint can start the follower.
+    pub(crate) fn ensure_followed_run(&self, key: &str, run: &str) {
+        let needed = {
+            let state = self.inner.state.lock();
+            state.active_runs.get(key).map(String::as_str) == Some(run)
+                && state.unstreamed_runs.get(key).map(String::as_str) != Some(run)
+                && !state.turn_mark.contains_key(key)
+        };
+        if needed {
+            self.follow_adopted_run(key, run);
+        }
     }
 
     /// Whether `key`'s turn is one being followed (it runs on another connection).

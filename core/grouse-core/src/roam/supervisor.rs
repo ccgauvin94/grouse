@@ -25,9 +25,17 @@ impl RoamPeer {
         hub: Arc<crate::session::SessionHub>,
         cache: Arc<CacheStore>,
     ) -> Arc<Self> {
+        // Cache identity belongs to the actual peer, not to the main WebSocket
+        // URL or to a reusable label. The card fingerprint survives reconnects
+        // but changes when the label is pointed at a different machine.
+        let cache_identity = grouse_roam_core::card_fingerprint(&card)
+            .map(|fingerprint| format!("roam:{label}:{fingerprint}"))
+            .unwrap_or_else(|_| format!("roam:{label}:unverified"));
+        let cache = Arc::new(cache.scoped(&cache_identity));
         let (cmd_tx, cmd_rx) = tokio_mpsc::unbounded_channel();
         let peer = Arc::new(Self {
             label: label.clone(),
+            endpoint_id: cache_identity.clone(),
             inner: Mutex::new(PeerInner::new()),
             cmd_tx,
             cmd_rx: Arc::new(tokio::sync::Mutex::new(cmd_rx)),
@@ -320,6 +328,39 @@ impl RoamPeer {
         crate::session::goose_enrichment_retry_for(target)
     }
 
+    /// Keep only the newest queued open and release every superseded open's
+    /// admission claim. Non-open commands retain their original order in
+    /// `deferred` for the next loop iteration.
+    pub(crate) fn coalesce_open(
+        &self,
+        mut session_id: String,
+        mut cwd: String,
+        mut force: bool,
+        cmd_rx: &mut tokio_mpsc::UnboundedReceiver<PeerCommand>,
+        deferred: &mut std::collections::VecDeque<PeerCommand>,
+    ) -> (String, String, bool) {
+        while let Ok(next) = cmd_rx.try_recv() {
+            match next {
+                PeerCommand::OpenSession {
+                    session_id: newer,
+                    cwd: newer_cwd,
+                    force: newer_force,
+                } => {
+                    let discarded = self.cache_key(&session_id);
+                    let replacement = self.cache_key(&newer);
+                    if discarded != replacement {
+                        self.release_open(&discarded);
+                    }
+                    session_id = newer;
+                    cwd = newer_cwd;
+                    force = newer_force;
+                }
+                other => deferred.push_back(other),
+            }
+        }
+        (session_id, cwd, force)
+    }
+
     /// The browse-mode handshake + command loop, run inside `connect_with`'s
     /// foreground: initialize → `session/list` → resume the session that was
     /// open when the link last dropped, if any. Then serve commands until
@@ -452,9 +493,9 @@ impl RoamPeer {
             };
             match cmd {
                 PeerCommand::OpenSession {
-                    mut session_id,
-                    mut cwd,
-                    mut force,
+                    session_id,
+                    cwd,
+                    force,
                 } => {
                     // A tap that supersedes three earlier taps owes ONE load.
                     // Every open is a whole `session/load` awaited right here,
@@ -462,20 +503,13 @@ impl RoamPeer {
                     // chat the user finally tapped sat behind all of them —
                     // the "switching fast makes it hang" report. Keep only the
                     // newest open; anything queued behind it runs next.
-                    while let Ok(next) = cmd_rx.try_recv() {
-                        match next {
-                            PeerCommand::OpenSession {
-                                session_id: newer,
-                                cwd: newer_cwd,
-                                force: newer_force,
-                            } => {
-                                session_id = newer;
-                                cwd = newer_cwd;
-                                force = newer_force;
-                            }
-                            other => deferred.push_back(other),
-                        }
-                    }
+                    let (session_id, cwd, force) = self.coalesce_open(
+                        session_id,
+                        cwd,
+                        force,
+                        &mut cmd_rx,
+                        &mut deferred,
+                    );
                     let raw = self.strip_prefix(&session_id);
                     if let Err(error) = self.load_session(raw, cwd, force).await {
                         self.command_failed(format!("roam session/open: {error}"));
@@ -526,6 +560,8 @@ impl RoamPeer {
         // A dropped link loses the session as surely as closing it does; if
         // close() already ran this is a cheap no-op rewrite of the same rows.
         self.save_open_transcript();
+        // ReplayGuard owns deferred Full-refresh cleanup. Removing the marker
+        // here would let an old peer teardown erase a newer connection's claim.
         let mut inner = self.inner.lock();
         inner.conn = None;
         inner.server_capabilities = None;
@@ -572,6 +608,7 @@ impl RoamPeer {
     pub(crate) fn fail(&self, message: String) {
         // The UI elides roam status, so also log the raw failure for diagnosis.
         eprintln!("grouse-core: roam peer '{}' failed: {message}", self.label);
+        self.clear_opening();
         let mut inner = self.inner.lock();
         if inner.closing {
             return;

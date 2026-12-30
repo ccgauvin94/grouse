@@ -1314,6 +1314,9 @@ pub struct TranscriptStore {
     /// The turn watchdog reads it: a chat whose transcript has not moved and whose
     /// run the server no longer reports is a turn nothing can ever finish.
     last_change_ms: std::sync::atomic::AtomicU64,
+    /// Identity of the currently installed replay snapshot. Verification
+    /// guards capture it so a stale connection cannot roll back a newer open.
+    snapshot_generation: std::sync::atomic::AtomicU64,
     /// ONE `session/load` at a time per session.
     ///
     /// A replay APPENDS to whatever the store holds (only the merge paint
@@ -1337,6 +1340,7 @@ impl TranscriptStore {
             held_drops: std::sync::atomic::AtomicU64::new(0),
             last_change_ms: std::sync::atomic::AtomicU64::new(now_ms()),
             load_gate: tokio::sync::Mutex::new(()),
+            snapshot_generation: std::sync::atomic::AtomicU64::new(0),
             state: Mutex::new(State {
                 bubbles: Vec::new(),
                 stream_idx: None,
@@ -1523,6 +1527,34 @@ impl TranscriptStore {
                                 st.pending_echo.pop_front();
                             }
                         }
+                    }
+                }
+            }
+            // A late chunk can name an OLDER message after a newer turn has
+            // opened. Reattach to that existing bubble instead of minting a
+            // second row with the same server id and moving it to the newest
+            // position. Finalize the current bubble first so the client gets
+            // an authoritative row for both messages.
+            if !self.hold.load(std::sync::atomic::Ordering::SeqCst) && st.stream_idx.is_some() {
+                if let Some(mid) = mid {
+                    let existing = st.bubbles.iter().position(|bubble| {
+                        matches!(
+                            bubble,
+                            Bubble::Text { id, role: bubble_role, .. }
+                                if id.as_str() == mid && bubble_role == role
+                        )
+                    });
+                    if let Some(idx) = existing.filter(|idx| st.stream_idx != Some(*idx)) {
+                        if let Some(previous) = st.stream_idx {
+                            if let Some(bubble) = st.bubbles.get(previous) {
+                                ops.push(TranscriptOp::Upsert {
+                                    item: bubble.item(),
+                                });
+                            }
+                        }
+                        st.stream_idx = Some(idx);
+                        st.stream_role = role.to_string();
+                        st.stream_msg_id = mid.to_string();
                     }
                 }
             }
@@ -2337,22 +2369,42 @@ impl TranscriptStore {
     /// empty `Window` (suppressed while a replay is being ingested — the
     /// release's own paint carries the wipe).
     pub fn clear(&self) {
-        let session_id = {
+        if let Some(ops) = self.clear_silent() {
+            self.emit_clear_ops(ops);
+        }
+    }
+
+    /// Clear the store without invoking listeners. Endpoint transitions use
+    /// this while holding their state lock and flush the returned operations
+    /// after releasing it. `None` preserves the replay-held suppression rule.
+    pub(crate) fn clear_silent(&self) -> Option<Vec<TranscriptOp>> {
+        let (session_id, held) = {
             let mut st = self.state.lock();
             st.reset();
             st.generation += 1;
-            // The Reset below reaches the client unless a replay holds it.
-            note_painted(&mut st, &[], self.hold.load(std::sync::atomic::Ordering::SeqCst));
-            st.session_id.clone()
+            let held = self.hold.load(std::sync::atomic::Ordering::SeqCst);
+            note_painted(&mut st, &[], held);
+            (st.session_id.clone(), held)
         };
-        self.emit_ops(vec![
+        self.last_change_ms
+            .store(now_ms(), std::sync::atomic::Ordering::SeqCst);
+        if held {
+            self.held_drops
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return None;
+        }
+        Some(vec![
             TranscriptOp::Reset { session_id },
             TranscriptOp::Window {
                 oldest_id: String::new(),
                 has_older: false,
                 cached: false,
             },
-        ]);
+        ])
+    }
+
+    pub(crate) fn emit_clear_ops(&self, ops: Vec<TranscriptOp>) {
+        self.emit_ops(ops);
     }
 
     /// The session the held rows belong to (stamped on `Reset` ops).
@@ -2775,6 +2827,72 @@ impl TranscriptStore {
         }
     }
 
+    pub(crate) fn snapshot_generation(&self) -> u64 {
+        self.snapshot_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(crate) fn replay_snapshot_token(&self) -> Option<u64> {
+        let state = self.state.lock();
+        state
+            .held_snapshot
+            .is_some()
+            .then(|| self.snapshot_generation())
+    }
+
+    fn advance_snapshot_generation(&self) {
+        self.snapshot_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Capture the exact pre-paint state before a replay changes the visible
+    /// store. The load gate serializes callers, so the first capture wins and
+    /// later paint/verification steps cannot overwrite the rollback snapshot.
+    pub(crate) fn capture_replay_snapshot(&self) {
+        let mut st = self.state.lock();
+        let mut snapshot = st.clone();
+        snapshot.held_snapshot = None;
+        snapshot.held_view = None;
+        st.held_snapshot = Some(Box::new(snapshot));
+        self.advance_snapshot_generation();
+    }
+
+    /// Abandon a snapshot when an open cannot reach a load at all.
+    pub(crate) fn discard_replay_snapshot(&self) {
+        self.state.lock().held_snapshot = None;
+        self.advance_snapshot_generation();
+    }
+
+    /// Roll back a snapshot captured before a paint/verification, even when
+    /// no emissions hold was ever installed. The ordinary held-replay release
+    /// is a no-op unless `hold` is true, so verification cancellation needs this
+    /// explicit path to restore the exact pre-open store.
+    pub(crate) fn rollback_replay_snapshot(&self) {
+        self.hold.store(false, std::sync::atomic::Ordering::Relaxed);
+        let snapshot = self.state.lock().held_snapshot.take();
+        self.advance_snapshot_generation();
+        if let Some(snapshot) = snapshot {
+            self.restore_replay_snapshot(*snapshot);
+        } else {
+            self.state.lock().held_view = None;
+        }
+    }
+
+    /// Retain a snapshot already captured by the open path. Direct replay
+    /// callers get the same protection when no earlier capture exists.
+    pub(crate) fn capture_replay_snapshot_if_missing(&self) {
+        let mut st = self.state.lock();
+        if st.held_snapshot.is_none() {
+            let mut snapshot = st.clone();
+            snapshot.held_snapshot = None;
+            snapshot.held_view = None;
+            st.held_snapshot = Some(Box::new(snapshot));
+        }
+        // Reusing the rows does not make this an old replay lifecycle: advance
+        // the token so any verifier from an earlier load becomes inert.
+        self.advance_snapshot_generation();
+    }
+
     /// Hold (or drop) the per-mutation emissions for a replay (grouse#18). Held
     /// rows still land in the store, the cache and the window.
     pub fn hold_emissions(&self, hold: bool) {
@@ -2783,12 +2901,16 @@ impl TranscriptStore {
         // enough for a successful delta, but not for restoring an older prefix
         // or the load_older cursor after a failed paged load.
         if hold {
-            let mut snapshot = st.clone();
-            snapshot.held_snapshot = None;
-            snapshot.held_view = None;
-            st.held_snapshot = Some(Box::new(snapshot));
+            if st.held_snapshot.is_none() {
+                let mut snapshot = st.clone();
+                snapshot.held_snapshot = None;
+                snapshot.held_view = None;
+                st.held_snapshot = Some(Box::new(snapshot));
+                self.advance_snapshot_generation();
+            }
         } else {
             st.held_snapshot = None;
+            self.advance_snapshot_generation();
         }
         // What the client is looking at as the hold begins, so the release can
         // send only what changed. Taken under the state lock with the flag flip,
@@ -2862,8 +2984,17 @@ impl TranscriptStore {
     /// Release a held replay, recording whether it actually settled. Failed or
     /// cancelled loads must leave the visible cached/stale state intact.
     pub fn release_held_replay_with_status(&self, settled: bool) {
+        self.release_held_replay_with_cache_status(settled, false);
+    }
+
+    /// Release a replay while explicitly choosing whether the resulting paint
+    /// remains a cache. An empty but successful reply is not proof that an old
+    /// provisional/merge paint was authoritative; callers use this to keep it
+    /// marked stale and force a later full retry.
+    pub fn release_held_replay_with_cache_status(&self, settled: bool, cached_on_success: bool) {
         if self.hold.swap(false, std::sync::atomic::Ordering::SeqCst) {
             let snapshot = self.state.lock().held_snapshot.take();
+            self.advance_snapshot_generation();
             if !settled {
                 // A rejected or cancelled load may already have streamed a
                 // partial replay. Restore the complete pre-load state, not just
@@ -2889,7 +3020,7 @@ impl TranscriptStore {
             let was_cached = {
                 let mut st = self.state.lock();
                 let was_cached = st.cached;
-                st.cached = false;
+                st.cached = cached_on_success;
                 was_cached
             };
             self.paint_changes(was_cached);
@@ -3175,7 +3306,7 @@ impl TranscriptStore {
     pub fn keep_merge_tail(&self) -> bool {
         let mut st = self.state.lock();
         let base = st.merge_base.min(st.bubbles.len());
-        if base == 0 || base == st.bubbles.len() {
+        if base == st.bubbles.len() {
             return false;
         }
         st.bubbles.drain(..base);

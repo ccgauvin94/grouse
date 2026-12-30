@@ -279,7 +279,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
                             tint = MaterialTheme.colorScheme.outline)
                     }
                     Spacer(Modifier.width(4.dp))
-                    Text(s.title.ifBlank { "Untitled chat" }, style = MaterialTheme.typography.bodyLarge,
+                    Text((if (s.cached) "Cached · " else "") + s.title.ifBlank { "Untitled chat" }, style = MaterialTheme.typography.bodyLarge,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 // Last-message preview beats "N msgs" as a scent for which chat is which; the
@@ -288,7 +288,7 @@ fun DrawerChats(cm: ConnectionManager, onOpen: () -> Unit, onOpenProject: (Strin
                     Text(s.snippet, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                else Text(listOf("${s.messageCount} msgs", relativeTime(s.updatedAt))
+                else Text(listOf(if (s.messageCount >= 0) "${s.messageCount} msgs" else "", relativeTime(s.updatedAt))
                     .filter { it.isNotBlank() }.joinToString("  ·  "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline, maxLines = 1)
@@ -487,14 +487,14 @@ private fun ProjectSessionRow(s: SessionInfo, running: Boolean, onOpen: () -> Un
                         tint = MaterialTheme.colorScheme.outline)
                 }
                 Spacer(Modifier.width(4.dp))
-                Text(s.title.ifBlank { "Untitled chat" }, style = MaterialTheme.typography.bodyLarge,
+                Text((if (s.cached) "Cached · " else "") + s.title.ifBlank { "Untitled chat" }, style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (s.snippet.isNotBlank())
                 Text(s.snippet, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-            else Text(listOf("${s.messageCount} msgs", relativeTime(s.updatedAt))
+            else Text(listOf(if (s.messageCount >= 0) "${s.messageCount} msgs" else "", relativeTime(s.updatedAt))
                 .filter { it.isNotBlank() }.joinToString("  ·  "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline, maxLines = 1)

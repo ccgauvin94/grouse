@@ -148,6 +148,9 @@ pub enum Outcome {
 pub(crate) struct RoamPeer {
     /// Stable peer name; the routing key and the `roam:<label>:` id prefix.
     label: String,
+    /// Fingerprinted endpoint identity used for caches and hidden hosts. A
+    /// reusable label does not identify the machine behind it.
+    endpoint_id: String,
     inner: Mutex<PeerInner>,
     /// Command queue into the peer's `connect_with` foreground task.
     cmd_tx: tokio_mpsc::UnboundedSender<PeerCommand>,
@@ -178,6 +181,9 @@ struct PeerInner {
     /// Last `session/list` result, prefixed `roam:<label>:<id>` (CONTRACT §6
     /// namespace).
     sessions: Vec<SessionSummary>,
+    /// Open/verification claims queued on this peer, keyed by display session
+    /// id. The token lets an old peer/connection release only its own claim.
+    opening: HashMap<String, u64>,
     /// The raw (unprefixed) id of the session opened on this peer, if any.
     open_session_id: Option<String>,
     /// The mode the OPEN session was created in, when this client created it.
@@ -255,6 +261,7 @@ impl PeerInner {
         Self {
             status: ConnectionStatus::Connecting,
             sessions: Vec::new(),
+            opening: HashMap::new(),
             open_session_id: None,
             open_session_mode: None,
             open_session_listed: false,
@@ -279,6 +286,12 @@ impl RoamPeer {
     /// Capabilities negotiated with this peer, if known.
     pub(crate) fn server_capabilities(&self) -> Option<crate::session::ServerCapabilities> {
         self.inner.lock().server_capabilities.clone()
+    }
+
+    /// The endpoint-scoped cache view used by this peer. Core's per-session
+    /// cache operations must use this instead of the main wire's view.
+    pub(crate) fn cache_store(&self) -> Arc<CacheStore> {
+        self.cache.clone()
     }
 
     /// Whether this peer negotiated the Goose `_goose/unstable/*` surface.
@@ -458,6 +471,10 @@ impl crate::session::ChatEndpoint for RoamPeer {
         Some(self.label.clone())
     }
 
+    fn endpoint_identity(&self) -> String {
+        self.endpoint_id.clone()
+    }
+
     fn session_cwd(&self, display: &str) -> Option<String> {
         let raw = self.strip_prefix(display);
         self.inner.lock().session_cwds.get(&raw).cloned()
@@ -476,14 +493,12 @@ impl crate::session::ChatEndpoint for RoamPeer {
     }
 
     fn supports_load_session(&self) -> bool {
-        self
-            .server_capabilities()
+        self.server_capabilities()
             .is_some_and(|caps| caps.load_session)
     }
 
     fn supports_session_delete(&self) -> bool {
-        self
-            .server_capabilities()
+        self.server_capabilities()
             .is_some_and(|caps| caps.session_delete)
     }
 }
@@ -647,6 +662,9 @@ pub(crate) mod tests {
         fn display_id(&self, wire: &str) -> String {
             crate::session::display_id(Some(&self.label), wire)
         }
+        fn supports_goose(&self, _key: &str) -> bool {
+            true
+        }
         fn store(&self, key: &str) -> Arc<crate::transcript::TranscriptStore> {
             self.hub.store(key)
         }
@@ -795,6 +813,7 @@ pub(crate) mod tests {
         });
         let peer = Arc::new(RoamPeer {
             label: label.to_string(),
+            endpoint_id: format!("roam:{label}:test"),
             inner: Mutex::new(PeerInner::new()),
             cmd_tx,
             cmd_rx: Arc::new(tokio::sync::Mutex::new(slot_rx)),
@@ -1051,6 +1070,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn coalescing_opens_releases_the_superseded_claim() {
+        let listener = test_listener();
+        let (peer, mut cmd_rx) =
+            offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+        peer.apply_sessions(&list_response(&[
+            ("s1", "First", "2026-01-01T00:00:00Z"),
+            ("s2", "Second", "2026-01-02T00:00:00Z"),
+        ]));
+        peer.open_session("roam:laptop:s1".to_string(), String::new());
+        peer.open_session("roam:laptop:s2".to_string(), String::new());
+
+        let first = cmd_rx.try_recv().expect("the first queued open");
+        let PeerCommand::OpenSession {
+            session_id,
+            cwd,
+            force,
+        } = first
+        else {
+            panic!("expected OpenSession");
+        };
+        let mut deferred = std::collections::VecDeque::new();
+        let (session_id, _, _) =
+            peer.coalesce_open(session_id, cwd, force, &mut cmd_rx, &mut deferred);
+
+        assert_eq!(session_id, "s2", "the newest open wins");
+        let opening = peer.inner.lock().opening.clone();
+        assert!(
+            !opening.contains_key("roam:laptop:s1"),
+            "the discarded open must not remain admitted"
+        );
+        assert!(
+            opening.contains_key("roam:laptop:s2"),
+            "the surviving open retains its claim"
+        );
+        assert!(deferred.is_empty());
+    }
+
+    #[test]
     fn a_forced_peer_reload_queues_the_force_flag() {
         let listener = test_listener();
         let (peer, mut cmd_rx) =
@@ -1196,6 +1253,10 @@ pub(crate) mod tests {
         info.title = Some("Chat".into());
         info.updated_at = Some("2026-01-01T00:00:00Z".into());
         info.meta = Some(meta);
+        peer.inner.lock().server_capabilities = Some(crate::session::ServerCapabilities {
+            goose_support: Some(true),
+            ..Default::default()
+        });
         peer.apply_sessions(&ListSessionsResponse::new(vec![info]));
 
         // The drawer's metadata survives both the `_meta` parse and the
@@ -1950,7 +2011,15 @@ pub(crate) mod tests {
             super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:s1", true),
             "messages:0"
         );
-        assert_eq!(super::freshness_stamp(peer.host.as_ref(), &list, "roam:laptop:nope", peer.supports_goose()), "");
+        assert_eq!(
+            super::freshness_stamp(
+                peer.host.as_ref(),
+                &list,
+                "roam:laptop:nope",
+                peer.supports_goose()
+            ),
+            ""
+        );
     }
 
     /// The FileEvent/open id helper: a raw wire id gets this peer's namespace,
@@ -2261,6 +2330,7 @@ pub(crate) mod tests {
             has_recipe: false,
             has_new: false,
             archived: false,
+            cached: false,
         });
 
         peer.dispatch(SessionNotification::new(

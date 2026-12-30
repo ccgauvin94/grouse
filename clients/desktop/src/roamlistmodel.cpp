@@ -29,6 +29,7 @@ QHash<int, QByteArray> RoamListModel::roleNames() const
         {CwdRole, "cwd"},
         {ExpandedRole, "expanded"},
         {DevRole, "dev"},
+        {CachedRole, "cached"},
     };
 }
 
@@ -55,6 +56,7 @@ QVariant RoamListModel::data(const QModelIndex &index, int role) const
             case MessageCountRole: return p.sessions.size();
             case CwdRole: return QString();
             case DevRole: return false;             // a peer is not a mode
+            case CachedRole: return false;
             case SessionIdRole: return QString();   // a header is a peer, not a chat
             default: return QVariant();
             }
@@ -79,6 +81,7 @@ QVariant RoamListModel::data(const QModelIndex &index, int role) const
             // which sessions match, and stamps an effective mode on every row.
             case DevRole:
                 return s.value(QStringLiteral("mode")).toString() == QLatin1String("dev");
+            case CachedRole: return s.value(QStringLiteral("cached")).toBool();
             // Same reason as the header branch: a session row still evaluates the
             // hidden header's `status` bindings, so these must be defined too.
             case StatusRole: return p.status;

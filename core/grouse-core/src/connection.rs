@@ -6,7 +6,57 @@
 
 use super::*;
 
+fn retain_roam_map<T>(map: &mut HashMap<String, T>) {
+    map.retain(|key, _| key.starts_with(crate::session::ROAM_PREFIX));
+}
+
+fn retain_roam_set(set: &mut HashSet<String>) {
+    set.retain(|key| key.starts_with(crate::session::ROAM_PREFIX));
+}
+
+/// Hidden side-channel slots use `labels:`/`advisor:` for the main endpoint and
+/// append the peer label for a Roam endpoint.
+fn retain_peer_slots<T>(map: &mut HashMap<String, T>) {
+    map.retain(|slot, _| !slot.ends_with(':'));
+}
+
+fn retain_peer_slot_set(set: &mut HashSet<String>) {
+    set.retain(|slot| !slot.ends_with(':'));
+}
+
 impl Core {
+    fn cancelled_connection(
+        &self,
+        config: ServerConfig,
+        spec: ConnectSpec,
+    ) -> (
+        Arc<crate::spine::Conn>,
+        oneshot::Receiver<Result<(), String>>,
+    ) {
+        let (conn, ready_rx) = crate::spine::Conn::new(
+            self.inner.listener.clone(),
+            self.inner.hub.clone(),
+            self.host(),
+            config,
+            spec,
+        );
+        conn.cancel_before_start();
+        (conn, ready_rx)
+    }
+
+    pub(crate) fn cache_claim_is_current(&self, session_id: &str, claim: &CacheInvalidationClaim) -> bool {
+        if claim.token == 0 {
+            return false;
+        }
+        let state = self.inner.state.lock();
+        state.conn_gen == claim.generation
+            && state.opening.get(session_id).is_some_and(|(token, generation)| {
+                *generation == claim.generation && Some(*token) == claim.open_token
+            })
+            && state.pending_cache_invalidation.get(session_id) == Some(claim)
+            && self.inner.cache.endpoint().as_deref() == claim.endpoint.as_deref()
+    }
+
     /// Build a fresh connection: gracefully shut down any current one, wire
     /// the hooks, register the conn for the unstable shim, and spawn the
     /// connection task. Returns the conn and the ready receiver (the bounded
@@ -21,7 +71,34 @@ impl Core {
         Arc<crate::spine::Conn>,
         oneshot::Receiver<Result<(), String>>,
     ) {
-        self.connect_with(config, spec, suppress_replay, merge_replay, true)
+        self.connect_impl_with_claim(
+            config,
+            spec,
+            suppress_replay,
+            merge_replay,
+            CacheInvalidationClaim::default(),
+        )
+    }
+
+    pub(crate) fn connect_impl_with_claim(
+        &self,
+        config: ServerConfig,
+        spec: ConnectSpec,
+        suppress_replay: bool,
+        merge_replay: bool,
+        cache_claim: CacheInvalidationClaim,
+    ) -> (
+        Arc<crate::spine::Conn>,
+        oneshot::Receiver<Result<(), String>>,
+    ) {
+        self.connect_with(
+            config,
+            spec,
+            suppress_replay,
+            merge_replay,
+            true,
+            cache_claim,
+        )
     }
 
     /// [`Self::connect_impl`], saying whether this is a FRESH connect (someone
@@ -39,10 +116,55 @@ impl Core {
         suppress_replay: bool,
         merge_replay: bool,
         fresh: bool,
+        cache_claim: CacheInvalidationClaim,
     ) -> (
         Arc<crate::spine::Conn>,
         oneshot::Receiver<Result<(), String>>,
     ) {
+        // Endpoint identity, generation, and main-state replacement are one
+        // critical section. List publication and cache invalidation take the
+        // same lock, so neither can interleave with this transition.
+        let _endpoint_guard = self.inner.endpoint_lock.lock();
+        let endpoint = format!(
+            "{}://{}:{}",
+            if config.use_tls { "wss" } else { "ws" },
+            config.host, config.port
+        );
+        let previous_endpoint = self.inner.cache.endpoint();
+        let endpoint_changed = previous_endpoint
+            .as_deref()
+            .is_some_and(|previous| previous != endpoint.as_str());
+        let seed_directory = previous_endpoint.is_none() || endpoint_changed;
+        if self
+            .inner
+            .endpoint_transitioning
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            drop(_endpoint_guard);
+            self.emit_status(ConnectionStatus::Error {
+                message: "endpoint change in progress; retry the connection".to_string(),
+            });
+            return self.cancelled_connection(config, spec);
+        }
+        if let ConnectSpec::Resume { session_id, .. } = &spec {
+            if cache_claim.token != 0
+                && (cache_claim.endpoint.as_deref() != Some(endpoint.as_str())
+                    || !self.cache_claim_is_current(session_id, &cache_claim))
+            {
+                drop(_endpoint_guard);
+                session::DispatchHost::cache_invalidation_claim(
+                    self,
+                    session_id,
+                    false,
+                    cache_claim.clone(),
+                );
+                self.endpoint_change_open_failed(session_id);
+                return self.cancelled_connection(config, spec);
+            }
+        }
+        self.inner
+            .endpoint_transitioning
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         let gen = {
             let mut state = self.inner.state.lock();
             state.conn_gen += 1;
@@ -56,7 +178,10 @@ impl Core {
                     gen,
                     expected: Some(crate::session::display_id(None, session_id)),
                 }),
-                ConnectSpec::New { .. } => Some(OpenWatch { gen, expected: None }),
+                ConnectSpec::New { .. } => Some(OpenWatch {
+                    gen,
+                    expected: None,
+                }),
                 ConnectSpec::Attach => None,
             };
             gen
@@ -86,6 +211,8 @@ impl Core {
             config.clone(),
             spec,
         );
+        conn.set_generation(gen);
+        conn.set_cache_claim(cache_claim);
         conn.set_features(self.features());
         conn.set_projects(
             self.projects_enabled() && self.features() && self.grouse_tools_enabled(),
@@ -109,12 +236,103 @@ impl Core {
             config.accept_invalid_certs,
             config.ca_cert_pem.clone(),
         );
-        let task_conn = conn.clone();
-        let task = crate::roam::runtime().spawn(async move {
-            let result = crate::spine::run_connection(task_conn.clone(), transport).await;
-            task_conn.on_connection_ended(result);
-        });
+        self.inner.cache.set_endpoint(&endpoint);
+        let mut main_clear = Vec::new();
+        if endpoint_changed {
+            // A different main server may reuse the same session ids. Clear only
+            // main-wire state; Roam peers are parallel connections and their live
+            // turns, replay gates, stores, and caches must survive this change.
+            let mut state = self.inner.state.lock();
+            state.sessions.clear();
+            retain_roam_map(&mut state.session_freshness);
+            retain_roam_map(&mut state.session_cwds);
+            retain_roam_map(&mut state.sync_stamps);
+            retain_roam_set(&mut state.in_flight);
+            retain_roam_set(&mut state.replaying);
+            retain_roam_set(&mut state.replay_admission_hold);
+            retain_roam_map(&mut state.opening);
+            retain_roam_map(&mut state.backfill);
+            retain_roam_map(&mut state.pending);
+            retain_roam_map(&mut state.pending_cache_invalidation);
+            retain_roam_set(&mut state.suppressing);
+            retain_roam_set(&mut state.quiet_replays);
+            retain_roam_map(&mut state.replay_seen);
+            retain_roam_set(&mut state.incomplete);
+            retain_roam_map(&mut state.active_runs);
+            retain_roam_map(&mut state.unstreamed_runs);
+            retain_roam_map(&mut state.ended_runs);
+            retain_roam_map(&mut state.session_configs);
+            retain_roam_map(&mut state.session_models);
+            retain_roam_map(&mut state.turn_runs);
+            retain_roam_map(&mut state.turn_mark);
+            retain_roam_map(&mut state.turn_ask);
+            retain_roam_set(&mut state.touched_during_turn);
+            retain_roam_map(&mut state.turn_review);
+            retain_roam_map(&mut state.last_turn_review);
+            retain_roam_map(&mut state.advisor_notes);
+            retain_roam_set(&mut state.advisor_followup);
+            retain_roam_map(&mut state.advisor_epoch);
+            retain_roam_map(&mut state.advisor_review);
+            retain_roam_map(&mut state.advisor_pending);
+            retain_roam_map(&mut state.presence_probed_at);
+            retain_roam_map(&mut state.session_modes);
+            retain_roam_map(&mut state.message_counts);
+            retain_peer_slots(&mut state.label_pending);
 
+            // Hidden hosts are endpoint-owned too. Remove the main slots and
+            // their hidden ids, while leaving peer slots and peer backoff intact.
+            let main_hidden: HashSet<String> = state
+                .summarizer_sessions
+                .iter()
+                .filter(|(slot, _)| slot.ends_with(':'))
+                .map(|(_, (hidden, _, _))| hidden.clone())
+                .collect();
+            retain_peer_slots(&mut state.summarizer_sessions);
+            retain_peer_slots(&mut state.summarizer_pins);
+            retain_peer_slot_set(&mut state.summarizer_busy);
+            state.summarizer_ids.retain(|id| !main_hidden.contains(id));
+            state
+                .summarizer_replies
+                .retain(|id, _| !main_hidden.contains(id));
+            state.hidden_backoff.retain(|purpose, _| {
+                purpose != "tasks"
+                    && purpose != "labels:"
+                    && purpose != "advisor:"
+                    && !purpose.starts_with("file:main:")
+            });
+            state.hidden_work.clear();
+            for kind in ["advisor", "labels"] {
+                let prefix = format!("{kind}:");
+                let count = state
+                    .summarizer_busy
+                    .iter()
+                    .filter(|slot| slot.starts_with(&prefix))
+                    .count() as i32;
+                if count > 0 {
+                    state.hidden_work.insert(kind.to_string(), count);
+                }
+            }
+            state.resync_ticks = 0;
+            state.touch_gen += 1;
+            drop(state);
+            self.inner
+                .hidden_generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            main_clear = self.inner.hub.clear_main();
+            self.inner.tasks_session.lock().take();
+            // Hidden hosts are cheap to recreate and may have been minted by an
+            // in-flight request on the old identity. Drop them all; the generation
+            // guard below prevents that old request from publishing one back.
+            self.inner.file_sessions.lock().clear();
+            self.inner
+                .tool_prefix
+                .lock()
+                .retain(|key, _| !key.starts_with(':'));
+            self.inner.thread_map.lock().clear();
+            self.inner.pending_project.lock().take();
+            self.inner.last_notes.lock().clear();
+            self.inner.issue_rows.lock().clear();
+        }
         {
             let mut state = self.inner.state.lock();
             state.last_config = Some(config);
@@ -125,7 +343,27 @@ impl Core {
             }
         }
         *self.inner.conn.lock() = Some(conn.clone());
-        *self.inner.conn_task.lock() = Some(task);
+        drop(_endpoint_guard);
+        for (store, ops) in main_clear {
+            store.emit_clear_ops(ops);
+        }
+        if seed_directory {
+            // UI callbacks stay outside the endpoint-transition lock. Load only
+            // this endpoint's directory; foreign cached rows remain unreadable.
+            self.seed_cached_directory();
+        }
+        {
+            let _endpoint_guard = self.inner.endpoint_lock.lock();
+            let task_conn = conn.clone();
+            let task = crate::roam::runtime().spawn(async move {
+                let result = crate::spine::run_connection(task_conn.clone(), transport).await;
+                task_conn.on_connection_ended(result);
+            });
+            *self.inner.conn_task.lock() = Some(task);
+            self.inner
+                .endpoint_transitioning
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+        }
         (conn, ready_rx)
     }
 
@@ -141,16 +379,13 @@ impl Core {
         });
     }
 
-    /// Mirror a conn status transition emitted by a specific wire. The direct
-    /// callers (live new/load reuse) have no wire generation — they emit on
-    /// behalf of the current one and stay unguarded.
-    pub(crate) fn on_conn_status(&self, status: ConnectionStatus) {
-        self.on_conn_status_from(None, status);
-    }
-
     pub(crate) fn on_conn_status_from(&self, gen: Option<u64>, status: ConnectionStatus) {
         if let Some(gen) = gen {
-            let current = self.inner.state.lock().conn_gen == gen;
+            let current = self.inner.state.lock().conn_gen == gen
+                && !self
+                    .inner
+                    .endpoint_transitioning
+                    .load(std::sync::atomic::Ordering::SeqCst);
             if !current {
                 return; // a superseded wire cannot rewind the current state
             }
@@ -214,9 +449,11 @@ impl Core {
                     // in flight.
                     if state.in_flight.contains(&key) {
                         state.incomplete.insert(key.clone());
-                    } else {
-                        state.incomplete.remove(&key);
                     }
+                    // A non-empty replay clears incomplete in replay_held.
+                    // Preserve an existing flag here: an empty/ambiguous replay
+                    // deliberately leaves it set so Ready cannot certify stale
+                    // paint or save it with a freshness token.
                 }
                 self.save_cache_for(&key);
                 // Record the server's current stamp from a session/info probe
@@ -226,6 +463,7 @@ impl Core {
                 self.refresh_stamp(&key, false);
             }
             self.flush_pending();
+            self.start_sync_poll();
             // A review whose reply was stranded by the dead wire can be resynced now.
             self.retry_pending_advisor_reviews();
             // A successful plain-ACP load has no session/info probe to refresh
@@ -254,7 +492,9 @@ impl Core {
         let host = self.host();
         for key in keys {
             self.inner.state.lock().active_runs.remove(&key);
-            self.inner.listener.on_active_run(key.clone(), String::new());
+            self.inner
+                .listener
+                .on_active_run(key.clone(), String::new());
             crate::session::DispatchHost::turn_lost(&*host, &key);
         }
     }
@@ -336,7 +576,9 @@ impl Core {
                 // DURING our turn is the exception: re-baselining here would
                 // hide the remote rows forever (finish_turn re-arms the resync).
                 if !remote_touched && !updated_at.is_empty() && message_count >= 0 {
-                    state.sync_stamps.insert(key.clone(), (updated_at, message_count));
+                    state
+                        .sync_stamps
+                        .insert(key.clone(), (updated_at, message_count));
                 }
             }
             // Stamping is all this save is for, so it never runs over an EMPTY
@@ -363,14 +605,27 @@ impl Core {
     /// means the main wire reconnects ATTACHED, never repainting the peer's
     /// chat with a stale main session (bind == display; grouse#58aaef0a).
     pub(crate) fn on_connection_ended(&self, gen: u64, _result: Result<(), String>) {
+        let _endpoint_guard = self.inner.endpoint_lock.lock();
+        // Release only opens owned by the connection that ended. A newer
+        // connection may already have claimed the same session id.
+        self.inner.state.lock().opening.retain(|key, (_, owner)| {
+            key.starts_with(crate::session::ROAM_PREFIX) || *owner != gen
+        });
         let resume = {
-            let state = self.inner.state.lock();
+            let mut state = self.inner.state.lock();
+            // Teardown from a superseded wire is inert. In particular, it must
+            // not clear a Full-refresh claim armed by the newer generation.
+            if state.conn_gen != gen {
+                return;
+            }
+            // A failed main-wire setup must not leave a deferred Full-refresh
+            // invalidation for a later, unrelated replay to consume.
+            state
+                .pending_cache_invalidation
+                .retain(|key, _| key.starts_with(crate::session::ROAM_PREFIX));
             if state.user_disconnect {
                 drop(state);
                 crate::spine::set_current_conn(None);
-                return;
-            }
-            if state.conn_gen != gen {
                 return;
             }
             let displayed = self.inner.hub.displayed_key();
@@ -390,6 +645,7 @@ impl Core {
                 _ => None,
             }
         };
+        drop(_endpoint_guard);
         crate::spine::set_current_conn(None);
         self.schedule_reconnect(resume);
     }
@@ -431,7 +687,14 @@ impl Core {
         let Some(resume) = resume else {
             // No main-owned chat on screen: bring the wire back WITHOUT binding
             // one (a roam chat or a landing page is still displayed).
-            let (_, _rx) = self.connect_with(config, ConnectSpec::Attach, false, false, false);
+            let (_, _rx) = self.connect_with(
+                config,
+                ConnectSpec::Attach,
+                false,
+                false,
+                false,
+                CacheInvalidationClaim::default(),
+            );
             return;
         };
         // The reader may have switched to a peer chat during the backoff. The
@@ -445,7 +708,14 @@ impl Core {
                 && !resume.starts_with(crate::session::ROAM_PREFIX)
         };
         if !still_displayed {
-            let (_, _rx) = self.connect_with(config, ConnectSpec::Attach, false, false, false);
+            let (_, _rx) = self.connect_with(
+                config,
+                ConnectSpec::Attach,
+                false,
+                false,
+                false,
+                CacheInvalidationClaim::default(),
+            );
             return;
         }
         let cwd = self.resolve_cwd(&resume);
@@ -486,6 +756,7 @@ impl Core {
             suppress,
             false,
             false,
+            CacheInvalidationClaim::default(),
         );
     }
 

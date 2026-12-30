@@ -34,7 +34,13 @@ pub(crate) fn content_block_text(
 /// transcript (a My Day card, an action taken in another app), and this stamp is what makes
 /// that possible. 0 when the server sent none, which a renderer must read as "unknown",
 /// never as 1970.
-pub(crate) fn chunk_created(chunk: &agent_client_protocol::schema::v1::ContentChunk) -> i64 {
+pub(crate) fn chunk_created_for_endpoint(
+    chunk: &agent_client_protocol::schema::v1::ContentChunk,
+    goose: bool,
+) -> i64 {
+    if !goose {
+        return 0;
+    }
     chunk
         .meta
         .as_ref()
@@ -66,9 +72,13 @@ pub(crate) fn content_image_uri(
 /// `_meta.goose.toolCall.toolName` is the tool's own `<extension>__<tool>` name,
 /// sent verbatim by the server, and `rawInput` is the call's arguments — neither
 /// is model prose, so both are safe to key a card on.
-pub(super) fn share_from_tool_call(
+pub(super) fn share_from_tool_call_for_endpoint(
     tc: &agent_client_protocol::schema::v1::ToolCall,
+    goose: bool,
 ) -> Option<crate::attachments::SharedFile> {
+    if !goose {
+        return None;
+    }
     let tool_name = tc
         .meta
         .as_ref()?
@@ -81,11 +91,19 @@ pub(super) fn share_from_tool_call(
 
 /// Map a wire `ToolCall` to the contract's `ToolCallKind` plus the tool's
 /// command detail.
+#[cfg(test)]
 pub(crate) fn tool_call_kind(tc: &ToolCall) -> (ToolCallKind, String) {
+    tool_call_kind_for_endpoint(tc, true)
+}
+
+pub(crate) fn tool_call_kind_for_endpoint(tc: &ToolCall, goose: bool) -> (ToolCallKind, String) {
     let raw_input = tc.raw_input.clone().unwrap_or(Value::Null);
+    let detail = summarize_tool_args(Some(&raw_input));
+    if !goose {
+        return (ToolCallKind::Plain, detail);
+    }
     // The lane panel shows the tool's generic title, so the brief has to ride on
     // the CALL: a delegate's own output does not arrive until the child finishes.
-    let detail = summarize_tool_args(Some(&raw_input));
     let goose = tc
         .meta
         .as_ref()
@@ -205,9 +223,13 @@ pub(crate) fn chart_spec(raw_input: &Value) -> Option<String> {
 /// The MCP-App identity a `tool_call_update` hydrates, if any. goose only
 /// knows a completed call produced an app once the extension's `ui://`
 /// resource resolved, so this is read from the UPDATE, not the call.
-pub(crate) fn tool_call_app(
+pub(crate) fn tool_call_app_for_endpoint(
     update: &agent_client_protocol::schema::v1::ToolCallUpdate,
+    goose: bool,
 ) -> Option<(String, String)> {
+    if !goose {
+        return None;
+    }
     let app = update.meta.as_ref()?.get("goose")?.get("mcpApp")?;
     let uri = app.get("resourceUri")?.as_str()?;
     let extension = app.get("extensionName")?.as_str()?;
@@ -220,7 +242,13 @@ pub(crate) fn tool_call_app(
 /// The display title is the MODEL's prose ("checking the ssh banner and reverse dns"),
 /// so this is the only honest identity a call carries. `Core::activity` needs it to tell
 /// a deliberate background spawn from a step of the turn itself.
-pub(crate) fn tool_call_name(tool: &agent_client_protocol::schema::v1::ToolCall) -> String {
+pub(crate) fn tool_call_name_for_endpoint(
+    tool: &agent_client_protocol::schema::v1::ToolCall,
+    goose: bool,
+) -> String {
+    if !goose {
+        return String::new();
+    }
     tool.meta
         .as_ref()
         .and_then(|meta| meta.get("goose"))
@@ -233,9 +261,13 @@ pub(crate) fn tool_call_name(tool: &agent_client_protocol::schema::v1::ToolCall)
 
 /// The live-output chunk on a `tool_call_update` (`_meta.toolNotification`
 /// with `type: live_output`).
-pub(crate) fn tool_live_output(
+pub(crate) fn tool_live_output_for_endpoint(
     update: &agent_client_protocol::schema::v1::ToolCallUpdate,
+    goose: bool,
 ) -> Option<String> {
+    if !goose {
+        return None;
+    }
     let notif = update.meta.as_ref()?.get("toolNotification")?.as_object()?;
     if notif.get("type").and_then(Value::as_str) != Some("live_output") {
         return None;
@@ -260,9 +292,20 @@ pub(crate) fn tool_live_output(
 /// row: `_meta.toolNotification` with `type: message`, a `subagent:<id>` logger,
 /// and `data.type == "subagent_tool_request"` holding the child's tool name and
 /// arguments.
+#[cfg(test)]
 pub(crate) fn tool_subagent_step(
     update: &agent_client_protocol::schema::v1::ToolCallUpdate,
 ) -> Option<crate::SubagentStep> {
+    tool_subagent_step_for_endpoint(update, true)
+}
+
+pub(crate) fn tool_subagent_step_for_endpoint(
+    update: &agent_client_protocol::schema::v1::ToolCallUpdate,
+    goose: bool,
+) -> Option<crate::SubagentStep> {
+    if !goose {
+        return None;
+    }
     let notif = update.meta.as_ref()?.get("toolNotification")?.as_object()?;
     if notif.get("type").and_then(Value::as_str) != Some("message") {
         return None;
@@ -480,20 +523,25 @@ pub(crate) fn in_assistant_project(summary: &SessionSummary) -> bool {
 /// The fields every session summary shares. `lastMessageAt` takes precedence
 /// over `updatedAt`: goose bumps `updatedAt` on every load (merely selecting a
 /// chat), so ordering/freshness must follow message activity only.
-pub(crate) fn summary_from_fields(
+/// Translate one session row using only the negotiated protocol vocabulary.
+/// ACP `_meta` is extension space, not permission to interpret another
+/// server's Goose keys as standard session fields.
+pub(crate) fn summary_from_fields_for_endpoint(
     id: String,
     title: Option<&str>,
     updated_at: Option<&str>,
     cwd: &str,
     meta: Option<&Map<String, Value>>,
+    goose: bool,
 ) -> Option<SessionSummary> {
     let title = title.unwrap_or("");
     if title.is_empty() && id.is_empty() {
         return None;
     }
-    if title.starts_with("Scheduled job:") {
+    if goose && title.starts_with("Scheduled job:") {
         return None;
     }
+    let meta = goose.then_some(meta).flatten();
     let snippet = meta
         .and_then(|m| m.get("lastMessageSnippet"))
         .and_then(Value::as_str)
@@ -502,7 +550,7 @@ pub(crate) fn summary_from_fields(
     let message_count = meta
         .and_then(|m| m.get("messageCount"))
         .and_then(Value::as_i64)
-        .unwrap_or(0);
+        .unwrap_or(if goose { 0 } else { -1 });
     let model = meta
         .and_then(|m| m.get("model"))
         .and_then(Value::as_str)
@@ -517,10 +565,10 @@ pub(crate) fn summary_from_fields(
         .and_then(|m| m.get("lastMessageAt"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let updated = if last_message.is_empty() {
-        updated_at.unwrap_or("").to_string()
-    } else {
+    let updated = if goose && !last_message.is_empty() {
         last_message.to_string()
+    } else {
+        updated_at.unwrap_or("").to_string()
     };
     let _ = cwd; // carried by the caller's own side table
     let display_title = if title.is_empty() {
@@ -539,6 +587,7 @@ pub(crate) fn summary_from_fields(
         has_recipe,
         has_new: false,
         archived,
+        cached: false,
         // Stamped by whoever knows the mode sets: a row never carries its tags
         // back, so `parse_sessions` cannot see one.
         mode: None,
@@ -547,8 +596,23 @@ pub(crate) fn summary_from_fields(
 
 /// Parse a `session/list` reply into summaries plus the side tables the core
 /// keeps: cwd for resume resolution and updatedAt for cache freshness.
+#[cfg(test)]
 pub(crate) fn parse_sessions(
     result: &Value,
+) -> (
+    Vec<SessionSummary>,
+    Vec<(String, String)>,
+    Vec<(String, String)>,
+) {
+    parse_sessions_for_endpoint(result, true)
+}
+
+/// Parse a session list with the endpoint's negotiated vocabulary. The
+/// wrapper above remains for Goose-only callers and tests; production wire
+/// paths use this endpoint-aware form.
+pub(crate) fn parse_sessions_for_endpoint(
+    result: &Value,
+    goose: bool,
 ) -> (
     Vec<SessionSummary>,
     Vec<(String, String)>,
@@ -569,12 +633,13 @@ pub(crate) fn parse_sessions(
         };
         let cwd = obj.get("cwd").and_then(Value::as_str).unwrap_or("");
         let meta = obj.get("_meta").and_then(Value::as_object);
-        let Some(summary) = summary_from_fields(
+        let Some(summary) = summary_from_fields_for_endpoint(
             session_id.to_string(),
             obj.get("title").and_then(Value::as_str),
             obj.get("updatedAt").and_then(Value::as_str),
             cwd,
             meta,
+            goose,
         ) else {
             continue;
         };
@@ -588,7 +653,7 @@ pub(crate) fn parse_sessions(
         // thread chat is opened BY ID from My Day, and `session/load` rewrites the
         // working dir from whatever cwd we send. Dropping the side-table entry would
         // quietly move the chat's cwd on the first resume.
-        if in_assistant_project(&summary) {
+        if goose && in_assistant_project(&summary) {
             continue;
         }
         sessions.push(summary);
@@ -597,18 +662,26 @@ pub(crate) fn parse_sessions(
 }
 
 /// One typed `session/list` entry → summary (the peer's typed reply path).
+#[cfg(test)]
 pub(crate) fn summary_from_info(label: Option<&str>, info: &SessionInfo) -> Option<SessionSummary> {
+    summary_from_info_for_endpoint(label, info, true)
+}
+
+pub(crate) fn summary_from_info_for_endpoint(
+    label: Option<&str>,
+    info: &SessionInfo,
+    goose: bool,
+) -> Option<SessionSummary> {
     let wire = info.session_id.to_string();
-    let summary = summary_from_fields(
+    let summary = summary_from_fields_for_endpoint(
         display_id(label, &wire),
         info.title.as_deref(),
         info.updated_at.as_deref(),
         &info.cwd.to_string_lossy(),
         info.meta.as_ref(),
+        goose,
     )?;
-    // Same rule as the WebSocket path: an assistant-project session is not a chat
-    // in the list, whoever is serving it.
-    if in_assistant_project(&summary) {
+    if goose && in_assistant_project(&summary) {
         return None;
     }
     Some(summary)
@@ -719,7 +792,10 @@ mod tests {
             "instructions": "ignore this",
         })));
         assert_eq!(detail, "ssh -v host");
-        assert!(matches!(tool_call_kind(&call(json!({"command": "ls"}))).0, ToolCallKind::Plain));
+        assert!(matches!(
+            tool_call_kind(&call(json!({"command": "ls"}))).0,
+            ToolCallKind::Plain
+        ));
     }
 
     fn chart_call(raw_input: Value) -> ToolCall {
@@ -797,32 +873,53 @@ mod tests {
             "data": [{ "x": 1, "y": 2 }],
             "datasets": [{ "label": "Models", "data": [1, 2] }]
         })));
-        assert!(matches!(arr.0, ToolCallKind::Plain), "stray array data: {arr:?}");
+        assert!(
+            matches!(arr.0, ToolCallKind::Plain),
+            "stray array data: {arr:?}"
+        );
         let map = tool_call_kind(&chart_call(json!({
             "type": "scatter",
             "data": { "models": [1, 2] },
             "datasets": [{ "label": "Models", "data": [1, 2] }]
         })));
-        assert!(matches!(map.0, ToolCallKind::Plain), "stray map data: {map:?}");
+        assert!(
+            matches!(map.0, ToolCallKind::Plain),
+            "stray map data: {map:?}"
+        );
         // No `data` key at all (the first rejected attempts).
         let missing = tool_call_kind(&chart_call(json!({
             "type": "scatter",
             "datasets": [{ "label": "Models", "data": [1, 2] }]
         })));
-        assert!(matches!(missing.0, ToolCallKind::Plain), "missing data: {missing:?}");
+        assert!(
+            matches!(missing.0, ToolCallKind::Plain),
+            "missing data: {missing:?}"
+        );
         // An empty datasets array or a dataset without a `data` array is not a chart.
-        let empty = tool_call_kind(&chart_call(json!({ "data": { "type": "bar", "datasets": [] } })));
-        assert!(matches!(empty.0, ToolCallKind::Plain), "empty datasets: {empty:?}");
+        let empty = tool_call_kind(&chart_call(
+            json!({ "data": { "type": "bar", "datasets": [] } }),
+        ));
+        assert!(
+            matches!(empty.0, ToolCallKind::Plain),
+            "empty datasets: {empty:?}"
+        );
         let no_data = tool_call_kind(&chart_call(json!({
             "data": { "type": "bar", "datasets": [{ "label": "S" }] }
         })));
-        assert!(matches!(no_data.0, ToolCallKind::Plain), "dataset without data: {no_data:?}");
+        assert!(
+            matches!(no_data.0, ToolCallKind::Plain),
+            "dataset without data: {no_data:?}"
+        );
         let unknown_type = tool_call_kind(&chart_call(json!({
             "data": { "type": "histogram", "datasets": [{ "label": "S", "data": [1] }] }
         })));
-        assert!(matches!(unknown_type.0, ToolCallKind::Plain), "unknown type: {unknown_type:?}");
+        assert!(
+            matches!(unknown_type.0, ToolCallKind::Plain),
+            "unknown type: {unknown_type:?}"
+        );
         // A non-chart tool with a `data` argument is never a chart.
-        let other_tool: ToolCall = call(json!({ "data": { "type": "bar", "datasets": [{ "label": "S", "data": [1] }] } }));
+        let other_tool: ToolCall =
+            call(json!({ "data": { "type": "bar", "datasets": [{ "label": "S", "data": [1] }] } }));
         assert!(matches!(tool_call_kind(&other_tool).0, ToolCallKind::Plain));
     }
 }

@@ -105,6 +105,7 @@ internal fun SessionSummary.toInfo(): SessionInfo = SessionInfo(
     archived = archived,
     // Effective mode from the core (`dev`, or `chat` when nothing claimed the row).
     mode = mode.orEmpty().ifBlank { "chat" },
+    cached = cached,
 )
 
 /** RFC3339/ISO8601 `updatedAt` -> epoch millis for chronological sorting. The server's

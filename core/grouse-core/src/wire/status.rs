@@ -27,6 +27,17 @@ impl Conn {
     /// marking the end deliberate: the handshake's idle select returns and the
     /// SDK shuts the connection down gracefully (Close frame included), and
     /// `on_connection_ended` surfaces no failure for it.
+    /// Cancel a connection that was constructed but never registered or started.
+    /// Unlike `shutdown`, this does not touch permission ownership belonging to
+    /// another live connection.
+    pub(crate) fn cancel_before_start(&self) {
+        self.inner.closing.store(true, Ordering::SeqCst);
+        if let Some(tx) = self.inner.ready.lock().take() {
+            let _ = tx.send(Err("connection cancelled".to_string()));
+        }
+        self.inner.shutdown.notify_waiters();
+    }
+
     pub(crate) fn shutdown(&self) {
         self.inner.closing.store(true, Ordering::SeqCst);
         // A `connect()` still parked on this wire must wake NOW, not after the
@@ -93,6 +104,22 @@ impl Conn {
     /// Current connection status snapshot.
     pub fn status(&self) -> ConnectionStatus {
         self.inner.status.lock().clone()
+    }
+
+    pub(crate) fn set_generation(&self, generation: u64) {
+        self.inner.generation.store(generation, Ordering::SeqCst);
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.inner.generation.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_cache_claim(&self, claim: crate::session::CacheInvalidationClaim) {
+        *self.inner.cache_claim.lock() = claim;
+    }
+
+    pub(crate) fn cache_claim(&self) -> crate::session::CacheInvalidationClaim {
+        self.inner.cache_claim.lock().clone()
     }
 
     /// The session bound by `session/new` / `session/load`, if any.
@@ -343,11 +370,11 @@ impl Conn {
         }
         self.inner.suppress_replay.store(false, Ordering::SeqCst);
         self.inner.merge_replay.store(false, Ordering::SeqCst);
-        // Still armed here => the replay produced nothing, so the server's copy
-        // of this session is empty and the painted rows are gone from it.
-        // Replay chunks precede the load reply, so nothing is racing this.
+        // `replay_held` has already settled or rolled back the provisional
+        // paint. Do not supersede it again here: an ambiguous empty reply must
+        // retain that paint for a later full-load retry, while an authoritative
+        // empty reply was already cleared by the replay itself.
         if let Some(session_id) = self.inner.session_id.lock().clone() {
-            self.store_for(&session_id).supersede_provisional();
             let key = crate::session::display_id(self.inner.label.as_deref(), &session_id);
             self.inner.host.end_replay(&key);
         }
