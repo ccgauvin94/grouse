@@ -144,6 +144,7 @@ impl CoreListener for RecordingListener {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum UEv {
     ConfigValue(String, String),
+    Elicitation(grouse_core::SessionOwner, String, String, String),
     Error(String, String),
 }
 
@@ -171,7 +172,6 @@ impl GrouseUnstableListener for UnstableRecorder {
     ignored_unstable_callbacks! {
         on_export(_data: String),
         on_recipe_params(_owner: grouse_core::SessionOwner, _request_id: String, _parameters: String),
-        on_elicitation(_owner: grouse_core::SessionOwner, _request_id: String, _schema: String, _session_id: String),
         on_compaction_status(_message: String),
         on_usage(_used: i64, _size: i64, _cost: f64),
         on_message_usage(_output_tokens: u64, _elapsed_ms: u64, _time_to_first_token_ms: u64, _cost: f64),
@@ -196,6 +196,18 @@ impl GrouseUnstableListener for UnstableRecorder {
 
     fn on_config_value(&self, key: String, value: String) {
         let _ = self.tx.send(UEv::ConfigValue(key, value));
+    }
+
+    fn on_elicitation(
+        &self,
+        owner: grouse_core::SessionOwner,
+        request_id: String,
+        schema: String,
+        session_id: String,
+    ) {
+        let _ = self
+            .tx
+            .send(UEv::Elicitation(owner, request_id, schema, session_id));
     }
 
     fn on_error(&self, method: String, message: String) {

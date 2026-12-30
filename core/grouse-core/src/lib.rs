@@ -1562,8 +1562,9 @@ impl Drop for OpenGuard {
 
 struct CoreInner {
     listener: Arc<dyn CoreListener>,
-    /// Keeps the portable Core listener registered for standard ACP forms.
-    /// The unstable shim may register its own listener independently.
+    /// Keeps the portable Core listener registered as the fallback for standard
+    /// ACP forms. The unstable shim's explicit listener takes precedence when
+    /// both are active for the same owner.
     _server_requests: crate::spine::ServerRequestListenerGuard,
     /// Outbound image rescale (CONTRACT §8.1): every `PromptBlock::Image` the
     /// UI hands in is downscaled to imgrescale::MAX_EDGE before it reaches the
@@ -1843,7 +1844,7 @@ impl Core {
     pub fn new(listener: Box<dyn CoreListener>, cache_dir: String) -> Arc<Self> {
         install_panic_log();
         let listener: Arc<dyn CoreListener> = Arc::from(listener);
-        let server_requests = crate::spine::register_server_request_listener({
+        let server_requests = crate::spine::register_fallback_server_request_listener({
             let listener = listener.clone();
             Arc::new(move |method: &str, owner: SessionOwner, request_id: String, params: Value| {
                 if method != "elicitation/create" {

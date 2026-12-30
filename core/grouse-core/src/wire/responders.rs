@@ -348,6 +348,9 @@ type ServerRequestFn = Arc<dyn Fn(&str, SessionOwner, String, Value) + Send + Sy
 struct ServerRequestListener {
     active: AtomicBool,
     owner: std::sync::atomic::AtomicUsize,
+    /// Portable Core listeners are fallbacks: an explicitly registered
+    /// GrouseUnstable listener for the same owner must handle the request first.
+    fallback: bool,
     f: ServerRequestFn,
 }
 
@@ -373,9 +376,26 @@ impl Drop for ServerRequestListenerGuard {
 pub fn register_server_request_listener(
     f: Arc<dyn Fn(&str, SessionOwner, String, Value) + Send + Sync + 'static>,
 ) -> ServerRequestListenerGuard {
+    register_server_request_listener_with_fallback(f, false)
+}
+
+/// Register the portable Core listener as a fallback. GrouseUnstable is the
+/// explicit listener for both recipe params and elicitation; without it, the
+/// Core listener is what makes standard ACP `elicitation/create` usable.
+pub(crate) fn register_fallback_server_request_listener(
+    f: Arc<dyn Fn(&str, SessionOwner, String, Value) + Send + Sync + 'static>,
+) -> ServerRequestListenerGuard {
+    register_server_request_listener_with_fallback(f, true)
+}
+
+fn register_server_request_listener_with_fallback(
+    f: Arc<dyn Fn(&str, SessionOwner, String, Value) + Send + Sync + 'static>,
+    fallback: bool,
+) -> ServerRequestListenerGuard {
     let entry = Arc::new(ServerRequestListener {
         active: AtomicBool::new(true),
         owner: std::sync::atomic::AtomicUsize::new(0),
+        fallback,
         f,
     });
     SERVER_REQUEST_LISTENERS.lock().push(entry.clone());
@@ -384,15 +404,34 @@ pub fn register_server_request_listener(
 
 static SERVER_REQUEST_LISTENERS: Mutex<Vec<Arc<ServerRequestListener>>> = Mutex::new(Vec::new());
 
-fn server_request_listeners(source_owner: usize) -> Vec<ServerRequestFn> {
-    SERVER_REQUEST_LISTENERS
-        .lock()
+/// Select the listeners for one asking wire. Explicit listeners win over
+/// fallbacks for that owner; fallback listeners are used only when no explicit
+/// listener is active. Owner filtering happens before this choice so a shim
+/// bound to another Core cannot suppress this Core's portable form.
+fn select_server_request_listeners(
+    entries: &[Arc<ServerRequestListener>],
+    source_owner: usize,
+) -> Vec<Arc<ServerRequestListener>> {
+    let matching: Vec<Arc<ServerRequestListener>> = entries
         .iter()
         .filter(|entry| {
             entry.active.load(Ordering::SeqCst)
                 && (entry.owner.load(Ordering::SeqCst) == 0
                     || entry.owner.load(Ordering::SeqCst) == source_owner)
         })
+        .cloned()
+        .collect();
+    let explicit: Vec<Arc<ServerRequestListener>> = matching
+        .iter()
+        .filter(|entry| !entry.fallback)
+        .cloned()
+        .collect();
+    if explicit.is_empty() { matching } else { explicit }
+}
+
+fn server_request_listeners(source_owner: usize) -> Vec<ServerRequestFn> {
+    select_server_request_listeners(&SERVER_REQUEST_LISTENERS.lock(), source_owner)
+        .into_iter()
         .map(|entry| entry.f.clone())
         .collect()
 }
