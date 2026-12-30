@@ -126,9 +126,22 @@ impl crate::session::ChatEndpoint for Conn {
         None
     }
 
+    fn set_replay_gates(&self, suppress: bool, merge: bool) {
+        self.inner.suppress_replay.store(suppress, Ordering::SeqCst);
+        self.inner.merge_replay.store(merge, Ordering::SeqCst);
+    }
+
     fn reset_replay_gates(&self) {
         self.inner.suppress_replay.store(false, Ordering::SeqCst);
         self.inner.merge_replay.store(false, Ordering::SeqCst);
+    }
+
+    fn is_closing(&self) -> bool {
+        Conn::is_closing(self)
+    }
+
+    fn cancelled_error(&self) -> AcpError {
+        Conn::cancelled_error()
     }
 
     fn server_capabilities(&self) -> Option<crate::session::ServerCapabilities> {

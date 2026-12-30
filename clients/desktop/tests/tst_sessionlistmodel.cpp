@@ -71,8 +71,9 @@ void TstSessionListModel::roleNamesUseLowercaseSessionFields()
     // The archived flag the sidebar's Restore menu reads. The core keeps archived
     // rows in the merged list; without this role the client had no way back.
     QVERIFY2(names.key("archived") != 0, "archived role");
+    QVERIFY2(names.key("cached") != 0, "cached role");
     // A ratchet: a new role must be looked at here, not slip in unread.
-    QCOMPARE(names.size(), 13);
+    QCOMPARE(names.size(), 14);
 }
 
 void TstSessionListModel::groupsProjectsThenChats()

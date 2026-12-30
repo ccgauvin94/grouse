@@ -6,6 +6,43 @@
 
 use super::*;
 
+/// Cancellation-safe cleanup for the page claim and its scratch-store route.
+/// The claim is installed only after the load slot is held and before the first
+/// request await, so dropping the page future cannot leave `paging()` stuck or
+/// redirect later live rows to an orphan.
+struct PageGuard<'a> {
+    core: &'a Core,
+    key: &'a str,
+    token: u64,
+    reason: PageReason,
+    armed: bool,
+}
+
+impl PageGuard<'_> {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PageGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        self.core.end_page(self.key, self.token);
+        self.core.flush_pending();
+        let waiting = {
+            let mut state = self.core.inner.state.lock();
+            state
+                .backfill
+                .get_mut(self.key)
+                .and_then(|entry| entry.wait.take())
+        };
+        self.core
+            .settle(self.key, waiting.map_or(self.reason, PageReason::Scroll));
+    }
+}
+
 /// The trailing window the next page for `entry` would ask the wire for:
 /// geometric doubling, floored at the rows already held plus a page so a page
 /// always makes progress. Shared by `page` and the background fill's size guard
@@ -105,7 +142,9 @@ impl Core {
     pub(crate) fn can_page(&self, key: &str) -> bool {
         let state = self.inner.state.lock();
         !state.in_flight.contains(key)
+            && !state.opening.contains_key(key)
             && !state.replaying.contains(key)
+            && !state.replay_admission_hold.contains(key)
             && !state
                 .backfill
                 .get(key)
@@ -129,12 +168,30 @@ impl Core {
     /// is still the one this page was opened against (its generation says so).
     pub(crate) async fn page(&self, key: &str, want: usize, reason: PageReason) -> bool {
         let store = self.store_for(key);
+        // Acquire the load slot BEFORE installing the page claim. If this future
+        // is cancelled while waiting, there is no claim left behind; once the
+        // slot is held, install the claim and its cleanup guard together. The
+        // load guard is declared before the guard, so Rust drops the guard (and
+        // its claim cleanup) first on every exit path.
+        let _load = store.begin_load().await;
         let (token, asked, before) = {
             let mut state = self.inner.state.lock();
-            let entry = state.backfill.entry(key.to_string()).or_default();
-            if entry.page.is_some() {
+            // Claim the page and check the turn/replay gates in ONE critical
+            // section. A prompt reservation uses the same lock, so a page cannot
+            // slip between load_older's check and the actual claim.
+            if state.in_flight.contains(key)
+                || state.opening.contains_key(key)
+                || state.replaying.contains(key)
+                || state.replay_admission_hold.contains(key)
+            {
                 return false;
             }
+            if state.backfill.get(key).is_some_and(|entry| {
+                entry.page.is_some() || entry.failures >= PAGE_FAILURES
+            }) {
+                return false;
+            }
+            let entry = state.backfill.entry(key.to_string()).or_default();
             entry.page_seq += 1;
             let token = entry.page_seq;
             entry.page = Some(token);
@@ -154,30 +211,26 @@ impl Core {
             entry.tail = asked;
             (token, asked, entry.skipped)
         };
-        // Serialize against opens and replays: they rebuild this transcript.
-        let load = store.begin_load().await;
+        let mut guard = PageGuard {
+            core: self,
+            key,
+            token,
+            reason,
+            armed: true,
+        };
         let generation = store.generation();
         let Some(owner) = self.owner_for(key) else {
-            drop(load);
-            self.end_page(key, token);
-            self.settle(key, reason);
             return false;
         };
         if !owner.supports_goose() || !owner.supports_load_session() {
             // Goose's replaySkipped cursor is what makes tail paging safe.
             // Without it, do not invent a backlog or issue a tail page.
-            drop(load);
-            self.end_page(key, token);
-            self.settle(key, reason);
             return false;
         }
         let cwd = owner
             .session_cwd(key)
             .unwrap_or_else(|| self.resolve_cwd(key));
         if cwd.is_empty() && key.starts_with(crate::session::ROAM_PREFIX) {
-            drop(load);
-            self.end_page(key, token);
-            self.settle(key, reason);
             return false;
         }
         let scratch = Arc::new(TranscriptStore::new(Box::new(crate::session::NullListener)));
@@ -249,7 +302,6 @@ impl Core {
                 }
             }
         }
-        drop(load);
         self.end_page(key, token);
         // A prompt parked behind this page (the chat is "busy" while paging) can
         // go now.
@@ -265,11 +317,15 @@ impl Core {
                 .and_then(|entry| entry.wait.take())
         };
         self.settle(key, waiting.map_or(reason, PageReason::Scroll));
+        guard.disarm();
         done
     }
 
     /// Release this session's page claim.
     pub(crate) fn end_page(&self, key: &str, token: u64) {
+        // The scratch route belongs to this page token. Removing it here also
+        // covers early errors and cancellation, not just the normal reply path.
+        self.inner.hub.set_page_target(key, None);
         let mut state = self.inner.state.lock();
         if let Some(entry) = state.backfill.get_mut(key) {
             if entry.page == Some(token) {

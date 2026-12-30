@@ -105,9 +105,13 @@ pub(crate) fn freshness_token_for_session(
     updated_at: &str,
     goose: bool,
 ) -> String {
-    if goose || message_count > 0 {
+    if goose {
         freshness_token(message_count)
+    } else if updated_at.is_empty() {
+        String::new()
     } else {
+        // A plain server's `_meta.messageCount` is not a Goose freshness
+        // contract. Only the standard last-activity timestamp is portable.
         updated_at.to_string()
     }
 }
@@ -177,9 +181,14 @@ pub(crate) fn ask_with_stamp(ask: ReplayAsk, listed: &str, probed: Option<&str>)
         return ask;
     }
     let Some(stamp) = probed.filter(|stamp| !stamp.is_empty()) else {
-        // A probe that answers nothing (or fails) is not evidence the cache is
-        // stale: keep the suppression rather than repaint a chat on a hiccup.
-        return ask;
+        // Suppression is the one operation that cannot learn from a bad
+        // reply. Without an authoritative freshness probe, do not trust the
+        // cache: take a full load and leave the old paint visibly provisional.
+        return ReplayAsk {
+            suppress: false,
+            merge: false,
+            tail: 0,
+        };
     };
     if !listed.is_empty() && listed == stamp {
         return ask;
@@ -314,6 +323,80 @@ fn apply_paint_decision(
     }
 }
 
+/// Owns the snapshot while `load_with_plan` paints and awaits verification.
+/// The ordinary `ReplayGuard` starts only after that await, so cancellation
+/// here needs its own rollback path. On the normal path ownership is handed to
+/// `replay_held` before its first await.
+pub(crate) struct VerificationGuard<'a> {
+    host: &'a dyn DispatchHost,
+    store: &'a crate::transcript::TranscriptStore,
+    key: &'a str,
+    snapshot_generation: Option<u64>,
+    cache_claim: CacheInvalidationClaim,
+}
+
+impl<'a> VerificationGuard<'a> {
+    pub(crate) fn new(
+        host: &'a dyn DispatchHost,
+        store: &'a crate::transcript::TranscriptStore,
+        key: &'a str,
+        cache_claim: CacheInvalidationClaim,
+    ) -> Self {
+        Self {
+            host,
+            store,
+            key,
+            snapshot_generation: store.replay_snapshot_token(),
+            cache_claim,
+        }
+    }
+
+    /// Fail if this connection closed or a newer open replaced the snapshot
+    /// while verification was pending.
+    pub(crate) fn ensure_current(&self, endpoint: &dyn ChatEndpoint) -> Result<(), AcpError> {
+        if endpoint.is_closing() {
+            return Err(endpoint.cancelled_error());
+        }
+        if let Some(generation) = self.snapshot_generation {
+            if self.store.snapshot_generation() != generation {
+                return Err(AcpError::internal_error()
+                    .data("replay superseded by a newer open"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Transfer snapshot ownership to `replay_held`, which installs its guard
+    /// before its first network await.
+    pub(crate) fn disarm(&mut self) {
+        self.snapshot_generation = None;
+    }
+}
+
+impl Drop for VerificationGuard<'_> {
+    fn drop(&mut self) {
+        let Some(generation) = self.snapshot_generation else {
+            return;
+        };
+        // A newer open may have installed a different snapshot (or discarded
+        // this one) while this verifier was pending. Never roll back or end
+        // that newer replay from an old connection's guard.
+        if self.store.snapshot_generation() != generation {
+            return;
+        }
+        // Keep live chunks out while the old view is restored, then clear the
+        // suppression installed by the hold. `end_replay` is intentionally
+        // paired with it even though begin_replay has not run yet.
+        self.host.hold_replay_admission(self.key);
+        self.store.rollback_replay_snapshot();
+        self.host
+            .cache_invalidation_claim(self.key, false, self.cache_claim.clone());
+        self.host.end_replay(self.key);
+        self.host.release_replay_admission(self.key);
+        self.host.replay_cleanup(self.key);
+    }
+}
+
 /// Open a session: paint its plan, then replay. ONE implementation for every
 /// wire, and the load slot is claimed for the whole span — a paint that landed
 /// while another load was mid-flight would leave that load's rows appended to a
@@ -322,6 +405,7 @@ fn apply_paint_decision(
 /// This is the entry point for a transport that decides paint and load
 /// together (the roam peer, the remote-change resync). The main wire paints
 /// before it dials, so its handshake calls [`replay_session`] directly.
+#[cfg(test)]
 pub(crate) async fn load_with_plan(
     endpoint: &dyn ChatEndpoint,
     host: &dyn DispatchHost,
@@ -330,7 +414,30 @@ pub(crate) async fn load_with_plan(
     cwd: &str,
     plan: &PaintPlan,
 ) -> Result<Value, AcpError> {
+    load_with_plan_claim(
+        endpoint,
+        host,
+        store,
+        key,
+        cwd,
+        plan,
+        CacheInvalidationClaim::default(),
+    )
+    .await
+}
+
+pub(crate) async fn load_with_plan_claim(
+    endpoint: &dyn ChatEndpoint,
+    host: &dyn DispatchHost,
+    store: &crate::transcript::TranscriptStore,
+    key: &str,
+    cwd: &str,
+    plan: &PaintPlan,
+    cache_claim: CacheInvalidationClaim,
+) -> Result<Value, AcpError> {
     let _load = store.begin_load().await;
+    store.capture_replay_snapshot_if_missing();
+    let mut verification = VerificationGuard::new(host, store, key, cache_claim);
     // PAINT FIRST, VERIFY SECOND. The plan's items are this client's own copy of
     // the chat and there is nothing to wait for; the probe decides whether the
     // REPLAY may be suppressed, not whether the rows are worth showing. Verifying
@@ -356,6 +463,7 @@ pub(crate) async fn load_with_plan(
         )
         .await
     };
+    verification.ensure_current(endpoint)?;
     // The record an "it reloaded" report needs: was there a cache at all, what did
     // the plan believe, and what survived verification. A `cache=miss` is a cold
     // open (the replay is the only source), `plan(merge)` plus a gap note below is
@@ -379,7 +487,9 @@ pub(crate) async fn load_with_plan(
     if ask.suppress != plan.suppress || ask.merge != plan.merge {
         apply_paint_decision(store, plan, ask.suppress, ask.merge);
     }
-    replay_held(endpoint, host, store, key, cwd, ask).await
+    // replay_held installs its own guard before its first network await. Hand
+    // the existing snapshot to that guard rather than rolling it back here.
+    replay_held(endpoint, host, store, key, cwd, ask, &mut verification).await
 }
 
 /// The `session/load` replay lifecycle after the paint — one implementation for
@@ -413,7 +523,39 @@ pub(crate) async fn replay_session(
     suppress: bool,
     merge: bool,
 ) -> Result<Value, AcpError> {
+    replay_session_claim(
+        endpoint,
+        host,
+        store,
+        key,
+        cwd,
+        suppress,
+        merge,
+        CacheInvalidationClaim::default(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)] // wire shape plus the owning refresh claim
+pub(crate) async fn replay_session_claim(
+    endpoint: &dyn ChatEndpoint,
+    host: &dyn DispatchHost,
+    store: &crate::transcript::TranscriptStore,
+    key: &str,
+    cwd: &str,
+    suppress: bool,
+    merge: bool,
+    cache_claim: CacheInvalidationClaim,
+) -> Result<Value, AcpError> {
     let _load = store.begin_load().await;
+    store.capture_replay_snapshot_if_missing();
+    let mut verification = VerificationGuard::new(host, store, key, cache_claim);
+    if endpoint.is_closing() {
+        return Err(endpoint.cancelled_error());
+    }
+    // Set the initial gates before the verification probe. replay_held sets
+    // the final values again after verification, before session/load starts.
+    endpoint.set_replay_gates(suppress, merge);
     let mut ask = ReplayAsk::for_mode(suppress, merge);
     // Cold resume used to take the plan's "fresh cache" word for it and drop the
     // replay, so messages another client wrote while the app was closed were
@@ -426,7 +568,8 @@ pub(crate) async fn replay_session(
     if !(ask.suppress && host.turn_in_flight(key)) {
         ask = verified_ask(endpoint, host, key, ask).await;
     }
-    replay_held(endpoint, host, store, key, cwd, ask).await
+    verification.ensure_current(endpoint)?;
+    replay_held(endpoint, host, store, key, cwd, ask, &mut verification).await
 }
 
 /// [`replay_session`]'s body, for callers already holding the load slot.
@@ -455,21 +598,48 @@ struct ReplayGuard<'a> {
     holds: bool,
     /// A merge gate we armed and have not yet closed with `end_merge()`.
     merge: bool,
+    /// Snapshot owned by this replay. A newer open invalidates cleanup too.
+    snapshot_generation: Option<u64>,
+    /// Full-refresh invalidation claim captured when this replay started.
+    cache_claim: CacheInvalidationClaim,
 }
 
 impl Drop for ReplayGuard<'_> {
     fn drop(&mut self) {
+        if self.snapshot_generation.is_some_and(|generation| {
+            self.store.snapshot_generation() != generation
+        }) {
+            return;
+        }
+        let needs_cleanup = self.ends || self.holds || self.merge;
+        if needs_cleanup {
+            // Close admission before restoring the snapshot. A live chunk must
+            // not be accepted and then dropped when the old view is restored.
+            self.host.hold_replay_admission(self.key);
+        }
         if self.merge {
             // Every exit owes `end_merge()`: leaving the store armed lets a
             // later chunk truncate it at an anchor from this abandoned load.
             let _ = self.store.end_merge();
         }
-        if self.ends {
-            self.host.end_replay(self.key);
-        }
         if self.holds {
             // A failed or cancelled load did not settle the cache paint.
             self.store.release_held_replay_with_status(false);
+        }
+        if self.ends {
+            self.host.end_replay(self.key);
+        }
+        if needs_cleanup {
+            self.host
+                .cache_invalidation_claim(self.key, false, self.cache_claim.clone());
+            // `end_replay` above clears the ordinary suppression flag. Keep the
+            // separate rollback hold until the snapshot and replay state are
+            // both restored, so a live chunk cannot slip in between those two
+            // operations and then be erased by the snapshot restore.
+            self.host.release_replay_admission(self.key);
+            // Flush only after rollback and the hold are gone. Otherwise a
+            // queued prompt can write into the abandoned replay or scratch page.
+            self.host.replay_cleanup(self.key);
         }
     }
 }
@@ -485,6 +655,14 @@ pub(crate) fn replay_skipped(reply: &Value) -> usize {
         .unwrap_or(0) as usize
 }
 
+fn authoritative_empty_reply(
+    goose: bool,
+    zero_rows: bool,
+    backlog: Option<usize>,
+) -> bool {
+    zero_rows && goose && backlog == Some(0)
+}
+
 async fn replay_held(
     endpoint: &dyn ChatEndpoint,
     host: &dyn DispatchHost,
@@ -492,10 +670,12 @@ async fn replay_held(
     key: &str,
     cwd: &str,
     ask: ReplayAsk,
+    verification: &mut VerificationGuard<'_>,
 ) -> Result<Value, AcpError> {
+    verification.ensure_current(endpoint)?;
     let ReplayAsk {
-        suppress,
-        merge,
+        mut suppress,
+        mut merge,
         mut tail,
     } = ask;
     // A plain ACP endpoint does not honour `_meta.replayTail` / report
@@ -506,7 +686,6 @@ async fn replay_held(
     // one-message suppression; a fresh-cache suppression was already converted
     // to a full load by `verified_ask`.
     let goose = endpoint.supports_goose();
-    let mut merge = merge;
     if !goose {
         // Every plain load omits Goose replay metadata. A live-turn bind-only
         // load keeps its suppression (so replayed rows cannot overwrite the
@@ -526,17 +705,20 @@ async fn replay_held(
     // resumes — a store that is already full — so the ask grows to the store
     // (whose rows are an upper bound on messages, since one message can split
     // into a bubble per tool call) plus one page of fresh tail.
-    let asked = if tail == 0 || suppress || merge {
+    let mut asked = if tail == 0 || suppress || merge {
         tail
     } else {
         tail.max(store.len() + OPEN_TAIL)
     };
-    let tail = if asked == 0 { None } else { Some(asked) };
+    let mut tail = if asked == 0 { None } else { Some(asked) };
     // Only an open with nothing on screen reports progress: a suppressed load
     // is silent already, and a merge runs behind the cache paint.
     if merge {
         host.quiet_replay(key);
     }
+    // Verification may have changed the paint decision. Publish the final
+    // gates before any replay chunk can arrive on the wire.
+    endpoint.set_replay_gates(suppress, merge);
     host.begin_replay(key, suppress);
     store.hold_emissions(true);
     if merge {
@@ -553,7 +735,8 @@ async fn replay_held(
     // cache file said so, `apply_paint`). Read BEFORE the load: the reply's
     // `replaySkipped` is counted from the tail this load asked for, not from
     // what the store holds.
-    let painted_to_origin = (suppress || merge) && !store.is_empty() && !store.server_more();
+    let mut painted_to_origin = (suppress || merge) && !store.is_empty() && !store.server_more();
+    verification.ensure_current(endpoint)?;
     let mut guard = ReplayGuard {
         host,
         store,
@@ -561,15 +744,74 @@ async fn replay_held(
         ends: true,
         holds: true,
         merge,
+        snapshot_generation: verification.snapshot_generation,
+        cache_claim: verification.cache_claim.clone(),
     };
-    let reply = load_request(endpoint, key, cwd, tail).await;
-    let reply = match reply {
-        Ok(reply) => reply,
-        // The rows on screen are still the cache paint, which is what the client
-        // should keep for a failed load. The guard disarms the merge, releases the
-        // hold and ends the replay, so the chat can be reloaded again.
-        Err(error) => return Err(error),
+    // ReplayGuard now owns rollback and admission cleanup. Verification must
+    // not also roll back if this load is cancelled after this point.
+    verification.disarm();
+    let mut full_retry = false;
+    let reply = loop {
+        let reply = match load_request(endpoint, key, cwd, tail).await {
+            Ok(reply) => reply,
+            // The rows on screen are still the cache paint, which is what the client
+            // should keep for a failed load. The guard disarms the merge, releases the
+            // hold and ends the replay, so the chat can be reloaded again.
+            Err(error) => return Err(error),
+        };
+        let rows = host.replay_row_count(key);
+        let requested = tail.unwrap_or(0);
+        let has_backlog_metadata = reply
+            .get("_meta")
+            .and_then(|meta| meta.get("replaySkipped"))
+            .and_then(Value::as_u64)
+            .is_some();
+        let ambiguous_bounded_reply = goose
+            && !suppress
+            && tail.is_some()
+            && !has_backlog_metadata
+            && requested > 0
+            && rows.is_some_and(|rows| rows == 0 || rows >= requested);
+        if ambiguous_bounded_reply && !full_retry {
+            // A tail without its backlog marker cannot prove that older history
+            // is absent. Retry once as a full load, keeping the original
+            // snapshot and the session's replay gate closed to queued prompts.
+            full_retry = true;
+            if merge {
+                let _ = store.end_merge();
+                guard.merge = false;
+            }
+            store.clear();
+            host.restart_replay(key, false);
+            suppress = false;
+            merge = false;
+            tail = None;
+            asked = 0;
+            painted_to_origin = false;
+            continue;
+        }
+        break reply;
     };
+    let replay_rows = host.replay_row_count(key);
+    let zero_rows = !suppress && replay_rows == Some(0);
+    let backlog = reply
+        .get("_meta")
+        .and_then(|meta| meta.get("replaySkipped"))
+        .and_then(Value::as_u64)
+        .map(|skipped| skipped as usize);
+    // Only Goose's explicit replaySkipped marker can prove that a zero-row
+    // bounded reply reached the origin. In particular, replaySkipped: 0 is
+    // authoritative empty, while an absent or malformed marker is not: a plain
+    // ACP server (or a server that ignored the request) can answer successfully
+    // with no rows and leave the old paint looking valid. Keep that paint
+    // retryable instead of certifying it or deleting its cache.
+    let authoritative_empty = authoritative_empty_reply(goose, zero_rows, backlog);
+    let empty_replay = zero_rows && !authoritative_empty;
+    if authoritative_empty {
+        // The server explicitly returned an empty transcript (including a
+        // bounded reply with replaySkipped: 0). Clear stale paint and settle it.
+        store.clear();
+    }
     // Merge gap: the tail started past the cached prefix, so extending the cache
     // would leave a hole. Keep the tail — the newest part of the chat, correct on
     // its own — and drop the cache in front of it; the reply's `replaySkipped`
@@ -577,12 +819,20 @@ async fn replay_held(
     // pages in while the user reads. No whole-session reload, no progress bar.
     let gap = merge && store.end_merge();
     guard.merge = false;
-    if gap {
+    if gap && !empty_replay {
         let kept = store.keep_merge_tail();
         host.note(format!(
             "open {key}: merge gap — the replayed tail did not meet the cached prefix; \
              {} the newest {asked} messages, older history pages in behind them",
-            if kept { "showing" } else { "no rows arrived, keeping the cache instead of" }
+            if kept {
+                "showing"
+            } else {
+                "no rows arrived, keeping the cache instead of"
+            }
+        ));
+    } else if gap {
+        host.note(format!(
+            "open {key}: merge returned no rows; retaining the old paint as stale and requiring a full retry"
         ));
     }
     // Tell the host how much history the server still holds BEFORE the paint is
@@ -597,7 +847,7 @@ async fn replay_held(
     // fill that re-fetched the whole conversation behind a chat that was already
     // complete (and re-saved it, and spliced in a second copy of any row the
     // server names differently). Only a gap makes the server's count the truth.
-    let skipped = if !goose || (painted_to_origin && !gap) {
+    let skipped = if empty_replay || !goose || (painted_to_origin && !gap) {
         // A plain ACP endpoint sends no `_meta.replaySkipped`: we cannot know
         // whether older history exists, so claim none (no `has_older`, no
         // background backfill). A suppressed load already covers this.
@@ -614,17 +864,42 @@ async fn replay_held(
     // chat on every open": `incomplete` was set on send and only a clean
     // `finish_turn` cleared it, so a turn whose reply was released by
     // `turn_lost` left the flag set for the life of the process.
-    if !host.turn_in_flight(key) {
+    if empty_replay {
+        // An empty reply can mean an empty server transcript, but it can also
+        // mean a server ignored a bounded request. Never certify the old paint
+        // from that ambiguity: retain it as cached/unstamped and force a full
+        // retry on the next open.
+        host.mark_incomplete(key);
+    } else if !host.turn_in_flight(key) {
         host.clear_incomplete(key);
     }
     // The replay is in: paint the newest window (or the empty transcript) once.
-    store.release_held_replay();
+    if empty_replay {
+        store.release_held_replay_with_cache_status(true, true);
+    } else {
+        store.release_held_replay();
+    }
     guard.holds = false;
     // The progress bar belongs to the WHOLE load: a merge that had to rebuild is
     // still loading, and ending it here (as this did) let the bar finish while the
     // rebuild was still running — then the screen changed after "loading" was over.
     guard.ends = false;
+    host.cache_invalidation_claim(key, !empty_replay, guard.cache_claim.clone());
     host.end_replay(key);
+    host.replay_cleanup(key);
     Ok(reply)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::authoritative_empty_reply;
+
+    #[test]
+    fn only_an_explicit_zero_backlog_settles_an_empty_replay() {
+        assert!(authoritative_empty_reply(true, true, Some(0)));
+        assert!(!authoritative_empty_reply(true, true, None));
+        assert!(!authoritative_empty_reply(true, true, Some(1)));
+        assert!(!authoritative_empty_reply(false, true, Some(0)));
+        assert!(!authoritative_empty_reply(true, false, Some(0)));
+    }
+}

@@ -6,7 +6,6 @@
 //! [`PrefixHost`] adds a peer's id prefix without forking the dispatch rules.
 
 use super::*;
-use super::translate::share_from_tool_call;
 
 // ---------------------------------------------------------------------------
 // One notification pipeline for every transport
@@ -15,9 +14,25 @@ use super::translate::share_from_tool_call;
 /// What a connection asks the core to do with a `session/update`. The spine
 /// and a roam peer both hand their notifications to [`dispatch`] with an
 /// implementation of this; the transport is only `display_id` + the wire.
+/// Identity of one deferred Full-refresh cache invalidation. All fields are
+/// checked together before a marker is consumed or a cache is deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CacheInvalidationClaim {
+    pub token: u64,
+    pub open_token: Option<u64>,
+    pub generation: u64,
+    pub endpoint: Option<String>,
+}
+
 pub(crate) trait DispatchHost: Send + Sync {
     /// Display id for a wire session id (identity, or the peer prefix).
     fn display_id(&self, wire: &str) -> String;
+    /// Whether this display session's owning endpoint verified Goose enrichment.
+    /// Test hosts retain the legacy Goose behavior explicitly; production Core
+    /// resolves the owner for every key.
+    fn supports_goose(&self, _key: &str) -> bool {
+        false
+    }
     /// The store for a display id.
     fn store(&self, key: &str) -> Arc<crate::transcript::TranscriptStore>;
     /// Session metadata (`session_info_update`).
@@ -34,12 +49,27 @@ pub(crate) trait DispatchHost: Send + Sync {
     fn commands(&self, key: &str, commands: Vec<crate::SlashCommand>);
     /// A permission prompt (only while `key` is displayed).
     fn permission(&self, key: &str, request: PermissionRequest);
+    /// Claim the open/verification window before painting or awaiting a probe.
+    /// The token is released only by the matching owner.
+    fn begin_open(&self, _key: &str) -> Option<u64> {
+        // Non-Core test hosts retain the legacy behavior. Production Core
+        // overrides this with its token-scoped admission map.
+        Some(1)
+    }
+    fn end_open(&self, _key: &str, _token: u64) {}
     /// A `session/load` replay is beginning for `key`. `suppress` marks a load
     /// whose rows must be DISCARDED: the cache it was planned from is current,
     /// so the minimal tail the server replays is already on screen and letting
     /// it land would append a second copy of the last turn (measured on the
     /// peer, which had no such gate: +64 rows on every fresh-cache open).
     fn begin_replay(&self, key: &str, suppress: bool);
+    /// Close content admission during rollback without starting a new replay or
+    /// changing its progress counters.
+    fn hold_replay_admission(&self, _key: &str) {}
+    /// Release the rollback admission hold after the old snapshot and replay
+    /// state have been restored. This is separate from `end_replay`: ending the
+    /// replay must not reopen the wire while rollback is still in progress.
+    fn release_replay_admission(&self, _key: &str) {}
     /// The replay about to begin for `key` runs BEHIND rows already on screen (a
     /// merge catch-up): it must report no progress. A loading bar belongs to an
     /// open that has nothing to show yet, not to one that is quietly checking
@@ -48,11 +78,26 @@ pub(crate) trait DispatchHost: Send + Sync {
     fn quiet_replay(&self, _key: &str) {}
     /// A live turn started for `key` (a replay is over).
     fn end_replay(&self, key: &str);
+    /// Restart progress for one replay attempt without releasing the session's
+    /// replay gate. Used when a bounded response needs a full-load retry.
+    fn restart_replay(&self, _key: &str, _suppress: bool) {}
+    /// Run queued work only after replay rollback/hold cleanup has finished.
+    fn replay_cleanup(&self, _key: &str) {}
     fn replaying(&self, key: &str) -> bool;
 
     /// One message id ingested by a `session/load` replay, for the reload
     /// progress the clients paint.
     fn replay_tick(&self, key: &str, message_id: &str);
+    /// Number of distinct messages ingested by the current replay. Suppressed
+    /// and quiet replays still count rows; progress rendering does not.
+    fn replay_row_count(&self, _key: &str) -> Option<usize> {
+        // Unknown for non-Core test hosts. Production Core overrides this with
+        // the actual distinct-message count; unknown must not look empty.
+        None
+    }
+    /// Mark a session as not safe to stamp as settled. Used when a successful
+    /// reply contains no replay rows and the old paint must remain retryable.
+    fn mark_incomplete(&self, _key: &str) {}
     /// A backfill page is being ingested for `key`. Its rows land in a SCRATCH
     /// store, so anything that belongs to the live turn — step labels, the green
     /// dot, usage, commands, config — must not fire for them (they are history,
@@ -65,6 +110,20 @@ pub(crate) trait DispatchHost: Send + Sync {
     fn replay_backlog(&self, key: &str, skipped: usize, tail: usize);
     /// Fresh-cache opens drop replayed rows; other transports keep them.
     fn accepts_chat(&self, key: &str) -> bool;
+    /// Accept a content chunk only when it belongs to the current replay (or
+    /// to ordinary live traffic when no replay/page owns the session). The
+    /// message id lets a live chunk arriving beside a replay be rejected without
+    /// dropping the replay's own rows. `live_content` is true only for actual
+    /// transcript/tool updates, never for metadata such as session info; only
+    /// the former may end a remote-run follower.
+    fn accepts_chat_message(
+        &self,
+        key: &str,
+        _message_id: Option<&str>,
+        _live_content: bool,
+    ) -> bool {
+        self.accepts_chat(key)
+    }
     /// Background content arrived (green dot).
     fn background(&self, key: &str);
     /// A connection reached ready; queued intents may flush.
@@ -84,6 +143,19 @@ pub(crate) trait DispatchHost: Send + Sync {
     fn note(&self, _line: String) {}
     /// Persist a session's store with the core's freshness/incomplete rule.
     fn cache_session(&self, key: &str);
+    /// Apply or abandon deferred full-refresh cache invalidation. `success`
+    /// is true only after an authoritative replay; failure preserves rollback.
+    /// Legacy transport teardown uses this unscoped form; replay uses the
+    /// claim-scoped form below so an old connection cannot consume a new claim.
+    fn cache_invalidation(&self, _key: &str, _success: bool) {}
+    /// Apply or abandon invalidation only when `claim` still owns the marker.
+    fn cache_invalidation_claim(&self, key: &str, success: bool, _claim: CacheInvalidationClaim) {
+        self.cache_invalidation(key, success);
+    }
+    /// Arm deferred invalidation for a forced refresh that is about to start.
+    fn arm_cache_invalidation(&self, _key: &str) -> CacheInvalidationClaim {
+        CacheInvalidationClaim::default()
+    }
     /// Record a session's [`crate::session::freshness_token`] (the cache-freshness
     /// baseline) without emitting a touch event.
     fn record_freshness(&self, key: &str, token: &str);
@@ -186,6 +258,9 @@ impl DispatchHost for PrefixHost {
     fn display_id(&self, wire: &str) -> String {
         display_id(Some(&self.label), wire)
     }
+    fn supports_goose(&self, key: &str) -> bool {
+        self.host().is_some_and(|host| host.supports_goose(key))
+    }
     fn store(&self, key: &str) -> Arc<crate::transcript::TranscriptStore> {
         // The dispatch funnel: a backfill page's rows go to its scratch store
         // (see `SessionHub::dispatch_store`).
@@ -226,9 +301,27 @@ impl DispatchHost for PrefixHost {
             host.permission(key, request);
         }
     }
+    fn begin_open(&self, key: &str) -> Option<u64> {
+        self.host().and_then(|host| host.begin_open(key))
+    }
+    fn end_open(&self, key: &str, token: u64) {
+        if let Some(host) = self.host() {
+            host.end_open(key, token);
+        }
+    }
     fn begin_replay(&self, key: &str, suppress: bool) {
         if let Some(host) = self.host() {
             host.begin_replay(key, suppress);
+        }
+    }
+    fn hold_replay_admission(&self, key: &str) {
+        if let Some(host) = self.host() {
+            host.hold_replay_admission(key);
+        }
+    }
+    fn release_replay_admission(&self, key: &str) {
+        if let Some(host) = self.host() {
+            host.release_replay_admission(key);
         }
     }
     fn quiet_replay(&self, key: &str) {
@@ -241,9 +334,27 @@ impl DispatchHost for PrefixHost {
             host.replay_tick(key, message_id);
         }
     }
+    fn replay_row_count(&self, key: &str) -> Option<usize> {
+        self.host().and_then(|host| host.replay_row_count(key))
+    }
+    fn mark_incomplete(&self, key: &str) {
+        if let Some(host) = self.host() {
+            host.mark_incomplete(key);
+        }
+    }
     fn end_replay(&self, key: &str) {
         if let Some(host) = self.host() {
             host.end_replay(key);
+        }
+    }
+    fn restart_replay(&self, key: &str, suppress: bool) {
+        if let Some(host) = self.host() {
+            host.restart_replay(key, suppress);
+        }
+    }
+    fn replay_cleanup(&self, key: &str) {
+        if let Some(host) = self.host() {
+            host.replay_cleanup(key);
         }
     }
     fn replaying(&self, key: &str) -> bool {
@@ -263,6 +374,17 @@ impl DispatchHost for PrefixHost {
         // replayed tail, so every such open appended the last turn again.
         match self.host() {
             Some(host) => host.accepts_chat(key),
+            None => true,
+        }
+    }
+    fn accepts_chat_message(
+        &self,
+        key: &str,
+        message_id: Option<&str>,
+        live_content: bool,
+    ) -> bool {
+        match self.host() {
+            Some(host) => host.accepts_chat_message(key, message_id, live_content),
             None => true,
         }
     }
@@ -297,6 +419,21 @@ impl DispatchHost for PrefixHost {
         if let Some(host) = self.host() {
             host.cache_session(key);
         }
+    }
+    fn cache_invalidation(&self, key: &str, success: bool) {
+        if let Some(host) = self.host() {
+            host.cache_invalidation(key, success);
+        }
+    }
+    fn cache_invalidation_claim(&self, key: &str, success: bool, claim: CacheInvalidationClaim) {
+        if let Some(host) = self.host() {
+            host.cache_invalidation_claim(key, success, claim);
+        }
+    }
+    fn arm_cache_invalidation(&self, key: &str) -> CacheInvalidationClaim {
+        self.host()
+            .map(|host| host.arm_cache_invalidation(key))
+            .unwrap_or_default()
     }
     fn record_freshness(&self, key: &str, updated_at: &str) {
         if let Some(host) = self.host() {
@@ -376,9 +513,20 @@ impl DispatchHost for PrefixHost {
 /// * `None` — the update says nothing about runs. The generated session-name
 ///   update carries only `title`/`messageCount` with no `goose` key and can
 ///   land mid-turn, so it must never be read as an end.
+#[cfg(test)]
 pub(crate) fn declared_run_state(
     info: &agent_client_protocol::schema::v1::SessionInfoUpdate,
 ) -> Option<String> {
+    declared_run_state_for_endpoint(info, true)
+}
+
+pub(crate) fn declared_run_state_for_endpoint(
+    info: &agent_client_protocol::schema::v1::SessionInfoUpdate,
+    goose: bool,
+) -> Option<String> {
+    if !goose {
+        return None;
+    }
     info.meta
         .as_ref()
         .and_then(|meta| meta.get("goose"))
@@ -395,6 +543,16 @@ pub(crate) fn declared_run_state(
 /// policy. A caller must apply the same rule as the notification path: a probe may seed
 /// a run it finds, never settle one (its snapshot can predate the notification).
 pub(crate) fn declared_run_in_info(session: &serde_json::Value) -> Option<String> {
+    declared_run_in_info_for_endpoint(session, true)
+}
+
+pub(crate) fn declared_run_in_info_for_endpoint(
+    session: &serde_json::Value,
+    goose: bool,
+) -> Option<String> {
+    if !goose {
+        return None;
+    }
     session
         .pointer("/_meta/goose/activeRunId")
         .map(|value| value.as_str().unwrap_or_default().to_string())
@@ -410,6 +568,7 @@ pub(crate) fn dispatch(
 
     let wire = notif.session_id.to_string();
     let key = host.display_id(&wire);
+    let goose = host.supports_goose(&key);
     // The hidden summarizer session is the core's own bookkeeping: collect its
     // text and keep every one of its updates out of the chat stores.
     if let agent_client_protocol::schema::v1::SessionUpdate::AgentMessageChunk(chunk) =
@@ -423,15 +582,27 @@ pub(crate) fn dispatch(
     }
     // A replay's progress counts MESSAGES, not chunks — a message arrives as
     // many — so the number is comparable with the server's `messageCount`.
-    if host.replaying(&key) {
-        let mid = match &notif.update {
-            SessionUpdate::UserMessageChunk(c) => c.message_id.as_ref().map(|m| m.to_string()),
-            SessionUpdate::AgentMessageChunk(c) => c.message_id.as_ref().map(|m| m.to_string()),
-            SessionUpdate::AgentThoughtChunk(c) => c.message_id.as_ref().map(|m| m.to_string()),
-            _ => None,
-        };
-        if let Some(mid) = mid {
-            host.replay_tick(&key, &mid);
+    let message_id = match &notif.update {
+        SessionUpdate::UserMessageChunk(c) => c.message_id.as_ref().map(|m| m.to_string()),
+        SessionUpdate::AgentMessageChunk(c) => c.message_id.as_ref().map(|m| m.to_string()),
+        SessionUpdate::AgentThoughtChunk(c) => c.message_id.as_ref().map(|m| m.to_string()),
+        _ => None,
+    };
+    // Session-info, usage, config and command updates also pass through this
+    // admission function, but they are not evidence that a remote run's stream
+    // reached us. Only transcript/tool updates may retire that follower.
+    let live_content = matches!(
+        &notif.update,
+        SessionUpdate::UserMessageChunk(_)
+            | SessionUpdate::AgentMessageChunk(_)
+            | SessionUpdate::AgentThoughtChunk(_)
+            | SessionUpdate::ToolCall(_)
+            | SessionUpdate::ToolCallUpdate(_)
+    );
+    let accepts = host.accepts_chat_message(&key, message_id.as_deref(), live_content);
+    if host.replaying(&key) && accepts {
+        if let Some(mid) = message_id.as_deref() {
+            host.replay_tick(&key, mid);
         }
     }
     let store = host.store(&key);
@@ -441,7 +612,7 @@ pub(crate) fn dispatch(
     let mut content = false;
     match notif.update {
         SessionUpdate::UserMessageChunk(chunk) => {
-            if host.accepts_chat(&key) {
+            if accepts {
                 if let Some(uri) = content_image_uri(&chunk.content) {
                     store.append_image(
                         "user",
@@ -455,7 +626,7 @@ pub(crate) fn dispatch(
                 } else {
                     let text = chunk_text(&chunk);
                     if !text.is_empty() {
-                        let created = chunk_created(&chunk);
+                        let created = chunk_created_for_endpoint(&chunk, goose);
                         let mid = chunk.message_id.map(|id| id.to_string());
                         store.append_chunk_at("user", &text, mid.as_deref(), false, created);
                     }
@@ -464,7 +635,7 @@ pub(crate) fn dispatch(
             }
         }
         SessionUpdate::AgentMessageChunk(chunk) => {
-            if host.accepts_chat(&key) {
+            if accepts {
                 if let Some(uri) = content_image_uri(&chunk.content) {
                     store.append_image(
                         "agent",
@@ -478,7 +649,7 @@ pub(crate) fn dispatch(
                 } else {
                     let text = chunk_text(&chunk);
                     if !text.is_empty() {
-                        let created = chunk_created(&chunk);
+                        let created = chunk_created_for_endpoint(&chunk, goose);
                         let mid = chunk.message_id.map(|id| id.to_string());
                         store.append_chunk_at("agent", &text, mid.as_deref(), false, created);
                     }
@@ -487,7 +658,7 @@ pub(crate) fn dispatch(
             }
         }
         SessionUpdate::AgentThoughtChunk(chunk) => {
-            if host.accepts_chat(&key) {
+            if accepts {
                 let text = chunk_text(&chunk);
                 if !text.is_empty() {
                     if host.replaying(&key) {
@@ -502,25 +673,25 @@ pub(crate) fn dispatch(
             }
         }
         SessionUpdate::ToolCall(tool) => {
-            if host.accepts_chat(&key) {
+            if accepts {
                 let id = tool.tool_call_id.to_string();
                 // A SHARE is not a step in a loop: it becomes its own card, and the
                 // rest of the tool machinery (runs, summaries, the chip group) is
                 // skipped for it. Recognising it from the CALL (meta + arguments)
                 // is what keeps the card out of the model's prose.
-                if let Some(file) = share_from_tool_call(&tool) {
+                if let Some(file) = share_from_tool_call_for_endpoint(&tool, goose) {
                     store.shared_file(&file, &id);
                     // A share is still CONTENT: the background green dot must be
                     // set for a chat that produced a file. The early `return`
                     // here used to skip the `host.background` below entirely.
                     content = true;
                 } else {
-                    let (kind, detail) = tool_call_kind(&tool);
+                    let (kind, detail) = tool_call_kind_for_endpoint(&tool, goose);
                     // Keep the tool NAME BEFORE the row: the title is the model's prose,
                     // and both the activity panel and the transcript's grouping rule need
                     // to know a call is a delegate (background work) rather than a step of
                     // this turn (gh#60).
-                    store.tool_name(&id, &tool_call_name(&tool));
+                    store.tool_name(&id, &tool_call_name_for_endpoint(&tool, goose));
                     store.tool_call(&tool.title, &detail, &id, kind);
                     // The end-of-turn summarizer labels the turn's plain runs.
                     if let Some(run_id) = store.run_id_for(&id).filter(|_| !paging) {
@@ -538,8 +709,8 @@ pub(crate) fn dispatch(
             }
         }
         SessionUpdate::ToolCallUpdate(update) => {
-            if host.accepts_chat(&key) {
-                apply_tool_update(&store, &update);
+            if accepts {
+                apply_tool_update_for_endpoint(&store, &update, goose);
                 content = true;
             }
         }
@@ -567,7 +738,7 @@ pub(crate) fn dispatch(
             //              with no `goose` key, and it can land mid-turn; reading
             //              it as "no run" used to clear the steer affordance in
             //              the middle of a live run.
-            if let Some(run_id) = declared_run_state(&info) {
+            if let Some(run_id) = declared_run_state_for_endpoint(&info, goose) {
                 host.active_run(key.clone(), run_id.clone());
                 // A live run id can arrive WHILE a load is replaying (the server
                 // pushes touches for other clients' writes too). Ending the
@@ -635,9 +806,10 @@ pub(crate) fn dispatch(
 }
 
 /// Apply a tool lifecycle update: app promotion, live output, final content.
-pub(crate) fn apply_tool_update(
+pub(crate) fn apply_tool_update_for_endpoint(
     store: &crate::transcript::TranscriptStore,
     update: &agent_client_protocol::schema::v1::ToolCallUpdate,
+    goose: bool,
 ) {
     let id = update.tool_call_id.to_string();
     let status = update
@@ -646,15 +818,15 @@ pub(crate) fn apply_tool_update(
         .as_ref()
         .map(tool_call_status_str)
         .unwrap_or_default();
-    if let Some(step) = tool_subagent_step(update) {
+    if let Some(step) = tool_subagent_step_for_endpoint(update, goose) {
         store.tool_step(&id, step);
     }
-    if let Some((uri, ext)) = tool_call_app(update) {
+    if let Some((uri, ext)) = tool_call_app_for_endpoint(update, goose) {
         if status != "in_progress" {
             store.tool_app(&id, &uri, &ext);
         }
     }
-    if let Some(chunk) = tool_live_output(update) {
+    if let Some(chunk) = tool_live_output_for_endpoint(update, goose) {
         if !chunk.is_empty() {
             store.tool_update(&id, status, &chunk, true);
         }

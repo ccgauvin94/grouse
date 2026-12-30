@@ -375,7 +375,7 @@ fun ProjectScreen(cm: ConnectionManager, nav: NavController, project: String) {
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.height(2.dp))
-                            Text(listOf(peer?.let { "on $it" } ?: "", "${s.messageCount} msgs", s.model, relativeTime(s.updatedAt))
+                            Text(listOf(peer?.let { "on $it" } ?: "", if (s.messageCount >= 0) "${s.messageCount} msgs" else "", s.model, relativeTime(s.updatedAt))
                                 .filter { it.isNotBlank() }.joinToString("  ·  "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.outline, maxLines = 1,

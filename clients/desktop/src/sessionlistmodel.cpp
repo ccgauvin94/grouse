@@ -42,6 +42,7 @@ QHash<int, QByteArray> SessionListModel::roleNames() const
         {CountRole, "count"},
         {DevRole, "dev"},
         {ArchivedRole, "archived"},
+        {CachedRole, "cached"},
     };
 }
 
@@ -69,6 +70,7 @@ QVariant SessionListModel::data(const QModelIndex &index, int role) const
     // The core keeps archived rows in the merged list and stamps the flag; dropping
     // it here is what made the sidebar's Archive a one-way door.
     case ArchivedRole: return m.value("archived").toBool();
+    case CachedRole: return m.value("cached").toBool();
     default: return {};
     }
 }

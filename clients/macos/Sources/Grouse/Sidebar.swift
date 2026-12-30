@@ -563,7 +563,7 @@ struct SessionRow: View {
                 }
                 Text(session.lastMessageSnippet?.isEmpty == false
                      ? session.lastMessageSnippet!
-                     : "\(session.messageCount) msgs")
+                     : session.messageCount >= 0 ? "\(session.messageCount) msgs" : "")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

@@ -30,6 +30,7 @@ public:
         CwdRole,
         ExpandedRole,                     // header: drop-down open?
         DevRole,                          // session: started in `dev` mode
+        CachedRole,                       // session: paint-only directory cache
     };
 
     struct Peer {

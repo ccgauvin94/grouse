@@ -80,6 +80,8 @@ data class SessionInfo(
      *  never returned with a row, and stamps the answer. A mode is fixed at creation —
      *  our goose has no mutation for tags — so this is a readout, not a setting. */
     val mode: String = "chat",
+    /** True when this row is a paint-only directory cache, not a fresh server list. */
+    val cached: Boolean = false,
 ) {
     /** A dev session: it carries the mode tag, which is what gates the dev-only UI
      *  (plan mode today). An unknown/absent mode is a plain chat. */

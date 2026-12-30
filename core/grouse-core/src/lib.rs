@@ -58,6 +58,7 @@ pub mod imgrescale;
 pub mod notify;
 pub mod roam;
 mod session;
+use session::CacheInvalidationClaim;
 pub mod speak;
 pub mod spine;
 /// The client-visible surface as data — the parity ratchet's inventory
@@ -161,6 +162,11 @@ pub struct SessionSummary {
     /// restore archived chats instead of dropping them). Always false for
     /// roam peer sessions.
     pub archived: bool,
+    /// True when this row came from the on-disk directory cache rather than a
+    /// fresh `session/list` answer. Clients must render it as a paint cache,
+    /// never as confirmation that the server currently lists the session.
+    #[serde(default)]
+    pub cached: bool,
 }
 
 /// Which connection owns a display session id (§3 of the 2026-11-22 audit).
@@ -1177,6 +1183,10 @@ const PAGE_FAILURES: u32 = 2;
 /// covers the case where it does not.
 const PAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Fallback freshness poll for servers that do not broadcast another ACP
+/// connection's session updates. It is connection-scoped, not a scheduler daemon.
+const SYNC_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Why a page was fetched.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum PageReason {
@@ -1281,6 +1291,10 @@ struct CoreState {
     /// Per-session pending intents (key is sessionId, "" for global/no-session).
     /// Prompts queued in one chat must not leak into another.
     pending: HashMap<String, VecDeque<PendingIntent>>,
+    /// Full-refresh invalidation is deferred until a replay succeeds. The value
+    /// is a unique claim token: an old replay must not consume a newer
+    /// connection's claim. Failed or cancelled refreshes preserve rollback.
+    pending_cache_invalidation: HashMap<String, CacheInvalidationClaim>,
     next_pending_id: u64,
     /// Exponential backoff state (500ms·2^n, cap 15s, 6 attempts; reset on Ready).
     reconnect_attempts: u32,
@@ -1288,6 +1302,8 @@ struct CoreState {
     reconnect_gen: u64,
     /// Bumped per connection so a superseded connection's teardown is inert.
     conn_gen: u64,
+    /// Generation of the connection-scoped freshness poll, if one is running.
+    sync_poll_gen: u64,
     /// The handshake-time open waiting to be confirmed on this generation.
     open_watch: Option<OpenWatch>,
     /// Explicit `disconnect()`: no reconnect, and statuses surface Disconnected.
@@ -1333,6 +1349,14 @@ struct CoreState {
     /// it on its connection (and the peer had none, so the peer's fresh-cache
     /// opens appended the last turn again).
     suppressing: HashSet<String>,
+    /// A failed/cancelled replay is rolling its snapshot back. Keep this hold
+    /// separate from `suppressing`: `end_replay` clears the latter, but must not
+    /// reopen admission until the rollback has finished.
+    replay_admission_hold: HashSet<String>,
+    /// An open is painting/verifying a session but has not reached `begin_replay`
+    /// yet. The token prevents an old connection's cleanup from releasing a
+    /// newer open's claim.
+    opening: HashMap<String, (u64, u64)>,
     /// Chat → the run a probe found running there, while no live row of it has
     /// reached this client. Such a run is followed by polling
     /// (`Core::follow_adopted_run`); the first live row removes the entry.
@@ -1496,6 +1520,23 @@ pub(crate) struct TurnSnapshot {
     pub followup: bool,
 }
 
+/// Owns one main-wire open claim until the load/ready path finishes. The token
+/// makes Drop harmless if a newer open has already claimed the same session.
+struct OpenGuard {
+    core: Core,
+    key: String,
+    token: u64,
+}
+
+impl Drop for OpenGuard {
+    fn drop(&mut self) {
+        self.core.release_open(&self.key, self.token);
+        // Prompts parked during paint/verification/replay become eligible only
+        // after this exact claim is gone.
+        self.core.flush_pending();
+    }
+}
+
 struct CoreInner {
     listener: Arc<dyn CoreListener>,
     /// Outbound image rescale (CONTRACT §8.1): every `PromptBlock::Image` the
@@ -1526,6 +1567,12 @@ struct CoreInner {
     /// Dumb per-session transcript I/O under a default data dir (CONTRACT §7.4;
     /// the skeleton's constructor carries no CacheDir, so the core defaults it).
     cache: Arc<CacheStore>,
+    /// Serializes endpoint identity changes with list publication and
+    /// destructive cache invalidation. UI listeners are invoked outside it.
+    endpoint_lock: Mutex<()>,
+    /// True while an endpoint swap has released the lock for deferred UI
+    /// emissions. Main-wire publishers stay out until the swap is complete.
+    endpoint_transitioning: std::sync::atomic::AtomicBool,
     state: Mutex<CoreState>,
     /// The live main connection + its task (recreated per connect).
     conn: Mutex<Option<Arc<crate::spine::Conn>>>,
@@ -1542,7 +1589,10 @@ struct CoreInner {
     /// The hidden session the My Day tab's task calls run on (`_meta.hidden`,
     /// mode auto — see `tasks.rs`). Dropped on any failed call, which is what
     /// recovers from a server restart and from goose evicting the session.
-    tasks_session: Mutex<Option<String>>,
+    tasks_session: Mutex<Option<(u64, String)>>,
+    /// Incremented whenever the main endpoint identity changes. Hidden-session
+    /// creation captures it and refuses to publish a host into the new identity.
+    hidden_generation: std::sync::atomic::AtomicU64,
     /// Hidden sessions (one per endpoint) that server -> client file fetches run
     /// on: `_meta.hidden`, `session/set_mode auto`. A deterministic `tools/call`
     /// is refused on a chat session in approve/smart_approve mode ("app tool
@@ -1666,16 +1716,45 @@ pub(crate) fn install_panic_log() {
     });
 }
 
+/// Shape previously learned modes for `on_sessions_reply` without another set of
+/// tag-filter walks. The map is mode -> ids, not id -> [id].
+fn modes_for_rows(
+    rows: &[Value],
+    known: &HashMap<String, String>,
+    goose: bool,
+) -> serde_json::Map<String, Value> {
+    let mut modes = serde_json::Map::new();
+    if !goose {
+        return modes;
+    }
+    for row in rows {
+        let Some(id) = row.get("sessionId").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(mode) = known.get(id) else {
+            continue;
+        };
+        modes
+            .entry(mode.clone())
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+            .expect("mode entry is an array")
+            .push(Value::String(id.to_string()));
+    }
+    modes
+}
+
 /// Walk every page of `session/list` (a page is 50 rows, and the cursor is opaque).
 /// `tags` filters server-side, which is the only way to READ a tag: this server
 /// stores tags and filters on them but never returns one on a row.
 ///
-/// `None` means "no answer at all" — a failed FIRST page has to stay
-/// distinguishable from an empty list, or the drawer reads as "every chat was
-/// deleted".
+/// `None` means "no complete answer" — a failed page (including a later page)
+/// has to stay distinguishable from an empty list, or the drawer reads as
+/// "every chat was deleted" and publishes a partial directory.
 async fn walk_session_list(
     conn: &crate::spine::Conn,
     tags: &[(String, String)],
+    goose: bool,
 ) -> Option<Vec<Value>> {
     if !conn
         .server_capabilities()
@@ -1686,22 +1765,19 @@ async fn walk_session_list(
     let mut rows: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut cursor: Option<String> = None;
-    let mut answered = false;
+    let mut complete = false;
     for _ in 0..crate::session::SESSION_LIST_MAX_PAGES {
-        let Ok(reply) = conn
+        let reply = conn
             .rpc_async(
                 "session/list",
                 crate::spine::session_list_params_for_endpoint(
                     cursor.as_deref(),
                     tags,
-                    conn.supports_goose(),
+                    goose,
                 ),
             )
             .await
-        else {
-            break;
-        };
-        answered = true;
+            .ok()?;
         if let Some(page) = reply.get("sessions").and_then(Value::as_array) {
             for row in page {
                 // The cursor is (sort_at, id), so pages should not overlap — but a
@@ -1719,10 +1795,15 @@ async fn walk_session_list(
         }
         match reply.get("nextCursor").and_then(Value::as_str) {
             Some(next) if !next.is_empty() => cursor = Some(next.to_string()),
-            _ => break,
+            _ => {
+                complete = true;
+                break;
+            }
         }
     }
-    answered.then_some(rows)
+    // A partial page walk is not an authoritative directory. In particular, a
+    // failed later page must not publish only the sessions fetched so far.
+    complete.then_some(rows)
 }
 
 #[uniffi::export]
@@ -1755,6 +1836,8 @@ impl Core {
                 projects: std::sync::atomic::AtomicBool::new(false),
                 hub,
                 cache: Arc::new(CacheStore::new(cache_dir)),
+                endpoint_lock: Mutex::new(()),
+                endpoint_transitioning: std::sync::atomic::AtomicBool::new(false),
                 state: Mutex::new(CoreState {
                     run_summaries: true,
                     advisor: false,
@@ -1768,6 +1851,7 @@ impl Core {
                 active_peer_label,
                 self_ref: std::sync::OnceLock::new(),
                 tasks_session: Mutex::new(None),
+                hidden_generation: std::sync::atomic::AtomicU64::new(0),
                 file_sessions: Mutex::new(HashMap::new()),
                 tool_prefix: Mutex::new(HashMap::new()),
                 thread_map: Mutex::new(std::collections::BTreeMap::new()),
@@ -1777,25 +1861,10 @@ impl Core {
             }),
         });
         let _ = core.inner.self_ref.set(Arc::downgrade(&core));
-        // Seed the session directory from cache: the drawer renders the
-        // names immediately (before the first session/list round trip), the
-        // freshness table makes a cold-start resume's check match the
-        // transcript cache stamp, and the cwds resolve without a probe.
-        if let Some((sessions, cwds)) = core.inner.cache.load_directory() {
-            {
-                let mut state = core.inner.state.lock();
-                for (sid, cwd) in &cwds {
-                    state.session_cwds.insert(sid.clone(), cwd.clone());
-                }
-                for s in &sessions {
-                    let token = crate::session::freshness_token(s.message_count);
-                    if !token.is_empty() {
-                        state.session_freshness.insert(s.id.clone(), token);
-                    }
-                }
-            }
-            core.inner.listener.on_sessions(sessions);
-        }
+        // Seed any legacy unscoped directory immediately. Endpoint-scoped
+        // directories are seeded after the first endpoint is known (see
+        // connect_with), so a foreign server's names and cwds are never used.
+        core.seed_cached_directory();
         // Peer routing for the unstable shim (CONTRACT §6): resolve the peer
         // owning a `roam:<label>:<id>` session so session-bound RPCs reach it.
         let weak = Arc::downgrade(&core);
@@ -2263,7 +2332,7 @@ impl Core {
         // existing wire. This is the project-creation path
         // (createProject → newChatInProject) and every "new chat".
         if let Some(conn) = self.inner.conn.lock().clone() {
-            if conn.is_ready() && conn.config_matches(&config) {
+            if conn.is_ready() && conn.config_matches(&config) && conn.generation() == gen {
                 let this = self.clone();
                 let cfg = config.clone();
                 let rid = recipe_id.clone();
@@ -2275,6 +2344,9 @@ impl Core {
                         .await
                     {
                         Ok(session_id) => {
+                            if !this.live_completion_current(gen) {
+                                return;
+                            }
                             this.record_project_assignment(session_id.clone(), pid.clone());
                             // Recorded here because a brand-new chat is missing from
                             // `session/list` until its first message lands, and the
@@ -2297,12 +2369,15 @@ impl Core {
                             this.clear_open_watch_for(gen);
                             let display =
                                 crate::session::display_id(None, &session_id);
+                            if !this.live_completion_current(gen) {
+                                return;
+                            }
                             this.on_session_opened(display);
                             // Live reuse doesn't go through the handshake's
                             // on_ready → on_conn_status(Ready) path, so the UI
                             // would stay in `connecting`/`Loading 0` forever.
                             // Emit Ready to drive `live=true`/`connecting=false`.
-                            this.on_conn_status(ConnectionStatus::Ready);
+                            this.on_conn_status_from(Some(gen), ConnectionStatus::Ready);
                         }
                         Err(_) => {
                             let _ = this.connect_impl(
@@ -2382,7 +2457,17 @@ impl Core {
             // flight would clear the store again mid-rebuild and restart the
             // bar, so it is dropped — the running reload already fetches
             // everything the newer one would have.
-            if self.inner.state.lock().replaying.contains(&session_id) {
+            let replay_busy = {
+                let state = self.inner.state.lock();
+                state.opening.contains_key(&session_id)
+                    || state.replaying.contains(&session_id)
+                    || state.replay_admission_hold.contains(&session_id)
+                    || state
+                        .backfill
+                        .get(&session_id)
+                        .is_some_and(|b| b.page.is_some())
+            };
+            if replay_busy {
                 return;
             }
             // A turn in flight is the ONE case a reload cannot improve on: goose
@@ -2397,18 +2482,18 @@ impl Core {
                 self.note(format!(
                     "refresh {session_id}: turn in flight — keeping the live store, not rebuilding"
                 ));
-            } else {
-                // TOTAL invalidation, not just "disbelieve the stamp": the cache
-                // FILE goes. Otherwise a wrong store could be merged into or
-                // re-saved from, which is the thing a reload exists to escape.
-                self.inner.cache.forget(&session_id);
-                self.inner.hub.display(&session_id).clear();
             }
+            // Do not delete the cache or clear the store before I/O. The forced
+            // paint is provisional and the replay snapshot must be able to
+            // restore the exact old view if this load fails or is cancelled.
         }
         // A peer owns its own wire and cache; the same intent must reach it
         // instead of clearing the display owner and loading on the main wire
         // (which does not own `roam:<label>:<id>`).
         if let Some(peer) = self.peer_for_session(&session_id) {
+            if !peer.claim_open(&session_id) {
+                return;
+            }
             *self.inner.active_peer_label.write() = Some(peer.label().to_string());
             self.inner.hub.display(&session_id);
             peer.open_session_with(session_id, String::new(), force);
@@ -2417,7 +2502,67 @@ impl Core {
         self.open_session_inner(session_id, force);
     }
 
+    fn live_completion_current(&self, gen: u64) -> bool {
+        !self
+            .inner
+            .endpoint_transitioning
+            .load(std::sync::atomic::Ordering::SeqCst)
+            && self.inner.state.lock().conn_gen == gen
+    }
+
+    fn endpoint_change_open_failed(&self, session_id: &str) {
+        let message = "endpoint change in progress; retry the refresh".to_string();
+        self.note(format!("open {session_id}: {message}"));
+        self.inner
+            .listener
+            .on_session_open_failed(session_id.to_string(), message);
+    }
+
     fn open_session_inner(&self, session_id: String, force_replay: bool) {
+        if self.endpoint_transition_blocks(&session_id) {
+            self.endpoint_change_open_failed(&session_id);
+            return;
+        }
+        // A second open must not reset the store or paint a new plan while the
+        // first replay/page owns this session's notification stream. Live-turn
+        // reopens are deliberately different: they bind locally and keep the
+        // stream, so only replay/page state blocks here.
+        let replay_busy = {
+            let state = self.inner.state.lock();
+            state.opening.contains_key(&session_id)
+                || state.replaying.contains(&session_id)
+                || state.replay_admission_hold.contains(&session_id)
+                || state
+                    .backfill
+                    .get(&session_id)
+                    .is_some_and(|b| b.page.is_some())
+        };
+        if replay_busy {
+            self.note(format!(
+                "open {session_id}: ignored while a replay/page owns the session"
+            ));
+            return;
+        }
+        let Some(token) = self.claim_open(&session_id) else {
+            self.note(format!(
+                "open {session_id}: ignored while another open owns the session"
+            ));
+            return;
+        };
+        // The guard is moved into whichever async load/ready path owns the
+        // rest of this open. Early returns release it immediately.
+        let mut open_guard = Some(OpenGuard {
+            core: self.clone(),
+            key: session_id.clone(),
+            token,
+        });
+        if !force_replay {
+            self.inner
+                .state
+                .lock()
+                .pending_cache_invalidation
+                .remove(&session_id);
+        }
         *self.inner.active_peer_label.write() = None;
         self.reset_chat_state(Some(&session_id));
         // Move the chat-event gate BEFORE anything that can block. Everything
@@ -2461,6 +2606,9 @@ impl Core {
         // discards the replay, which cannot contain the streamed reply. It is
         // not an open the UI should treat as settled, on either wire.
         let bind_only = paint.keep;
+        if !bind_only {
+            store.capture_replay_snapshot();
+        }
         crate::session::apply_paint(&store, &paint);
         // AFTER the paint: a chat whose folder this process has not been told
         // (one it created itself, before the next relist) costs a `session/info`
@@ -2470,6 +2618,12 @@ impl Core {
         let config = self.inner.state.lock().last_config.clone();
         let gen = self.inner.state.lock().conn_gen;
         let Some(config) = config else {
+            self.inner
+                .state
+                .lock()
+                .pending_cache_invalidation
+                .remove(&session_id);
+            store.discard_replay_snapshot();
             // No connection configuration has ever been installed in this
             // process, so there is nothing to load the session over. The client
             // has ALREADY moved its screen to this session (and cleared its
@@ -2481,11 +2635,31 @@ impl Core {
             );
             return;
         };
+        let cache_claim = if force_replay && !live_turn {
+            session::DispatchHost::arm_cache_invalidation(self, &session_id)
+        } else {
+            CacheInvalidationClaim::default()
+        };
+        if force_replay
+            && !live_turn
+            && (cache_claim.token == 0
+                || self.endpoint_transition_blocks(&session_id)
+                || !self.cache_claim_is_current(&session_id, &cache_claim))
+        {
+            session::DispatchHost::cache_invalidation_claim(
+                self,
+                &session_id,
+                false,
+                cache_claim.clone(),
+            );
+            self.endpoint_change_open_failed(&session_id);
+            return;
+        }
         // Live reuse: same host/port/key, already Ready — session/load on the
         // existing wire. Avoids the `old.shutdown()` churn that made every
         // session switch a full reconnect.
         if let Some(conn) = self.inner.conn.lock().clone() {
-            if conn.is_ready() && conn.config_matches(&config) {
+            if conn.is_ready() && conn.config_matches(&config) && conn.generation() == gen {
                 let this = self.clone();
                 let sid = session_id.clone();
                 let c = cwd.clone();
@@ -2500,22 +2674,35 @@ impl Core {
                     // tail streamed during that window). Bind locally instead:
                     // the session id moves, the chat's own config comes back,
                     // and the live stream keeps painting.
+                    let guard = open_guard.take().expect("open guard");
                     crate::roam::runtime().spawn(async move {
+                        let _open_guard = guard;
+                        if !this.live_completion_current(gen) {
+                            return;
+                        }
                         this.clear_open_watch_for(gen);
                         conn.bind_session(&sid);
                         this.emit_session_config(&sid);
-                        this.announce_live_bind(&sid, true);
-                        this.on_conn_status(ConnectionStatus::Ready);
+                        this.announce_live_bind(&sid, true, Some(gen));
+                        this.on_conn_status_from(Some(gen), ConnectionStatus::Ready);
                     });
                     return;
                 }
+                let guard = open_guard.take().expect("open guard");
                 crate::roam::runtime().spawn(async move {
+                    let _open_guard = guard;
                     // No handshake is involved, so drop any watch from this
                     // generation: a later Ready must not announce this bind a
                     // second time (or announce one that failed).
                     this.clear_open_watch_for(gen);
                     if let Err(error) = conn
-                        .live_load_session_async(sid.clone(), c.clone(), suppress, merge, bind_only)
+                        .live_load_session_async(
+                            sid.clone(),
+                            c.clone(),
+                            suppress,
+                            merge,
+                            cache_claim.clone(),
+                        )
                         .await
                     {
                         // The live wire refused the load. Do NOT bind a
@@ -2525,28 +2712,43 @@ impl Core {
                         // (grouse#19). Report it and leave the wire as it is —
                         // the client retries with `open_session`, or starts a
                         // fresh chat explicitly with `new_session`.
-                        this.on_session_open_failed(sid, format!("session/load failed: {error}"));
+                        this.on_session_open_failed_for_gen(
+                            sid,
+                            format!("session/load failed: {error}"),
+                            gen,
+                            Some(_open_guard.token),
+                        );
+                        return;
+                    }
+                    if !this.live_completion_current(gen) {
+                        session::DispatchHost::cache_invalidation_claim(
+                            &this,
+                            &sid,
+                            false,
+                            cache_claim.clone(),
+                        );
                         return;
                     }
                     // `sid` is already a DISPLAY id here: roam sessions
                     // returned from `open_session` took the peer branch.
-                    this.announce_live_bind(&sid, bind_only);
+                    this.announce_live_bind(&sid, bind_only, Some(gen));
                     // Live reuse doesn't go through the handshake's
                     // on_ready → on_conn_status(Ready) path, so without this
                     // the UI stayed in `Loading…` (replayActive never
                     // finalized) and queued prompts never flushed. This
                     // Ready used to arrive indirectly from a spurious
                     // resync replay of the session we just loaded.
-                    this.on_conn_status(ConnectionStatus::Ready);
+                    this.on_conn_status_from(Some(gen), ConnectionStatus::Ready);
                 });
                 return;
             }
         }
-        let (_, _rx) = self.connect_impl(
+        let (_, rx) = self.connect_impl_with_claim(
             config,
             ConnectSpec::Resume { session_id, cwd },
             suppress,
             merge,
+            cache_claim,
         );
         if bind_only {
             // A full reconnect cannot carry a live-turn load, but it MUST NOT
@@ -2555,6 +2757,14 @@ impl Core {
             let gen = self.inner.state.lock().conn_gen;
             self.clear_open_watch_for(gen);
         }
+        // Hold the open claim until this connection reports ready or fails.
+        // `on_connection_ended` also cancels it by generation if the ready
+        // receiver is never answered.
+        let guard = open_guard.take().expect("open guard");
+        crate::roam::runtime().spawn(async move {
+            let _open_guard = guard;
+            let _ = rx.await;
+        });
     }
 
     /// Render the cached transcript for a session WITHOUT connecting (cold
@@ -2606,20 +2816,32 @@ impl Core {
         let Some(conn) = self.inner.conn.lock().clone() else {
             return;
         };
+        // Capture identity and capability vocabulary with the connection. The
+        // connection generation is set before it becomes visible in Core, so a
+        // handle observed during a transition cannot be mistaken for the new
+        // endpoint's generation.
+        let gen = conn.generation();
+        if self.inner.state.lock().conn_gen != gen {
+            return;
+        }
+        let goose = conn.supports_goose();
         if !conn
             .server_capabilities()
             .is_some_and(|caps| caps.session_list)
         {
             // No history capability: show an empty sidebar rather than calling
             // session/list or leaving stale rows looking authoritative.
-            self.on_sessions_reply(json!({ "sessions": [] }));
+            self.on_sessions_reply_for_gen(json!({ "sessions": [] }), gen, goose);
             return;
         }
         let core = self.clone();
         crate::roam::runtime().spawn(async move {
-            let Some(rows) = walk_session_list(&conn, &[]).await else {
+            let Some(rows) = walk_session_list(&conn, &[], goose).await else {
                 return;
             };
+            if core.inner.state.lock().conn_gen != gen || conn.generation() != gen {
+                return;
+            }
             // A mode is a TAG, and this server writes tags and filters on them but
             // never returns one, so the only truthful read is to ask which sessions
             // carry each value. Two extra walks on a refresh, none on anything else —
@@ -2628,23 +2850,25 @@ impl Core {
             // A plain ACP endpoint has no tag filtering: skip the per-mode walks
             // entirely rather than sending `session/list` calls with a `_meta.tags`
             // filter the server does not understand.
-            let goose = conn
-                .server_capabilities()
-                .map(|caps| caps.supports_goose())
-                .unwrap_or(false);
             let mut modes = serde_json::Map::new();
             if goose && !rows.is_empty() {
                 for value in crate::session::MODE_VALUES
                     .iter()
                     .filter(|value| **value != crate::session::DEFAULT_MODE)
                 {
+                    if core.inner.state.lock().conn_gen != gen {
+                        return;
+                    }
                     let filter = [(
                         crate::session::MODE_TAG_KEY.to_string(),
                         (**value).to_string(),
                     )];
-                    let Some(matched) = walk_session_list(&conn, &filter).await else {
+                    let Some(matched) = walk_session_list(&conn, &filter, goose).await else {
                         continue;
                     };
+                    if core.inner.state.lock().conn_gen != gen || conn.generation() != gen {
+                        return;
+                    }
                     let ids: Vec<Value> = matched
                         .iter()
                         .filter_map(|row| row.get("sessionId").cloned())
@@ -2652,7 +2876,11 @@ impl Core {
                     modes.insert((**value).to_string(), Value::Array(ids));
                 }
             }
-            core.on_sessions_reply(json!({ "sessions": rows, "modes": modes }));
+            core.on_sessions_reply_for_gen(
+                json!({ "sessions": rows, "modes": modes }),
+                gen,
+                goose,
+            );
         });
     }
 
@@ -2735,7 +2963,7 @@ impl Core {
         // which would otherwise cancel the very review being asked for.
         if crate::hidden::is_advisor_command(&prompt) && files.is_empty() {
             if let Some(owner) = self.owner_for(&target) {
-                let busy = self.inner.state.lock().in_flight.contains(&target);
+                let busy = self.session_busy(&target);
                 if !busy && owner.accepts_prompt() {
                     self.run_local_command(&owner, &target, &prompt);
                     return;
@@ -2752,8 +2980,7 @@ impl Core {
             self.queue_prompt(prompt, files, expect);
             return;
         };
-        let busy = self.inner.state.lock().in_flight.contains(&target);
-        if busy || !owner.accepts_prompt() {
+        if !owner.accepts_prompt() || !self.reserve_prompt(&target) {
             self.queue_prompt(prompt, files, expect);
             return;
         }
@@ -3143,6 +3370,21 @@ impl Core {
         } else {
             format!("roam:{label}:{session_id}")
         };
+        // Never substitute the main machine's cwd for a Roam session. Resolve
+        // it before claiming/painting so a missing cwd cannot strand an open
+        // admission token.
+        let cwd = crate::session::ChatEndpoint::session_cwd(peer.as_ref(), &session_id)
+            .unwrap_or_default();
+        if cwd.is_empty() {
+            self.on_session_open_failed(
+                session_id,
+                "no known working directory for this Roam session".to_string(),
+            );
+            return;
+        }
+        if !peer.claim_open(&session_id) {
+            return;
+        }
         *self.inner.active_peer_label.write() = Some(label.to_string());
         // The store is the single display source; the peer paints into it.
         let store = self.inner.hub.display(&session_id);
@@ -3153,17 +3395,6 @@ impl Core {
         // on disk. The peer's paint that follows is the same rows: a no-op.
         if session_id.starts_with(crate::session::ROAM_PREFIX) {
             self.paint_saved(&store, &session_id);
-        }
-        // Never substitute the main machine's cwd for a Roam session. The
-        // peer's own session/list metadata is the only safe source here.
-        let cwd = crate::session::ChatEndpoint::session_cwd(peer.as_ref(), &session_id)
-            .unwrap_or_default();
-        if cwd.is_empty() {
-            self.on_session_open_failed(
-                session_id,
-                "no known working directory for this Roam session".to_string(),
-            );
-            return;
         }
         peer.open_session(session_id, cwd);
     }
@@ -3301,11 +3532,13 @@ impl Core {
     /// controls and history/list/delete controls the endpoint does not advertise.
     pub fn capabilities(&self, session_id: String) -> EndpointCapabilities {
         let caps = if session_id.is_empty() {
-            self.inner
-                .conn
-                .lock()
-                .clone()
-                .and_then(|conn| conn.server_capabilities())
+            self.inner.conn.lock().clone().and_then(|conn| {
+                if conn.is_ready() {
+                    conn.server_capabilities()
+                } else {
+                    None
+                }
+            })
         } else {
             self.owner_for(&session_id)
                 .and_then(|owner| owner.server_capabilities())
@@ -4016,6 +4249,11 @@ impl Core {
             store.load_older(count as usize);
             return;
         }
+        if !self.can_page(&key) {
+            // A turn or replay owns the notification stream. Leave the cursor
+            // untouched; the reader can ask again after it settles.
+            return;
+        }
         let core = self.clone();
         let count = count as usize;
         crate::roam::runtime().spawn(async move {
@@ -4122,9 +4360,109 @@ impl Core {
         self.inner.hub.displayed_store()
     }
 
+    /// Seed the drawer and cwd/freshness side tables from the cache belonging to
+    /// the currently negotiated endpoint. Never manufacture a Goose message-count
+    /// stamp from a directory row: its standard timestamp is only a provisional
+    /// baseline until the first list/probe replaces it.
+    fn seed_cached_directory(&self) {
+        let Some((sessions, cwds)) = self.inner.cache.load_directory() else {
+            return;
+        };
+        {
+            let mut state = self.inner.state.lock();
+            for (sid, cwd) in &cwds {
+                state.session_cwds.insert(sid.clone(), cwd.clone());
+            }
+            for session in &sessions {
+                if !session.updated_at.is_empty() {
+                    state
+                        .session_freshness
+                        .insert(session.id.clone(), session.updated_at.clone());
+                }
+            }
+        }
+        self.inner.listener.on_sessions(sessions);
+    }
+
     /// The store for a session, created on first use.
     fn store_for(&self, key: &str) -> Arc<TranscriptStore> {
         self.inner.hub.store(key)
+    }
+
+    /// Main-wire publication and invalidation pause during the deferred UI
+    /// flush. Roam peers have independent endpoint identities and may proceed.
+    fn endpoint_transition_blocks(&self, session_id: &str) -> bool {
+        !session_id.starts_with(crate::session::ROAM_PREFIX)
+            && self
+                .inner
+                .endpoint_transitioning
+                .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Cache view owned by the session's endpoint. A missing peer is a fail-
+    /// closed cache miss, not permission to read or write the main server's file
+    /// under a Roam session id.
+    fn cache_for_session(&self, session_id: &str) -> Option<Arc<CacheStore>> {
+        if session_id.starts_with(crate::session::ROAM_PREFIX) {
+            return self.peer_for_session(session_id).map(|peer| peer.cache_store());
+        }
+        Some(self.inner.cache.clone())
+    }
+
+    /// Claim the open/verification window. A live turn does not block this:
+    /// that case takes the bind-only path, but a new prompt cannot slip between
+    /// the paint and the replay's verification.
+    fn claim_open(&self, key: &str) -> Option<u64> {
+        let mut state = self.inner.state.lock();
+        if state.opening.contains_key(key)
+            || state.replaying.contains(key)
+            || state.replay_admission_hold.contains(key)
+            || state.backfill.get(key).is_some_and(|b| b.page.is_some())
+        {
+            return None;
+        }
+        let token = state.next_pending_id;
+        state.next_pending_id += 1;
+        let conn_gen = state.conn_gen;
+        state.opening.insert(key.to_string(), (token, conn_gen));
+        Some(token)
+    }
+
+    fn release_open(&self, key: &str, token: u64) {
+        let mut state = self.inner.state.lock();
+        if state.opening.get(key).map(|(candidate, _)| *candidate) == Some(token) {
+            state.opening.remove(key);
+        }
+    }
+
+    /// A session owns its notification stream while a turn, replay, or
+    /// backfill page is active. Every prompt/open entry path uses this same
+    /// predicate so none can write into a replay's store or scratch page.
+    fn session_busy(&self, key: &str) -> bool {
+        let state = self.inner.state.lock();
+        state.in_flight.contains(key)
+            || state.opening.contains_key(key)
+            || state.replaying.contains(key)
+            || state.replay_admission_hold.contains(key)
+            || state.backfill.get(key).is_some_and(|b| b.page.is_some())
+    }
+
+    /// Reserve a prompt and its turn in one critical section. The page claim in
+    /// `paging.rs` uses the same lock and checks the same gates; without this,
+    /// a page can start after `session_busy` but before `in_flight` is inserted.
+    fn reserve_prompt(&self, session: &str) -> bool {
+        let mut state = self.inner.state.lock();
+        if state.in_flight.contains(session)
+            || state.opening.contains_key(session)
+            || state.replaying.contains(session)
+            || state.replay_admission_hold.contains(session)
+            || state.backfill.get(session).is_some_and(|b| b.page.is_some())
+        {
+            return false;
+        }
+        state.in_flight.insert(session.to_string());
+        state.incomplete.insert(session.to_string());
+        true
     }
 
     /// The shared dispatch host (this core), for a connection.
@@ -4149,12 +4487,19 @@ impl Core {
     /// mode it decides on, and `replace_rich` adopts that mode when the rows are
     /// identical.
     fn paint_saved(&self, store: &crate::transcript::TranscriptStore, session_id: &str) {
-        if store.client_painted() {
+        if store.client_painted() && !store.is_empty() {
             return;
         }
         let owned = {
             let state = self.inner.state.lock();
-            state.in_flight.contains(session_id) || state.replaying.contains(session_id)
+            state.in_flight.contains(session_id)
+                || state.opening.contains_key(session_id)
+                || state.replaying.contains(session_id)
+                || state.replay_admission_hold.contains(session_id)
+                || state
+                    .backfill
+                    .get(session_id)
+                    .is_some_and(|b| b.page.is_some())
         };
         if owned {
             return;
@@ -4162,7 +4507,10 @@ impl Core {
         let Some(_slot) = store.try_begin_load() else {
             return;
         };
-        if let Some((items, _, complete)) = self.inner.cache.load_transcript(session_id) {
+        if let Some((items, _, complete)) = self
+            .cache_for_session(session_id)
+            .and_then(|cache| cache.load_transcript(session_id))
+        {
             // The file knows whether it reaches the start of the conversation,
             // so the "older messages" cursor is right from this first paint.
             store.set_server_more(!complete);
@@ -4177,6 +4525,19 @@ impl Core {
     /// not currently incomplete — a truncated base would anchor a bounded-tail
     /// merge in the wrong place and drift on every reopen.
     fn plan_cache_paint(&self, session_id: &str, force_replay: bool) -> crate::session::PaintPlan {
+        if force_replay {
+            // Full refresh is a staged rebuild, not a merge. The caller captures
+            // the old store before this plan clears the provisional paint; the
+            // on-disk cache remains available for rollback until the reply wins.
+            return crate::session::PaintPlan {
+                suppress: false,
+                merge: false,
+                keep: false,
+                tail: crate::session::OPEN_TAIL,
+                items: None,
+                complete: false,
+            };
+        }
         let (listed, incomplete) = {
             let state = self.inner.state.lock();
             (
@@ -4188,8 +4549,20 @@ impl Core {
                 state.incomplete.contains(session_id),
             )
         };
+        let Some(cache) = self.cache_for_session(session_id) else {
+            // No owning peer means no trustworthy cache identity. Ask for a
+            // full replay rather than painting another endpoint's rows.
+            return crate::session::PaintPlan {
+                suppress: false,
+                merge: false,
+                keep: false,
+                tail: crate::session::OPEN_TAIL,
+                items: None,
+                complete: false,
+            };
+        };
         crate::session::plan_paint(
-            &self.inner.cache,
+            cache.as_ref(),
             session_id,
             &listed,
             force_replay,
@@ -4336,23 +4709,18 @@ impl Core {
         let Some(owner) = self.owner_for(session) else {
             return Err((prompt, files, expect));
         };
-        let busy = {
-            let state = self.inner.state.lock();
-            state.in_flight.contains(session)
-                // A backfill page owns this session's notification stream: a
-                // prompt sent into it would be answered into the SCRATCH store.
-                // Park it (the queue flushes when the page ends).
-                || state
-                    .backfill
-                    .get(session)
-                    .is_some_and(|b| b.page.is_some())
-        };
-        if busy || !owner.accepts_prompt() {
-            return Err((prompt, files, expect));
-        }
         if crate::hidden::is_advisor_command(&prompt) && files.is_empty() {
+            // Local commands do not create an ACP turn, so do not reserve one.
+            if self.session_busy(session) || !owner.accepts_prompt() {
+                return Err((prompt, files, expect));
+            }
             self.run_local_command(&owner, session, &prompt);
             return Ok(());
+        }
+        // Reserve the turn and check the replay/page gates atomically. Park
+        // until the shared cleanup flushes if another writer won the race.
+        if !owner.accepts_prompt() || !self.reserve_prompt(session) {
+            return Err((prompt, files, expect));
         }
         self.spawn_prompt(owner, session.to_string(), prompt, files);
         Ok(())
@@ -4628,6 +4996,15 @@ impl Core {
             return;
         };
         if !owner.accepts_prompt() {
+            let mut state = self.inner.state.lock();
+            state.advisor_followup.remove(key);
+            state.advisor_notes.insert(key.to_string(), notes);
+            return;
+        }
+        if !self.reserve_prompt(key) {
+            // A replay/page won the reservation race. Put the notes back so the
+            // next turn-end retry can answer them; never turn them into a prompt
+            // that silently disappears.
             let mut state = self.inner.state.lock();
             state.advisor_followup.remove(key);
             state.advisor_notes.insert(key.to_string(), notes);
@@ -4989,18 +5366,17 @@ impl Core {
     /// resync merge) deletes it. The stamp stays exactly what the turn end decided:
     /// a note landing later says nothing about whether the server's rows moved.
     pub(crate) fn save_cache_keeping_stamp(&self, session_id: &str) {
-        let stamp = self
-            .inner
-            .cache
+        let Some(cache) = self.cache_for_session(session_id) else {
+            return;
+        };
+        let stamp = cache
             .load_transcript(session_id)
             .map(|(_, stamp, _)| stamp)
             .unwrap_or_default();
         let store = self.store_for(session_id);
         let items = store.rich_transcript();
         let complete = !store.server_more();
-        self.inner
-            .cache
-            .save_transcript(session_id, &items, &stamp, complete);
+        cache.save_transcript(session_id, &items, &stamp, complete);
     }
 
     /// Persist the rows but refuse the current `updatedAt` stamp. Used when a
@@ -5011,6 +5387,9 @@ impl Core {
     }
 
     fn save_cache_for_inner(&self, session_id: &str, unstamped: bool) {
+        let Some(cache) = self.cache_for_session(session_id) else {
+            return;
+        };
         let store = self.store_for(session_id);
         let items = store.rich_transcript();
         // A cache that does not reach the conversation's origin is still a
@@ -5032,13 +5411,34 @@ impl Core {
         // The stamp is the freshness token (a message count) the store was
         // last verified against; empty means "not settled, never trust it".
         let stamp = if unstamped || incomplete { "" } else { &freshness };
-        self.inner
-            .cache
-            .save_transcript(session_id, &items, stamp, complete);
+        cache.save_transcript(session_id, &items, stamp, complete);
     }
 
+    #[cfg(test)]
     fn on_sessions_reply(&self, reply: Value) {
-        let (mut sessions, cwds, updated) = crate::spine::parse_sessions(&reply);
+        let conn = self.inner.conn.lock().clone();
+        let (gen, goose) = match conn {
+            Some(conn) => (conn.generation(), conn.supports_goose()),
+            None => (self.inner.state.lock().conn_gen, false),
+        };
+        self.on_sessions_reply_for_gen(reply, gen, goose);
+    }
+
+    /// Publish a list only if the connection that fetched it is still current.
+    /// `goose` is captured with that connection; never re-read the current
+    /// endpoint's capabilities while an old reply is in flight.
+    fn on_sessions_reply_for_gen(&self, reply: Value, gen: u64, goose: bool) {
+        let _endpoint_guard = self.inner.endpoint_lock.lock();
+        if self
+            .inner
+            .endpoint_transitioning
+            .load(std::sync::atomic::Ordering::SeqCst)
+            || self.inner.state.lock().conn_gen != gen
+        {
+            return;
+        }
+        let (mut sessions, cwds, updated) =
+            crate::session::parse_sessions_for_endpoint(&reply, goose);
         // The main wire owns RAW ids only. A row that starts with the roam
         // namespace is indistinguishable from a peer chat downstream, where it
         // would hijack routing (and a client could open it on a peer that does
@@ -5061,15 +5461,15 @@ impl Core {
             .collect();
         // `updated` (the list's `updatedAt`s) is only scanned for rejected ids:
         // it is display data, not the freshness baseline (the count is).
-        if let Some(first) = rejected.first() {
-            for sid in &rejected {
-                eprintln!("grouse-core: ignored roam-namespaced id {sid} in main session/list");
-            }
-            self.alert(format!(
+        for sid in &rejected {
+            eprintln!("grouse-core: ignored roam-namespaced id {sid} in main session/list");
+        }
+        let rejected_alert = rejected.first().map(|first| {
+            format!(
                 "ignored {} roam-namespaced session id(s) from the main server (first: {first})",
                 rejected.len()
-            ));
-        }
+            )
+        });
         // Modes arrive out of band (`{"dev": [ids], "plan": [ids]}`) because a tag
         // is write-only on this server: the only read path is a filtered list per
         // known value. The first value that claims a session wins.
@@ -5103,12 +5503,6 @@ impl Core {
             }
             session.has_new = self.inner.hub.has_new(&session.id);
         }
-        let goose = self
-            .inner
-            .conn
-            .lock()
-            .as_ref()
-            .is_some_and(|conn| conn.supports_goose());
         {
             let mut state = self.inner.state.lock();
             state.sessions = sessions.clone();
@@ -5143,6 +5537,11 @@ impl Core {
         // before the first session/list round trip.
         let cwds_map: std::collections::BTreeMap<String, String> = cwds.iter().cloned().collect();
         self.inner.cache.save_directory(&sessions, &cwds_map);
+        drop(_endpoint_guard);
+        // Do not invoke UI callbacks while holding the endpoint transition lock.
+        if let Some(message) = rejected_alert {
+            self.alert(message);
+        }
         self.inner.listener.on_sessions(sessions);
     }
 
@@ -5256,7 +5655,12 @@ impl Core {
     /// A live-wire load/new succeeded. Bind-only is the live-turn exception:
     /// the wire adopted the session but deliberately did NOT replay it, so it
     /// is not an open the client can treat as settled.
-    fn announce_live_bind(&self, display_id: &str, bind_only: bool) {
+    fn announce_live_bind(&self, display_id: &str, bind_only: bool, gen: Option<u64>) {
+        if let Some(gen) = gen {
+            if !self.live_completion_current(gen) {
+                return;
+            }
+        }
         if !bind_only {
             self.on_session_opened(display_id.to_string());
         }
@@ -5310,6 +5714,39 @@ impl Core {
     /// An open/resume failed; nothing was substituted (see the listener's
     /// `on_session_open_failed`).
     pub fn on_session_open_failed(&self, session_id: String, message: String) {
+        let gen = self.inner.state.lock().conn_gen;
+        self.on_session_open_failed_for_gen(session_id, message, gen, None);
+    }
+
+    fn on_session_open_failed_for_gen(
+        &self,
+        session_id: String,
+        message: String,
+        gen: u64,
+        open_token: Option<u64>,
+    ) {
+        {
+            let _endpoint_guard = self.inner.endpoint_lock.lock();
+            let mut state = self.inner.state.lock();
+            if state.conn_gen != gen {
+                return;
+            }
+            // Only the open that owned this forced refresh may abandon its
+            // marker. A missing-cwd error or an old hook has no such ownership
+            // proof and must leave the current claim untouched.
+            let owned = open_token.is_some_and(|token| {
+                state.opening.get(&session_id).is_some_and(|(candidate, owner)| {
+                    *owner == gen && *candidate == token
+                })
+            });
+            if owned
+                && state.pending_cache_invalidation.get(&session_id).is_some_and(|claim| {
+                    claim.open_token == open_token && claim.generation == gen
+                })
+            {
+                state.pending_cache_invalidation.remove(&session_id);
+            }
+        }
         // A thread's conversation that the server no longer has is a DEAD LINK: drop it
         // here, in the one place a cached id is proven stale (grouse#19), so the next
         // refresh mints a fresh conversation instead of opening a dead one forever.
@@ -5479,6 +5916,32 @@ impl Core {
             return;
         };
         if !owner.supports_goose() {
+            // Plain ACP has no session/info probe, but its standard touch
+            // timestamp is still a change signal. Compare it with the exact
+            // cache stamp and run the same debounced full-load resync; never
+            // silently turn a remote write into a manual-refresh-only path.
+            let listed = self
+                .inner
+                .state
+                .lock()
+                .session_freshness
+                .get(&session_id)
+                .cloned()
+                .unwrap_or_default();
+            let cached = self
+                .cache_for_session(&session_id)
+                .and_then(|cache| cache.load_transcript(&session_id));
+            let empty = self.store_for(&session_id).is_empty();
+            let stale = match cached {
+                Some((_, stamp, _)) => listed != stamp,
+                None => true,
+            } || empty;
+            if stale {
+                self.note(format!(
+                    "resync {session_id}: plain ACP touch moved the session timestamp"
+                ));
+                self.resync_current_session(&session_id);
+            }
             return;
         }
         let params = json!({ "sessionId": owner.wire_id(&session_id) });
@@ -5565,6 +6028,108 @@ impl Core {
         }
     }
 
+    /// Start one connection-scoped fallback poll. Goose does not broadcast a
+    /// session write made on another ACP connection to every client, so a
+    /// notification-only implementation can leave the second client stale.
+    /// This is a bounded refresh loop tied to the wire generation, not a
+    /// persistent scheduler or bootstrap daemon.
+    fn start_sync_poll(&self) {
+        let gen = self.inner.state.lock().conn_gen;
+        {
+            let mut state = self.inner.state.lock();
+            if state.sync_poll_gen == gen {
+                return;
+            }
+            state.sync_poll_gen = gen;
+        }
+        let weak = self
+            .inner
+            .self_ref
+            .get()
+            .cloned()
+            .unwrap_or_else(std::sync::Weak::new);
+        crate::roam::runtime().spawn(async move {
+            loop {
+                tokio::time::sleep(SYNC_POLL_INTERVAL).await;
+                let Some(core) = weak.upgrade() else {
+                    return;
+                };
+                if core.inner.state.lock().conn_gen != gen || !core.connected() {
+                    return;
+                }
+                core.poll_active_session().await;
+            }
+        });
+    }
+
+    /// Re-read only the displayed main-wire session through standard ACP. The
+    /// list remains authoritative; a moved token enters the normal resync path.
+    async fn poll_active_session(&self) {
+        let Some(key) = self.active_session_id() else {
+            return;
+        };
+        if key.starts_with(crate::session::ROAM_PREFIX) || self.session_busy(&key) {
+            return;
+        }
+        let Some(conn) = self.inner.conn.lock().clone() else {
+            return;
+        };
+        let gen = conn.generation();
+        if self.inner.state.lock().conn_gen != gen
+            || !conn.is_ready()
+            || !conn
+                .server_capabilities()
+                .is_some_and(|caps| caps.session_list)
+        {
+            return;
+        }
+        let before = self
+            .inner
+            .state
+            .lock()
+            .session_freshness
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        let goose = conn.supports_goose();
+        let Some(rows) = walk_session_list(&conn, &[], goose).await else {
+            return;
+        };
+        if self.inner.state.lock().conn_gen != gen || conn.generation() != gen {
+            return;
+        }
+        let parsed = crate::session::parse_sessions_for_endpoint(
+            &json!({ "sessions": rows.clone() }),
+            goose,
+        );
+        let token = parsed
+            .0
+            .iter()
+            .find(|session| session.id == key)
+            .map(|session| {
+                crate::session::freshness_token_for_session(
+                    session.message_count,
+                    &session.updated_at,
+                    goose,
+                )
+            })
+            .unwrap_or_default();
+        // Reuse the modes already learned by the full list walk; inventing a
+        // session-id key here silently turns every dev chat back into chat on
+        // the next freshness poll.
+        let modes = {
+            let state = self.inner.state.lock();
+            modes_for_rows(&rows, &state.session_modes, goose)
+        };
+        self.on_sessions_reply_for_gen(json!({ "sessions": rows, "modes": modes }), gen, goose);
+        if self.inner.state.lock().conn_gen != gen {
+            return;
+        }
+        if !before.is_empty() && !token.is_empty() && before != token && !self.session_busy(&key) {
+            self.resync_current_session(&key);
+        }
+    }
+
     /// The server's copy of the chat on screen moved: catch up IN PLACE.
     ///
     /// A bounded MERGE, the same load a stale-cache open makes: the rows on
@@ -5644,15 +6209,20 @@ impl Core {
     fn open_failed_hook(&self, gen: u64) -> Arc<dyn Fn(String, String) + Send + Sync> {
         let core = self.clone();
         Arc::new(move |session_id, message| {
-            let current = core.inner.state.lock().conn_gen == gen;
-            if current {
-                // No open succeeded on this wire: its Ready (which the spine
-                // still emits for an advisory load failure) must not announce
-                // one. Kept here, not in `on_session_open_failed`, because that
-                // method is also called for live-reuse failures with no watch.
-                core.clear_open_watch_for(gen);
-                core.on_session_open_failed(session_id, message);
-            }
+            let open_token = {
+                let state = core.inner.state.lock();
+                if state.conn_gen != gen {
+                    return;
+                }
+                state.opening.get(&session_id).and_then(|(token, owner)| {
+                    (*owner == gen).then_some(*token)
+                })
+            };
+            // No open succeeded on this wire: its Ready (which the spine still
+            // emits for an advisory load failure) must not announce one. The
+            // failure cleanup receives the open token captured from this wire.
+            core.clear_open_watch_for(gen);
+            core.on_session_open_failed_for_gen(session_id, message, gen, open_token);
         })
     }
 
@@ -6118,25 +6688,34 @@ impl Core {
         if run.is_empty() {
             return; // explicitly idle: nothing to seed, and a probe never settles
         }
-        if self.inner.state.lock().active_runs.contains_key(key) {
-            return; // already tracking this chat's turn (ours, or adopted earlier)
+        let existing = self.inner.state.lock().active_runs.get(key).cloned();
+        if let Some(existing) = existing {
+            // A load can announce the run before the probe that would normally
+            // start its follower. Repair that state instead of returning with
+            // a permanently busy chat and no polling task.
+            if existing == run {
+                self.ensure_followed_run(key, &run);
+            }
+            return; // a different run is not overwritten by a stale snapshot
         }
         self.note(format!("run-adopt {key} run={run} (session/info)"));
         // The notification path, reused whole: it records the run, marks the chat
         // in-flight (so sends queue), and emits `on_active_run` to the clients.
         crate::session::DispatchHost::active_run(self, key.to_string(), run.clone());
         // Nothing will tell this client when that run ends (goose streams a turn
-        // to the connection that started it), so ask until it does.
-        let adopted = self.inner.state.lock().active_runs.get(key) == Some(&run);
-        if adopted {
-            self.follow_adopted_run(key, &run);
-        }
+        // to the connection that started it), so ask until it does. The helper
+        // is idempotent and excludes a prompt sent by this client.
+        self.ensure_followed_run(key, &run);
     }
 }
 
 impl crate::session::DispatchHost for Core {
     fn display_id(&self, wire: &str) -> String {
         crate::session::display_id(None, wire)
+    }
+    fn supports_goose(&self, key: &str) -> bool {
+        self.owner_for(key)
+            .is_some_and(|owner| owner.supports_goose())
     }
     fn store(&self, key: &str) -> Arc<TranscriptStore> {
         // The DISPATCH funnel, not the store accessor: while a backfill page is
@@ -6193,6 +6772,10 @@ impl crate::session::DispatchHost for Core {
                 state.incomplete.insert(key.clone());
             }
             self.note(format!("run-start {key} run={run_id}"));
+            // A run announced without a local `turn_mark` belongs to another
+            // ACP connection. Start the same follower used by a probe; local
+            // prompts keep their native stream and are not polled.
+            self.ensure_followed_run(&key, &run_id);
             self.inner.listener.on_active_run(key, run_id);
         }
     }
@@ -6299,10 +6882,31 @@ impl crate::session::DispatchHost for Core {
                 .on_replay_progress(key.to_string(), 0, total, false);
         }
     }
+    fn begin_open(&self, key: &str) -> Option<u64> {
+        self.claim_open(key)
+    }
+    fn end_open(&self, key: &str, token: u64) {
+        self.release_open(key, token);
+    }
+    fn hold_replay_admission(&self, key: &str) {
+        let mut state = self.inner.state.lock();
+        state.suppressing.insert(key.to_string());
+        state.replay_admission_hold.insert(key.to_string());
+    }
+    fn release_replay_admission(&self, key: &str) {
+        self.inner
+            .state
+            .lock()
+            .replay_admission_hold
+            .remove(key);
+    }
     fn end_replay(&self, key: &str) {
         let (loaded, total, suppressed) = {
             let mut state = self.inner.state.lock();
             state.replaying.remove(key);
+            // The open guard, not this shared replay-completion hook, releases
+            // the opening token. That keeps an older connection from clearing a
+            // newer open's claim.
             let suppressed = state.suppressing.remove(key) | state.quiet_replays.remove(key);
             let loaded = state
                 .replay_seen
@@ -6317,21 +6921,39 @@ impl crate::session::DispatchHost for Core {
                 .on_replay_progress(key.to_string(), loaded, total, true);
         }
     }
+    fn restart_replay(&self, key: &str, suppress: bool) {
+        let mut state = self.inner.state.lock();
+        state.replay_seen.remove(key);
+        state.quiet_replays.remove(key);
+        if suppress {
+            state.suppressing.insert(key.to_string());
+        } else {
+            state.suppressing.remove(key);
+        }
+    }
+    fn replay_cleanup(&self, _key: &str) {
+        self.flush_pending();
+    }
     fn replay_tick(&self, key: &str, message_id: &str) {
         let (loaded, total, emit) = {
             let mut state = self.inner.state.lock();
-            // Ticks belong to a load the client is waiting on. A suppressed or
-            // quiet one already has its rows on screen.
-            if !state.replaying.contains(key)
-                || state.suppressing.contains(key)
-                || state.quiet_replays.contains(key)
-            {
+            // Record rows even for suppressed/quiet replays. They are needed
+            // to distinguish a genuinely empty authoritative reply from a
+            // merge that merely has no progress UI.
+            let replaying = state.replaying.contains(key)
+                || state.backfill.get(key).is_some_and(|b| b.page.is_some());
+            if !replaying {
                 return;
             }
+            let suppressing = state.suppressing.contains(key);
+            let quiet = state.quiet_replays.contains(key);
             let total = state.message_counts.get(key).copied().unwrap_or(0);
             let seen = state.replay_seen.entry(key.to_string()).or_default();
             let before = seen.len();
             seen.insert(message_id.to_string());
+            if suppressing || quiet {
+                return;
+            }
             let loaded = seen.len();
             // A reassurance, not an odometer: redraw every 25 messages, or every
             // one while the session is small enough that 25 would be a jump.
@@ -6345,12 +6967,24 @@ impl crate::session::DispatchHost for Core {
                 .on_replay_progress(key.to_string(), loaded, total, false);
         }
     }
+    fn replay_row_count(&self, key: &str) -> Option<usize> {
+        Some(
+            self.inner
+                .state
+                .lock()
+                .replay_seen
+                .get(key)
+                .map_or(0, HashSet::len),
+        )
+    }
+    fn mark_incomplete(&self, key: &str) {
+        self.inner.state.lock().incomplete.insert(key.to_string());
+    }
     fn replaying(&self, key: &str) -> bool {
         let state = self.inner.state.lock();
         // A page is a replay too: its thought chunks are framing for the calls
         // that follow them, never rows of their own.
-        state.replaying.contains(key)
-            || state.backfill.get(key).is_some_and(|b| b.page.is_some())
+        state.replaying.contains(key) || state.backfill.get(key).is_some_and(|b| b.page.is_some())
     }
     fn paging(&self, key: &str) -> bool {
         self.inner
@@ -6371,17 +7005,36 @@ impl crate::session::DispatchHost for Core {
     /// session, so it can never drop another chat's chunks — a chat on a peer
     /// went silent when the main connection happened to be in that window.
     fn accepts_chat(&self, key: &str) -> bool {
+        let state = self.inner.state.lock();
+        !state.suppressing.contains(key) && !state.replay_admission_hold.contains(key)
+    }
+    fn accepts_chat_message(
+        &self,
+        key: &str,
+        _message_id: Option<&str>,
+        live_content: bool,
+    ) -> bool {
+        if !self.accepts_chat(key) {
+            return false;
+        }
         let mut state = self.inner.state.lock();
-        // A LIVE row (not a replayed or paged one) for a run being followed by
-        // polling: the stream reaches this client after all, so its own
-        // notifications end it (`Core::follow_adopted_run`).
-        if !state.unstreamed_runs.is_empty()
-            && !state.replaying.contains(key)
-            && !state.backfill.get(key).is_some_and(|b| b.page.is_some())
-        {
+        let owned_by_replay = state.replaying.contains(key)
+            || state.backfill.get(key).is_some_and(|b| b.page.is_some());
+        // A live transcript/tool row outside replay means the remote run is
+        // streaming here after all. Metadata must not do this: it is also how
+        // a load or a probe reports the run, and clearing the follower there
+        // leaves the phone busy with no rows and no end notification.
+        if live_content && !owned_by_replay {
             state.unstreamed_runs.remove(key);
         }
-        !state.suppressing.contains(key)
+        if owned_by_replay {
+            // Only a turn streamed on THIS wire is live traffic beside a load.
+            // A run followed from another connection must still accept the
+            // server's replay rows. Do not use replay_seen here: dispatch has
+            // not accounted for this chunk yet, and a new replay id is valid.
+            return !(state.in_flight.contains(key) && !state.unstreamed_runs.contains_key(key));
+        }
+        true
     }
     fn background(&self, key: &str) {
         self.inner.hub.mark_new(key);
@@ -6398,6 +7051,93 @@ impl crate::session::DispatchHost for Core {
     }
     fn cache_session(&self, key: &str) {
         self.save_cache_for(key);
+    }
+    fn cache_invalidation(&self, key: &str, success: bool) {
+        let _endpoint_guard = self.inner.endpoint_lock.lock();
+        if success && self.endpoint_transition_blocks(key) {
+            return;
+        }
+        let invalidate = self
+            .inner
+            .state
+            .lock()
+            .pending_cache_invalidation
+            .remove(key)
+            .is_some();
+        if success && invalidate {
+            if let Some(cache) = self.cache_for_session(key) {
+                cache.forget(key);
+            }
+        }
+    }
+    fn cache_invalidation_claim(&self, key: &str, success: bool, claim: CacheInvalidationClaim) {
+        let _endpoint_guard = self.inner.endpoint_lock.lock();
+        if success && self.endpoint_transition_blocks(key) {
+            return;
+        }
+        let invalidate = {
+            let mut state = self.inner.state.lock();
+            if state.pending_cache_invalidation.get(key) == Some(&claim) {
+                state.pending_cache_invalidation.remove(key).is_some()
+            } else {
+                false
+            }
+        };
+        if !success || !invalidate {
+            return;
+        }
+        if key.starts_with(crate::session::ROAM_PREFIX) {
+            // Keep the peer registry locked through the delete: replacing a
+            // peer with the same label must not turn this into deletion of the
+            // new machine's cache. The endpoint fingerprint is checked too.
+            let peers = self.inner.peers.lock();
+            let Some(peer) = peers.iter().find(|peer| {
+                let prefix = format!("roam:{}:", peer.label());
+                key.starts_with(&prefix)
+            }) else {
+                return;
+            };
+            let cache = peer.cache_store();
+            if cache.endpoint().as_deref() == claim.endpoint.as_deref() {
+                cache.forget(key);
+            }
+            return;
+        }
+        let cache = self.inner.cache.clone();
+        // The main CacheStore is shared and its endpoint is mutable. The
+        // endpoint lock makes this check + delete atomic with connect_with.
+        if cache.endpoint().as_deref() == claim.endpoint.as_deref() {
+            cache.forget(key);
+        }
+    }
+    fn arm_cache_invalidation(&self, key: &str) -> CacheInvalidationClaim {
+        let _endpoint_guard = self.inner.endpoint_lock.lock();
+        if self.endpoint_transition_blocks(key) {
+            return CacheInvalidationClaim::default();
+        }
+        let endpoint = if key.starts_with(crate::session::ROAM_PREFIX) {
+            self.peer_for_session(key)
+                .and_then(|peer| peer.cache_store().endpoint())
+        } else {
+            self.inner.cache.endpoint()
+        };
+        let mut state = self.inner.state.lock();
+        // A forced refresh without an owning open is not allowed to create an
+        // unowned invalidation that a later, unrelated replay could consume.
+        let Some((open_token, generation)) = state.opening.get(key).copied() else {
+            return CacheInvalidationClaim::default();
+        };
+        state.next_pending_id += 1;
+        let claim = CacheInvalidationClaim {
+            token: state.next_pending_id,
+            open_token: Some(open_token),
+            generation,
+            endpoint,
+        };
+        state
+            .pending_cache_invalidation
+            .insert(key.to_string(), claim.clone());
+        claim
     }
     fn note(&self, line: String) {
         // Disambiguate: `Core::note` is the inherent turn-log writer. A bare
@@ -7118,6 +7858,16 @@ mod tests {
             core.accepts_chat(mine),
             "a merge (or a full replay) must land its rows"
         );
+        core.end_replay(mine);
+
+        core.hold_replay_admission(mine);
+        core.end_replay(mine);
+        assert!(
+            !core.accepts_chat(mine),
+            "end_replay must not reopen admission during snapshot rollback"
+        );
+        core.release_replay_admission(mine);
+        assert!(core.accepts_chat(mine), "rollback releases the hold");
     }
 
     #[test]
@@ -7282,6 +8032,69 @@ mod tests {
         }
         assert!(!events.lines().iter().any(|line| line == "active_run s1 "),
             "a probe must never emit the empty id that means 'ended'");
+    }
+
+    #[test]
+    fn ownerless_observation_does_not_mark_a_follower() {
+        let (core, _) = core();
+        let key = "s1";
+        {
+            let mut state = core.inner.state.lock();
+            // A session/load can announce the run before the probe that would
+            // normally start its follower.
+            state.active_runs.insert(key.to_string(), "run-9".to_string());
+            state.in_flight.insert(key.to_string());
+        }
+
+        core.adopt_probed_run(key, Some("run-9".to_string()));
+
+        assert!(
+            !core.follows_a_run(key),
+            "an owner-less observation must remain retryable when an owner appears"
+        );
+    }
+
+    #[test]
+    fn metadata_and_replay_do_not_retire_a_remote_run_follower() {
+        use crate::session::DispatchHost;
+        let (core, _) = core();
+        let key = "s1";
+        core.adopt_probed_run(key, Some("run-9".to_string()));
+        // Simulate the state of a follower whose owning endpoint is present;
+        // the owner-less unit core intentionally does not mark one itself.
+        core.inner
+            .state
+            .lock()
+            .unstreamed_runs
+            .insert(key.to_string(), "run-9".to_string());
+        assert!(core.follows_a_run(key));
+
+        let notif = agent_client_protocol::schema::v1::SessionNotification::new(
+            key,
+            agent_client_protocol::schema::v1::SessionUpdate::SessionInfoUpdate(
+                agent_client_protocol::schema::v1::SessionInfoUpdate::new()
+                    .title("renamed by another client".to_string()),
+            ),
+        );
+        crate::session::dispatch(core.host().as_ref(), notif);
+        assert!(
+            core.follows_a_run(key),
+            "session info is not a live transcript row"
+        );
+
+        core.begin_replay(key, false);
+        assert!(core.accepts_chat_message(key, Some("replayed"), true));
+        assert!(
+            core.follows_a_run(key),
+            "a replayed row must not be mistaken for the remote live stream"
+        );
+        core.end_replay(key);
+
+        assert!(core.accepts_chat_message(key, Some("live"), true));
+        assert!(
+            !core.follows_a_run(key),
+            "a real live row hands turn ownership back to the wire"
+        );
     }
 
     #[test]
@@ -7620,6 +8433,7 @@ mod tests {
             has_new: false,
             mode: None,
             archived: false,
+            cached: false,
         }
     }
 
@@ -7737,6 +8551,165 @@ mod tests {
     }
 
     #[test]
+    fn stale_session_list_reply_cannot_publish_into_a_newer_generation() {
+        let (core, _) = core();
+        core.on_sessions_reply(json!({
+            "sessions": [{"sessionId": "current", "cwd": "/current"}]
+        }));
+        let old_gen = core.inner.state.lock().conn_gen;
+        core.inner.state.lock().conn_gen += 1;
+
+        core.on_sessions_reply_for_gen(
+            json!({
+                "sessions": [{"sessionId": "foreign", "cwd": "/foreign"}],
+                "modes": {"dev": ["foreign"]}
+            }),
+            old_gen,
+            true,
+        );
+
+        let sessions = core.sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, "current");
+        let state = core.inner.state.lock();
+        assert!(!state.session_cwds.contains_key("foreign"));
+        assert!(!state.session_freshness.contains_key("foreign"));
+        assert!(!state.session_modes.contains_key("foreign"));
+    }
+
+    #[test]
+    fn superseded_teardown_preserves_the_new_cache_invalidation_claim() {
+        let (core, _) = core();
+        let old_gen = core.inner.state.lock().conn_gen;
+        let _open_token = core.claim_open("s1").expect("test open claim");
+        let claim = crate::session::DispatchHost::arm_cache_invalidation(core.as_ref(), "s1");
+        core.inner.state.lock().conn_gen += 1;
+
+        core.on_connection_ended(old_gen, Ok(()));
+        core.on_session_open_failed_for_gen(
+            "s1".to_string(),
+            "old failure".to_string(),
+            old_gen,
+            Some(_open_token),
+        );
+
+        assert_eq!(
+            core.inner
+                .state
+                .lock()
+                .pending_cache_invalidation
+                .get("s1")
+                .map(|claim| claim.token)
+                .unwrap_or_default(),
+            claim.token
+        );
+    }
+
+    #[test]
+    fn late_replay_cannot_consume_a_newer_cache_invalidation_claim() {
+        let (core, _) = core();
+        let _open_token = core.claim_open("s1").expect("test open claim");
+        let old_claim =
+            crate::session::DispatchHost::arm_cache_invalidation(core.as_ref(), "s1");
+        let new_claim =
+            crate::session::DispatchHost::arm_cache_invalidation(core.as_ref(), "s1");
+        assert_ne!(old_claim, new_claim);
+
+        crate::session::DispatchHost::cache_invalidation_claim(
+            core.as_ref(),
+            "s1",
+            true,
+            old_claim,
+        );
+        assert_eq!(
+            core.inner
+                .state
+                .lock()
+                .pending_cache_invalidation
+                .get("s1")
+                .map(|claim| claim.token)
+                .unwrap_or_default(),
+            new_claim.token
+        );
+
+        crate::session::DispatchHost::cache_invalidation_claim(
+            core.as_ref(),
+            "s1",
+            true,
+            new_claim,
+        );
+        assert_eq!(
+            core.inner
+                .state
+                .lock()
+                .pending_cache_invalidation
+                .get("s1")
+                .cloned()
+                .unwrap_or_default(),
+            CacheInvalidationClaim::default()
+        );
+    }
+
+    #[test]
+    fn invalidation_claim_cannot_delete_a_different_endpoint_cache() {
+        let dir = std::env::temp_dir().join(format!(
+            "grouse-endpoint-invalidation-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (core, _) = core_in(&dir);
+        core.inner.cache.set_endpoint("ws://new");
+        let store = core.inner.hub.display("s1");
+        store.append_chunk("agent", "new endpoint", Some("m1"), false);
+        let items = store.rich_transcript();
+        assert!(core
+            .inner
+            .cache
+            .save_transcript("s1", &items, "messages:1", true));
+        let claim = CacheInvalidationClaim {
+            token: 99,
+            open_token: Some(1),
+            generation: 0,
+            endpoint: Some("ws://old".to_string()),
+        };
+        core.inner
+            .state
+            .lock()
+            .pending_cache_invalidation
+            .insert("s1".to_string(), claim.clone());
+
+        crate::session::DispatchHost::cache_invalidation_claim(core.as_ref(), "s1", true, claim);
+
+        assert!(
+            core.inner.cache.load_transcript("s1").is_some(),
+            "an old endpoint claim deleted the new endpoint's cache"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unowned_open_failure_does_not_clear_invalidation() {
+        let (core, _) = core();
+        let _open_token = core.claim_open("s1").expect("test open claim");
+        let claim = crate::session::DispatchHost::arm_cache_invalidation(core.as_ref(), "s1");
+        core.inner.state.lock().opening.clear();
+
+        core.on_session_open_failed("s1".to_string(), "missing cwd".to_string());
+
+        assert_eq!(
+            core.inner
+                .state
+                .lock()
+                .pending_cache_invalidation
+                .get("s1")
+                .map(|claim| claim.token)
+                .unwrap_or_default(),
+            claim.token
+        );
+    }
+
+    #[test]
     fn main_session_list_drops_roam_namespaced_ids_and_their_side_tables() {
         let (core, events) = core();
         core.on_sessions_reply(json!({
@@ -7769,6 +8742,30 @@ mod tests {
         assert_eq!(alerts.len(), 1, "{alerts:?}");
         assert!(alerts[0].contains("roam:home:nas:s1"));
         assert_eq!(core.session_owner("s1".to_string()).kind, "main");
+    }
+
+    #[test]
+    fn freshness_poll_preserves_known_modes_in_the_list_reply_shape() {
+        let known = HashMap::from([
+            ("dev-chat".to_string(), "dev".to_string()),
+            ("plain-chat".to_string(), "chat".to_string()),
+        ]);
+        let rows = vec![
+            json!({"sessionId": "dev-chat"}),
+            json!({"sessionId": "plain-chat"}),
+            json!({"sessionId": "unknown"}),
+        ];
+        let modes = modes_for_rows(&rows, &known, true);
+        assert_eq!(modes.get("dev"), Some(&json!(["dev-chat"])));
+        assert_eq!(modes.get("chat"), Some(&json!(["plain-chat"])));
+        assert!(modes_for_rows(&rows, &known, false).is_empty());
+
+        let (core, _) = core();
+        core.inner.state.lock().session_modes = known;
+        core.on_sessions_reply(json!({"sessions": rows, "modes": modes}));
+        let state = core.inner.state.lock();
+        assert_eq!(state.session_modes.get("dev-chat").map(String::as_str), Some("dev"));
+        assert_eq!(state.session_modes.get("plain-chat").map(String::as_str), Some("chat"));
     }
 
     #[test]
@@ -7836,8 +8833,8 @@ mod tests {
         assert_eq!(events.opened().len(), 1);
 
         // Live-wire paths announce directly; the bind-only load does not.
-        core.announce_live_bind("s3", false);
-        core.announce_live_bind("s4", true);
+        core.announce_live_bind("s3", false, None);
+        core.announce_live_bind("s4", true, None);
         assert_eq!(
             events.opened(),
             vec!["s1".to_string(), "s3".to_string()]

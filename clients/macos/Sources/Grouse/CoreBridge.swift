@@ -1108,7 +1108,8 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
                                            hasRecipe: false,
                                            hasNew: true,
                                            mode: "chat",
-                                           archived: false), at: 0)
+                                           archived: false,
+                                           cached: false), at: 0)
         }
         syncPeersFromSessions()
     }

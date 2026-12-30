@@ -35,6 +35,7 @@ public:
         CountRole,        // header rows: number of sessions in the group
         DevRole,          // `grouse.mode` is dev: the "<>" marker in the drawer
         ArchivedRole,     // the server archived it: the row dims, the menu restores
+        CachedRole,       // paint-only directory cache, not a fresh server row
     };
 
     /** Display-row count. QAbstractItemModel::rowCount is not callable from QML,

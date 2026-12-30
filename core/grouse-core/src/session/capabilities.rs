@@ -25,6 +25,9 @@ pub(crate) struct ServerCapabilities {
     pub session_resume: bool,
     pub session_close: bool,
     pub auth_logout: bool,
+    /// Authentication method IDs advertised by the agent, retained for
+    /// capability-aware clients even when no authentication UI is enabled.
+    pub auth_methods: Vec<String>,
     pub agent_name: Option<String>,
     pub agent_version: Option<String>,
     /// Goose unstable-method support: `None` means the initialize identity
@@ -87,6 +90,11 @@ impl ServerCapabilities {
             session_resume: sessions.resume.is_some(),
             session_close: sessions.close.is_some(),
             auth_logout: capabilities.auth.logout.is_some(),
+            auth_methods: response
+                .auth_methods
+                .iter()
+                .map(|method| method.id().to_string())
+                .collect(),
             agent_name,
             agent_version: response
                 .agent_info
@@ -188,6 +196,18 @@ mod tests {
 
         let typed: InitializeResponse = serde_json::from_value(value).unwrap();
         assert_eq!(capabilities, ServerCapabilities::from_typed(&typed));
+    }
+
+    #[test]
+    fn authentication_methods_are_retained() {
+        let capabilities = ServerCapabilities::from_value(&json!({
+            "protocolVersion": 1,
+            "authMethods": [
+                {"type": "agent", "id": "password", "name": "Password"},
+                {"type": "agent", "id": "device-code", "name": "Device code"}
+            ]
+        }));
+        assert_eq!(capabilities.auth_methods, ["password", "device-code"]);
     }
 
     #[test]

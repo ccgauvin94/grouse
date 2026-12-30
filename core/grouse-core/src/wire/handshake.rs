@@ -67,11 +67,6 @@ impl Conn {
             Some(ConnectSpec::Resume { session_id, cwd }) => {
                 let replay_key =
                     crate::session::display_id(self.inner.label.as_deref(), &session_id);
-                // A merge fetched the overlap and the tail, so the store is
-                // current up to the server's probe. A full replay (no cache)
-                // may still lag it, and a fresh cache is already current.
-                let persist_stamp = !self.inner.suppress_replay.load(Ordering::SeqCst)
-                    && self.inner.merge_replay.load(Ordering::SeqCst);
                 // Set the open-session id BEFORE the load request: the server
                 // may stream replay chunks ahead of the reply (the spine's own
                 // gateway test does), and the session-membership gate must not
@@ -90,7 +85,7 @@ impl Conn {
                 // never reach bind_session or emit_config below.
                 let endpoint: &dyn crate::session::ChatEndpoint = self;
                 let replay = self
-                    .race_shutdown(crate::session::replay_session(
+                    .race_shutdown(crate::session::replay_session_claim(
                         endpoint,
                         self.inner.host.as_ref(),
                         &store,
@@ -98,6 +93,7 @@ impl Conn {
                         &cwd,
                         suppress_replay,
                         merge_replay,
+                        self.cache_claim(),
                     ))
                     .await;
                 let reply = match replay {
@@ -129,6 +125,9 @@ impl Conn {
                     }
                     Err(cancelled) => return Err(cancelled),
                 };
+                // Use the final verified gate decision, not the pre-probe one.
+                let persist_stamp = !self.inner.suppress_replay.load(Ordering::SeqCst)
+                    && self.inner.merge_replay.load(Ordering::SeqCst);
                 if self.is_closing() {
                     return Err(Self::cancelled_error());
                 }
@@ -381,6 +380,7 @@ impl Conn {
         if self.is_closing() {
             return Err(Self::cancelled_error());
         }
+        let generation = self.generation();
         let goose_only = recipe_id.as_deref().is_some_and(|id| !id.is_empty())
             || project_id.is_some()
             || mode.as_deref().is_some_and(|mode| !mode.is_empty() && mode != "chat");
@@ -408,6 +408,9 @@ impl Conn {
             if let Some(project) = project_id.as_deref() {
                 self.apply_project_instructions(&session_id, project).await;
             }
+        }
+        if self.is_closing() || self.generation() != generation {
+            return Err(Self::cancelled_error());
         }
         self.bind_new_session(&session_id);
         self.emit_config(&reply);
@@ -459,74 +462,27 @@ impl Conn {
     }
 
     /// Live-wire `session/load` — same wire-reuse rationale as
-    /// `live_new_session_async`. The blocking twin that used to sit here had no
-    /// caller once session handling became async end to end.
-    /// `bind_only` is the session-with-a-live-turn load: bind it on the wire and
-    /// discard the replay, verified or not (a verification that downgraded this
-    /// to a merge would anchor on the live rows and truncate the reply being
-    /// streamed — see `session::PaintPlan::bind_only`).
+    /// `live_new_session_async`. Verification and replay-gate publication are
+    /// owned by `session::replay_session`, so there is no second verifier here
+    /// that could outlive this connection and roll back a newer open.
     pub(crate) async fn live_load_session_async(
         &self,
         session_id: String,
         cwd: String,
         suppress_replay: bool,
         merge_replay: bool,
-        bind_only: bool,
+        cache_claim: crate::session::CacheInvalidationClaim,
     ) -> Result<(), AcpError> {
-        if self.is_closing() {
-            return Err(Self::cancelled_error());
-        }
         // NOTE: the gate/session id is ALREADY this session (`prebind_session`,
         // called by the open before the cwd round trip), so a failure cannot be
         // "restored" to the previous chat from here — see the Err arm below for
         // what a failed load leaves behind.
-        self.inner.session_id.lock().replace(session_id.clone());
+        let generation = self.generation();
         let store = self.store_for(&session_id);
         let replay_key = crate::session::display_id(self.inner.label.as_deref(), &session_id);
-        // VERIFY a suppression before arming the gates: a fresh-cache claim is
-        // built from the baseline this core last saw listed, and another client's
-        // writes never move it. Downgraded to a bounded merge here (the one place
-        // before the gates are set) so the replayed rows are kept rather than
-        // dropped — see `session::verified_ask`.
+        self.inner.session_id.lock().replace(session_id.clone());
         let endpoint: &dyn crate::session::ChatEndpoint = self;
-        let ask = if bind_only {
-            crate::session::ReplayAsk::bind_only()
-        } else {
-            crate::session::verified_ask(
-                endpoint,
-                self.inner.host.as_ref(),
-                &replay_key,
-                crate::session::ReplayAsk {
-                    suppress: suppress_replay,
-                    merge: merge_replay,
-                    tail: crate::session::first_tail(suppress_replay, merge_replay),
-                },
-            )
-            .await
-        };
-        // The record an "it reloaded" report needs (the peer path writes the same
-        // line in `session::load_with_plan`): what the paint believed, and what
-        // survived the server's count.
-        self.inner.host.note(format!(
-            "open {replay_key}: plan(suppress={suppress_replay}, merge={merge_replay}, keep={bind_only}) \
-             -> ask(suppress={}, merge={}, tail={})",
-            ask.suppress, ask.merge, ask.tail
-        ));
-        let (suppress_replay, merge_replay) = (ask.suppress, ask.merge);
-        self.inner
-            .suppress_replay
-            .store(suppress_replay, Ordering::SeqCst);
-        self.inner
-            .merge_replay
-            .store(merge_replay, Ordering::SeqCst);
-        // A merge fetched the tail, so its result may be stamped with a newer
-        // probe; a full replay (no cache) may still lag it, and a fresh cache
-        // is already current.
-        let persist_stamp = merge_replay && !suppress_replay;
-        // One shared replay lifecycle (see `session::replay_session`): hold the
-        // rows, load, close any merge, repaint once — the peer path uses the
-        // same function, which is what keeps the two from drifting apart.
-        let reply = crate::session::replay_session(
+        let reply = crate::session::replay_session_claim(
             endpoint,
             self.inner.host.as_ref(),
             &store,
@@ -534,8 +490,16 @@ impl Conn {
             &cwd,
             suppress_replay,
             merge_replay,
+            cache_claim,
         )
         .await;
+        if self.is_closing() || self.generation() != generation {
+            endpoint.reset_replay_gates();
+            return Err(Self::cancelled_error());
+        }
+        // Preserve the final decision before reset_replay_gates clears it.
+        let persist_stamp = self.inner.merge_replay.load(Ordering::SeqCst)
+            && !self.inner.suppress_replay.load(Ordering::SeqCst);
         // Disarm the replay gates for the NEXT load: a fresh-cache open arms
         // `suppress_replay`, and a later full rebuild (resync) that did not reset
         // it would have every replayed row dropped — an empty transcript.

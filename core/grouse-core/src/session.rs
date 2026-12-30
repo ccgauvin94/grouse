@@ -256,6 +256,9 @@ mod tests {
             fn display_id(&self, wire: &str) -> String {
                 wire.to_string()
             }
+            fn supports_goose(&self, _key: &str) -> bool {
+                true
+            }
             fn store(&self, _k: &str) -> Arc<crate::transcript::TranscriptStore> {
                 self.store.clone()
             }
@@ -502,6 +505,9 @@ mod tests {
     impl DispatchHost for TestHost {
         fn display_id(&self, wire: &str) -> String {
             wire.to_string()
+        }
+        fn supports_goose(&self, _key: &str) -> bool {
+            true
         }
         fn store(&self, _key: &str) -> Arc<crate::transcript::TranscriptStore> {
             self.store.clone()
@@ -963,6 +969,109 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_during_verification_restores_the_pre_paint_snapshot() {
+        struct SlowProbe;
+        impl ChatEndpoint for SlowProbe {
+            fn request(&self, method: &str, _params: Value) -> BoxFuture<'static, Result<Value, AcpError>> {
+                assert_eq!(method, "_goose/unstable/session/info");
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    Ok(json!({ "session": { "_meta": { "messageCount": 3 } } }))
+                })
+            }
+            fn notify(&self, _method: &str, _params: Value) -> Result<(), AcpError> {
+                Ok(())
+            }
+            fn wire_id(&self, display: &str) -> String {
+                display.to_string()
+            }
+            fn accepts_prompt(&self) -> bool {
+                true
+            }
+            fn label(&self) -> Option<String> {
+                None
+            }
+            fn supports_goose(&self) -> bool {
+                true
+            }
+        }
+
+        for direct_replay in [false, true] {
+            let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+            seed_painted(&store);
+            let before = shape(&store.rich_transcript());
+            let host = TestHost::new(store.clone());
+            let plan = PaintPlan {
+                suppress: true,
+                merge: false,
+                keep: false,
+                tail: 1,
+                // A provisional empty paint makes the rollback observable: without
+                // restoration the original rows would remain cleared.
+                items: Some(Vec::new()),
+                complete: true,
+            };
+            if direct_replay {
+                // Match the main-wire caller: capture before painting, then use
+                // replay_session's own verification window.
+                store.capture_replay_snapshot();
+                store.replace_rich_cached(Vec::new(), true);
+            }
+
+            let cancelled = crate::roam::runtime().block_on(async {
+                tokio::time::timeout(Duration::from_millis(50), async {
+                    if direct_replay {
+                        replay_session(&SlowProbe, host.as_ref(), &store, "s1", "/w", true, false)
+                            .await
+                    } else {
+                        load_with_plan(&SlowProbe, host.as_ref(), &store, "s1", "/w", &plan).await
+                    }
+                })
+                .await
+            });
+            assert!(
+                cancelled.is_err(),
+                "the probe must be the operation cancelled (direct_replay={direct_replay})"
+            );
+            assert_eq!(
+                shape(&store.rich_transcript()),
+                before,
+                "cancellation during verification must restore the exact pre-paint store (direct_replay={direct_replay})"
+            );
+        }
+    }
+
+    #[test]
+    fn stale_verification_guard_cannot_roll_back_a_newer_snapshot() {
+        let store = Arc::new(crate::transcript::TranscriptStore::new(Box::new(NullListener)));
+        seed_painted(&store);
+        let host = TestHost::new(store.clone());
+        store.capture_replay_snapshot();
+        let stale = VerificationGuard::new(
+            host.as_ref(),
+            &store,
+            "s1",
+            CacheInvalidationClaim::default(),
+        );
+
+        // A newer open replaces the snapshot and paints its own provisional
+        // view while the old verifier is still pending.
+        store.capture_replay_snapshot();
+        store.replace_rich_cached(Vec::new(), true);
+        assert!(
+            stale.ensure_current(&CurrentServer).is_err(),
+            "a stale verifier must not enter replay_held"
+        );
+        drop(stale);
+
+        assert!(store.rich_transcript().is_empty());
+        assert!(
+            !host.events.lock().unwrap().iter().any(|event| event == "end s1"),
+            "a stale guard must not end the newer replay"
+        );
+    }
+
+    #[test]
     fn an_assistant_project_session_is_not_a_chat_but_keeps_its_cwd() {
         // One chat per thread label is filed under the `assistant` project so the
         // persona prompt applies — and then it must not appear in any chat list,
@@ -1151,6 +1260,7 @@ mod tests {
             has_recipe: false,
             has_new: false,
             archived: false,
+            cached: false,
         };
         assert!(in_assistant_project(&mk(Some("assistant"))));
         assert!(in_assistant_project(&mk(Some(" Assistant "))));
@@ -1386,10 +1496,12 @@ mod tests {
         assert!(!moved.suppress && moved.merge, "{moved:?}");
         assert_eq!(moved.tail, REPLAY_TAIL, "a downgrade owes the overlap tail");
 
-        // A probe that fails or says nothing is NOT evidence of staleness: a
-        // hiccup must not repaint every open of a current chat.
-        assert!(ask_with_stamp(fresh, "t1", None).suppress);
-        assert!(ask_with_stamp(fresh, "t1", Some("")).suppress);
+        // A missing probe cannot certify suppression: fail closed to a full
+        // load rather than letting an unverified cache hide a remote write.
+        let unverified = ask_with_stamp(fresh, "t1", None);
+        assert!(!unverified.suppress && !unverified.merge && unverified.tail == 0);
+        let unverified = ask_with_stamp(fresh, "t1", Some(""));
+        assert!(!unverified.suppress && !unverified.merge && unverified.tail == 0);
         // An unknown baseline cannot confirm freshness either way; the server's
         // stamp is then the only word, and it is taken as the truth.
         let unknown = ask_with_stamp(fresh, "", Some("t9"));
@@ -1475,13 +1587,32 @@ pub(crate) trait ChatEndpoint: Send + Sync {
     fn accepts_prompt(&self) -> bool;
     /// `None` for the main connection; the peer label otherwise.
     fn label(&self) -> Option<String>;
+    /// Stable identity for endpoint-owned caches and hidden sessions. Main uses
+    /// `main`; a Roam peer overrides this with its card-fingerprinted identity,
+    /// so re-pointing a label cannot reuse the previous machine's host.
+    fn endpoint_identity(&self) -> String {
+        self.label().unwrap_or_else(|| "main".to_string())
+    }
     /// The session's own working directory, when the endpoint knows it (a
     /// peer's `session/list` carries it; the main path resolves it centrally).
     fn session_cwd(&self, _display: &str) -> Option<String> {
         None
     }
+    /// Set the wire's replay gates before verification and again after the
+    /// final paint decision. Transports without local gates can keep the
+    /// default no-op; the shared Core replay state remains authoritative.
+    fn set_replay_gates(&self, _suppress: bool, _merge: bool) {}
     /// Clear any per-load replay gates before a full in-place rebuild.
     fn reset_replay_gates(&self) {}
+    /// Whether this endpoint is shutting down. The shared replay guard uses
+    /// this to roll back a snapshot even on an early-close return.
+    fn is_closing(&self) -> bool {
+        false
+    }
+    /// The endpoint's cancellation error, preserving transport-specific text.
+    fn cancelled_error(&self) -> AcpError {
+        AcpError::internal_error().data("connection closed")
+    }
     /// Negotiated capabilities for this endpoint, when available. Test doubles
     /// default to `None`; real transports return their InitializeResponse view.
     fn server_capabilities(&self) -> Option<ServerCapabilities> {

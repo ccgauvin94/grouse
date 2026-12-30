@@ -2762,6 +2762,7 @@ mod capi_tests {
                 has_new: false,
                 mode: None,
                 archived: false,
+                cached: false,
             }]
         }
 

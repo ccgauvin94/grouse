@@ -145,6 +145,42 @@ impl SessionHub {
         }
     }
 
+    /// Drop only main-wire transcripts and scratch routes. Roam peers have
+    /// independent connections and must keep their live stores across a main
+    /// endpoint change.
+    pub(crate) fn clear_main(&self) -> Vec<(Arc<crate::transcript::TranscriptStore>, Vec<crate::TranscriptOp>)> {
+        let stores: Vec<_> = self
+            .stores
+            .lock()
+            .iter()
+            .map(|(key, store)| (key.clone(), store.clone()))
+            .collect();
+        let mut pending = Vec::new();
+        for (key, store) in stores {
+            if !key.starts_with(crate::session::ROAM_PREFIX) {
+                if let Some(ops) = store.clear_silent() {
+                    pending.push((store, ops));
+                }
+            }
+        }
+        self.stores
+            .lock()
+            .retain(|key, _| key.starts_with(crate::session::ROAM_PREFIX));
+        self.page_targets
+            .lock()
+            .retain(|key, _| key.starts_with(crate::session::ROAM_PREFIX));
+        self.has_new
+            .lock()
+            .retain(|key| key.starts_with(crate::session::ROAM_PREFIX));
+        if self
+            .displayed_key()
+            .is_some_and(|key| !key.starts_with(crate::session::ROAM_PREFIX))
+        {
+            self.clear_display();
+        }
+        pending
+    }
+
     pub(crate) fn is_displayed(&self, key: &str) -> bool {
         self.displayed.read().as_deref() == Some(key)
     }

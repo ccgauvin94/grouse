@@ -5,7 +5,61 @@
 
 use super::*;
 
+/// Releases a peer's open claim on every exit, including cancellation during
+/// verification. The token check protects a newer claim for the same session.
+struct OpenGuard {
+    host: Arc<dyn crate::session::DispatchHost>,
+    key: String,
+    token: u64,
+}
+
+impl Drop for OpenGuard {
+    fn drop(&mut self) {
+        self.host.end_open(&self.key, self.token);
+        self.host.replay_cleanup(&self.key);
+    }
+}
+
 impl RoamPeer {
+    /// Claim the open/verification window before a peer paints or queues a load.
+    /// Core callers may claim first; this method is idempotent for that same peer
+    /// and session, while a different in-flight open still fails closed.
+    pub(crate) fn claim_open(&self, session_id: &str) -> bool {
+        let key = self.cache_key(session_id);
+        if self.inner.lock().opening.contains_key(&key) {
+            return true;
+        }
+        let Some(token) = self.host.begin_open(&key) else {
+            return false;
+        };
+        let mut inner = self.inner.lock();
+        if inner.opening.contains_key(&key) {
+            drop(inner);
+            self.host.end_open(&key, token);
+            return true;
+        }
+        inner.opening.insert(key, token);
+        true
+    }
+
+    pub(crate) fn release_open(&self, key: &str) {
+        let token = self.inner.lock().opening.remove(key);
+        if let Some(token) = token {
+            self.host.end_open(key, token);
+            // Match OpenGuard: releasing an early open failure must also make
+            // prompts/config work parked during the claim eligible to run (or
+            // be re-queued if the owner is no longer ready).
+            self.host.replay_cleanup(key);
+        }
+    }
+
+    pub(crate) fn clear_opening(&self) {
+        let claims: Vec<(String, u64)> = self.inner.lock().opening.drain().collect();
+        for (key, token) in claims {
+            self.host.end_open(&key, token);
+        }
+    }
+
     /// Open a session on this peer: `session/load` with the given cwd (the
     /// cwd is authoritative — `session/load` silently rewrites `working_dir`
     /// when it differs). Fire-and-forget into the peer's command loop, like
@@ -24,6 +78,10 @@ impl RoamPeer {
     /// Open/reload a peer session. `force` ignores cache freshness and takes a
     /// full replay (the desktop's "reload from the start").
     pub fn open_session_with(&self, session_id: String, _cwd: String, force: bool) {
+        let key = self.cache_key(&session_id);
+        if !self.claim_open(&session_id) {
+            return;
+        }
         match self.status() {
             // Syncing is accepted for the same reason Connecting is: the command queue
             // lives on the PEER, so a command sent now is buffered and runs when the
@@ -33,7 +91,10 @@ impl RoamPeer {
             ConnectionStatus::Ready
             | ConnectionStatus::Connecting
             | ConnectionStatus::Syncing => {}
-            _ => return,
+            _ => {
+                self.release_open(&key);
+                return;
+            }
         }
         // The wire id is raw; the display id carries this peer's namespace.
         let raw = self.strip_prefix(&session_id);
@@ -44,17 +105,24 @@ impl RoamPeer {
         let cwd = <Self as ChatEndpoint>::session_cwd(self, &session_id)
             .filter(|known| !known.is_empty());
         let Some(cwd) = cwd else {
+            self.release_open(&key);
             self.listener.on_session_open_failed(
                 session_id,
                 "no known working directory for this Roam session".to_string(),
             );
             return;
         };
-        let _ = self.cmd_tx.send(PeerCommand::OpenSession {
-            session_id: raw,
-            cwd,
-            force,
-        });
+        if self
+            .cmd_tx
+            .send(PeerCommand::OpenSession {
+                session_id: raw,
+                cwd,
+                force,
+            })
+            .is_err()
+        {
+            self.release_open(&key);
+        }
     }
 
     /// Update the peer-owned cwd metadata after a successful working-dir rewrite.
@@ -133,6 +201,7 @@ impl RoamPeer {
         // Before tearing anything down: an explicit disconnect is an exit from
         // the open session just as much as a switch is.
         self.save_open_transcript();
+        self.clear_opening();
         {
             let mut inner = self.inner.lock();
             if inner.closing {
@@ -313,6 +382,26 @@ impl RoamPeer {
         force: bool,
     ) -> Result<(), AcpError> {
         let key = self.cache_key(&raw);
+        // Take ownership of the queued open claim, or claim a reconnect resume
+        // directly. The guard releases it on every early return/cancellation;
+        // `end_replay` may already have released it successfully.
+        let queued_token = self.inner.lock().opening.remove(&key);
+        let token = match queued_token {
+            Some(token) => token,
+            None => match self.host.begin_open(&key) {
+                Some(token) => token,
+                None => {
+                    return Err(AcpError::internal_error().data(
+                        "another open owns this Roam session",
+                    ));
+                }
+            },
+        };
+        let _open_guard = OpenGuard {
+            host: self.host.clone(),
+            key: key.clone(),
+            token,
+        };
         if cwd.is_empty() {
             let message = "a Roam session/load requires a known absolute working directory";
             if self.hub.is_displayed(&key) {
@@ -391,6 +480,13 @@ impl RoamPeer {
             self.emit_status("ready");
             return Ok(());
         }
+        let cache_claim = if force && !live_turn {
+            // Arm only after cwd validation and the live-turn exception. The
+            // shared replay lifecycle consumes this on success or failure.
+            self.host.arm_cache_invalidation(&key)
+        } else {
+            Default::default()
+        };
         let incomplete = self.host.is_incomplete(&key);
         let plan = crate::session::plan_paint(&self.cache, &key, &listed, force, incomplete);
         // Paint AND replay through the SHARED lifecycle (`session::load_with_plan`):
@@ -402,13 +498,14 @@ impl RoamPeer {
         // need. This file used to hand-write the lifecycle and lost steps (no held
         // emissions, no `end_merge`), which is what made a reopened chat show its
         // recent prompts twice, the copy at the bottom.
-        let reply = crate::session::load_with_plan(
+        let reply = crate::session::load_with_plan_claim(
             self,
             self.host.as_ref(),
             &store,
             &key,
             &cwd,
             &plan,
+            cache_claim.clone(),
         )
         .await;
         match reply {
@@ -429,6 +526,10 @@ impl RoamPeer {
                 }
             }
             Err(error) => {
+                // If replay did not reach its guard, abandon only the claim this
+                // open owned. A newer open's claim is a different value and stays.
+                self.host
+                    .cache_invalidation_claim(&key, false, cache_claim.clone());
                 // The tapped session is stale/archived — do NOT quietly proxy
                 // it with a fresh session on the peer: the user asked for THIS
                 // session, and a blank replacement is the defect (grouse#19).
@@ -621,6 +722,13 @@ impl RoamPeer {
         list: &ListSessionsResponse,
         modes: &HashMap<String, String>,
     ) {
+        let goose = self
+            .inner
+            .lock()
+            .server_capabilities
+            .as_ref()
+            .map(|caps| caps.supports_goose())
+            .unwrap_or(false);
         let mut fresh_cwds = HashMap::new();
         let mut sessions: Vec<SessionSummary> = list
             .sessions
@@ -628,7 +736,8 @@ impl RoamPeer {
             .filter_map(|s| {
                 let id = s.session_id.to_string();
                 fresh_cwds.insert(id.clone(), crate::session::info_cwd(s));
-                let mut summary = crate::session::summary_from_info(Some(&self.label), s)?;
+                let mut summary =
+                    crate::session::summary_from_info_for_endpoint(Some(&self.label), s, goose)?;
                 summary.has_new = self.hub.has_new(&summary.id);
                 // The effective mode, never absent: an untagged chat IS a chat, the same
                 // rule the main connection applies, so a client does not have to
@@ -690,20 +799,14 @@ impl RoamPeer {
                             has_recipe: false,
                             has_new: false,
                             archived: false,
+                            cached: false,
                         },
                     );
                 }
             }
             // The cache-freshness baseline lives in the core, shared with the
             // main list. A peer's own list is the only place these counts
-            // arrive, so publish them without emitting a touch event. Read the
-            // capability from the lock already held here; calling
-            // `supports_goose()` would re-lock the non-reentrant peer mutex.
-            let goose = inner
-                .server_capabilities
-                .as_ref()
-                .map(|caps| caps.supports_goose())
-                .unwrap_or(false);
+            // arrive, so publish them without emitting a touch event.
             for summary in &sessions {
                 let token = crate::session::freshness_token_for_session(
                     summary.message_count,

@@ -8,7 +8,8 @@
 use std::time::{Duration, Instant};
 
 use grouse_core::{
-    ConnectionStatus, ItemKind, PermissionOutcome, Prompt, PromptBlock, SendExpect, TranscriptOp,
+    ConnectionStatus, ItemKind, PermissionOutcome, Prompt, PromptBlock, RefreshMode, SendExpect,
+    TranscriptOp,
 };
 use serde_json::{json, Value};
 
@@ -151,7 +152,7 @@ fn plain_acp_minimal_list_and_cold_load() {
     );
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].project_id, None);
-    assert_eq!(sessions[0].message_count, 0);
+    assert_eq!(sessions[0].message_count, -1, "unknown plain history is not a fabricated zero");
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while !core
@@ -358,6 +359,7 @@ fn plain_acp_failed_load_preserves_cached_state() {
         "messages:2",
         true,
     ));
+    core.load_cached_transcript("sess-e2e".to_string());
     server.fail_load.store(true, std::sync::atomic::Ordering::SeqCst);
     core.open_session("sess-e2e".to_string());
     wait_for(&ev_rx, |ev| matches!(ev, Ev::OpenFailed(..)), "failed plain load");
@@ -473,6 +475,7 @@ fn plain_acp_cancelled_paged_load_restores_full_cache_and_cursor() {
         "messages:0",
         true,
     ));
+    core.load_cached_transcript("sess-e2e".to_string());
     // The fake's canned replay is the branch that supports gating after its
     // rows; the cached transcript supplies the paged prefix under test.
     server.gate_load.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -594,6 +597,19 @@ fn plain_acp_late_chunk_does_not_corrupt_the_next_turn() {
         "first plain turn end",
     );
 
+    core.send_prompt(
+        Prompt {
+            blocks: vec![PromptBlock::Text {
+                text: "second".to_string(),
+            }],
+        },
+        Some(SendExpect {
+            session_id: "sess-e2e".to_string(),
+        }),
+    );
+    wait_for_frames(&server, "session/prompt", 2, "second plain prompt");
+    // Deliver the old turn's chunk only after the newer turn is open. It must
+    // update the original row, not create a duplicate at the newest position.
     server.push_notification(json!({
         "jsonrpc": "2.0",
         "method": "session/update",
@@ -608,17 +624,6 @@ fn plain_acp_late_chunk_does_not_corrupt_the_next_turn() {
     }));
     std::thread::sleep(Duration::from_millis(200));
 
-    core.send_prompt(
-        Prompt {
-            blocks: vec![PromptBlock::Text {
-                text: "second".to_string(),
-            }],
-        },
-        Some(SendExpect {
-            session_id: "sess-e2e".to_string(),
-        }),
-    );
-    wait_for_frames(&server, "session/prompt", 2, "second plain prompt");
     wait_for(
         &ev_rx,
         |ev| matches!(ev, Ev::RunEnded(_, _)),
@@ -640,6 +645,11 @@ fn plain_acp_late_chunk_does_not_corrupt_the_next_turn() {
         .position(|text| text.contains("second from fake goose"))
         .expect("second turn missing");
     assert!(late < second, "late old-turn chunk leaked into the next turn: {texts:?}");
+    assert_eq!(
+        items.iter().filter(|item| item.message_id == "m-1").count(),
+        1,
+        "late chunk duplicated the original message id: {items:?}"
+    );
     assert!(
         items.iter().any(|item| item.message_id == "m-2"),
         "the second turn must have a distinct message id: {items:?}"
@@ -857,6 +867,246 @@ fn plain_acp_standard_cancel_notification() {
             .and_then(Value::as_str),
         Some("sess-e2e")
     );
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}
+
+#[test]
+fn plain_acp_ignores_goose_lookalike_metadata() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    *server.extra_list_rows.lock() = vec![json!({
+        "sessionId": "vendor-session",
+        "title": "Vendor chat",
+        "updatedAt": "2026-08-12T01:00:00.000Z",
+        "cwd": "/tmp",
+        "_meta": {
+            "projectId": "assistant",
+            "archivedAt": "2026-08-12T02:00:00.000Z",
+            "messageCount": 99,
+            "lastMessageAt": "2026-08-12T03:00:00.000Z",
+            "lastMessageSnippet": "not a Goose field",
+            "vendor": {"preserved": true}
+        }
+    })];
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "plain Ready",
+    );
+    core.list_sessions();
+    let sessions = wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Sessions(rows) if rows.iter().any(|row| row.id == "vendor-session")),
+        "plain vendor row",
+    );
+    let Ev::Sessions(sessions) = sessions else {
+        unreachable!()
+    };
+    let row = sessions
+        .iter()
+        .find(|row| row.id == "vendor-session")
+        .unwrap();
+    assert_eq!(row.project_id, None);
+    assert_eq!(row.message_count, -1);
+    assert_eq!(row.updated_at, "2026-08-12T01:00:00.000Z");
+    assert_eq!(row.last_message_snippet, None);
+    assert!(!row.archived);
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}
+
+#[test]
+fn plain_acp_failed_full_refresh_restores_memory_and_disk_cache() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    *server.history.lock() = 1;
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "full Ready",
+    );
+
+    server.push_notification(json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "sess-e2e",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "in-memory row"},
+                "messageId": "live-1"
+            }
+        }
+    }));
+    std::thread::sleep(Duration::from_millis(150));
+    let disk = item("disk-cache", ItemKind::Agent, "disk cache row");
+    assert!(h
+        .cache_store()
+        .save_transcript("sess-e2e", &[disk], "messages:0", true));
+    server
+        .fail_load
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    core.refresh_session("sess-e2e".to_string(), RefreshMode::Full);
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::OpenFailed(..)),
+        "failed full refresh",
+    );
+
+    let texts: Vec<String> = core
+        .rich_transcript()
+        .iter()
+        .map(|item| item.text.clone())
+        .collect();
+    assert!(
+        texts.iter().any(|text| text.contains("in-memory row")),
+        "{texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("disk cache row")),
+        "{texts:?}"
+    );
+    let saved = h
+        .cache_store()
+        .load_transcript("sess-e2e")
+        .expect("full refresh must not delete the old cache");
+    assert!(saved
+        .0
+        .iter()
+        .any(|item| item.text.contains("disk cache row")));
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}
+
+#[test]
+fn plain_acp_empty_replay_stays_stale_and_retries_full_load() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    *server.history.lock() = 1;
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "empty Ready",
+    );
+
+    let stale = item("stale-cache", ItemKind::Agent, "stale cache row");
+    assert!(h.cache_store().save_transcript(
+        "sess-e2e",
+        &[stale],
+        "2026-08-12T00:00:00.000Z",
+        true,
+    ));
+    core.load_cached_transcript("sess-e2e".to_string());
+    while ev_rx.try_recv().is_ok() {}
+    server
+        .empty_load
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    core.refresh_session("sess-e2e".to_string(), RefreshMode::Quick);
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "empty replay Ready",
+    );
+
+    assert!(core
+        .rich_transcript()
+        .iter()
+        .any(|item| item.text.contains("stale cache row")));
+    assert!(
+        core.window().cached,
+        "ambiguous empty replay certified stale paint"
+    );
+    let stamp = h
+        .cache_store()
+        .load_transcript("sess-e2e")
+        .map(|(_, stamp, _)| stamp);
+    assert_eq!(
+        stamp.as_deref(),
+        Some(""),
+        "empty replay saved a freshness token"
+    );
+
+    while ev_rx.try_recv().is_ok() {}
+    core.open_session("sess-e2e".to_string());
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "retry Ready",
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !core
+        .rich_transcript()
+        .iter()
+        .any(|item| item.text.contains("history row 0"))
+    {
+        assert!(
+            Instant::now() < deadline,
+            "full retry did not replace stale paint"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!core
+        .rich_transcript()
+        .iter()
+        .any(|item| item.text.contains("stale cache row")));
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}
+
+#[test]
+fn plain_acp_does_not_render_goose_lookalike_tool_metadata() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "plain tool Ready",
+    );
+
+    server.push_notification(json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "sess-e2e",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "vendor-tool",
+                "title": "Vendor tool",
+                "rawInput": {"query": "plain"},
+                "_meta": {"goose": {"mcpApp": {
+                    "resourceUri": "ui://vendor/app",
+                    "extensionName": "vendor"
+                }}}
+            }
+        }
+    }));
+    let event = wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Item(TranscriptOp::Upsert { item }) if item.id == "vendor-tool"),
+        "plain vendor tool",
+    );
+    let Ev::Item(TranscriptOp::Upsert { item }) = event else {
+        unreachable!()
+    };
+    assert_ne!(item.kind, ItemKind::McpApp);
+    assert_eq!(item.app_key, "");
     assert_no_goose_calls(&server);
     core.disconnect();
 }

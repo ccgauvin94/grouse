@@ -82,6 +82,7 @@ impl RoamPeer {
                 has_recipe: s.has_recipe,
                 has_new: self.hub.has_new(&s.id),
                 archived: s.archived,
+                cached: s.cached,
             })
             .collect()
     }
@@ -139,7 +140,12 @@ impl RoamPeer {
     /// machines (the main cache keys on bare sessionId, which two machines
     /// could share) — peer transcripts live under `roam:<label>:<raw>`.
     pub(crate) fn cache_key(&self, raw: &str) -> String {
-        format!("roam:{}:{raw}", self.label)
+        let prefix = format!("roam:{}:", self.label);
+        if raw.starts_with(&prefix) {
+            raw.to_string()
+        } else {
+            format!("{prefix}{raw}")
+        }
     }
 
     pub(crate) fn emit_sessions(&self, sessions: Vec<SessionSummary>) {
