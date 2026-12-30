@@ -1,0 +1,94 @@
+import QtQuick
+import QtTest
+import "@SESSION_CAPABILITIES_UI_URL@"
+
+TestCase {
+    id: tc
+    name: "SessionCapabilityPolicy"
+    width: 400
+    height: 300
+
+    QtObject {
+        id: fakeMgr
+        property var capabilities: ({})
+        function capabilitiesForSession(sessionId) {
+            return capabilities[sessionId] === undefined ? {} : capabilities[sessionId]
+        }
+    }
+
+    SessionCapabilityPolicy {
+        id: policy
+        facade: fakeMgr
+        displayedCapabilities: ({goose_support: true, session_delete: true})
+        roamSessionActive: true
+        currentRoamPeer: "displayed"
+    }
+
+    function init() {
+        fakeMgr.capabilities = ({})
+        policy.facade = fakeMgr
+        policy.displayedCapabilities = ({goose_support: true, session_delete: true})
+        policy.roamSessionActive = true
+        policy.currentRoamPeer = "displayed"
+    }
+
+    function test_targetSessionCapabilitiesDoNotFollowDisplayedPeer() {
+        fakeMgr.capabilities = ({
+            "main-session": {goose_support: true, session_delete: true},
+            "roam:inactive:s1": {goose_support: false, session_delete: false},
+            "roam:displayed:s1": {goose_support: true, session_delete: true},
+            "roam:inactive:": {goose_support: false, session_delete: false},
+            "roam:displayed:": {goose_support: true, session_delete: true}
+        })
+
+        verify(policy.gooseSupported("main-session"))
+        verify(policy.deleteSupported("main-session"))
+        verify(!policy.gooseSupported("roam:inactive:s1"))
+        verify(!policy.deleteSupported("roam:inactive:s1"))
+        verify(policy.gooseSupported("roam:displayed:s1"))
+        verify(policy.deleteSupported("roam:displayed:s1"))
+        verify(!policy.gooseSupportedForPeer("inactive"))
+        verify(policy.gooseSupportedForPeer("displayed"))
+    }
+
+    function test_mainSessionUsesMainCapabilitiesWhileRoamIsDisplayed() {
+        fakeMgr.capabilities = ({
+            "main-session": {goose_support: false, session_delete: false},
+            "roam:displayed:s1": {goose_support: true, session_delete: true}
+        })
+
+        verify(!policy.gooseSupported("main-session"))
+        verify(!policy.deleteSupported("main-session"))
+        verify(policy.gooseSupported("roam:displayed:s1"))
+        verify(policy.deleteSupported("roam:displayed:s1"))
+    }
+
+    function test_legacyFacadeKeepsDisplayedEndpointFallback() {
+        policy.facade = null
+        verify(!policy.gooseSupported("main-session"))
+        verify(!policy.deleteSupported("main-session"))
+        verify(policy.gooseSupported("roam:displayed:s1"))
+        verify(policy.deleteSupported("roam:displayed:s1"))
+        verify(!policy.gooseSupported("roam:inactive:s1"))
+        verify(!policy.deleteSupported("roam:inactive:s1"))
+
+        policy.roamSessionActive = false
+        policy.currentRoamPeer = ""
+        verify(policy.gooseSupported("main-session"))
+        verify(policy.deleteSupported("main-session"))
+    }
+
+    function test_emptyTargetCapabilitiesFailClosed() {
+        fakeMgr.capabilities = ({
+            "main-session": {},
+            "roam:displayed:s1": {}
+        })
+        policy.roamSessionActive = false
+        policy.currentRoamPeer = ""
+
+        verify(!policy.gooseSupported("main-session"))
+        verify(!policy.deleteSupported("main-session"))
+        verify(!policy.gooseSupported("roam:displayed:s1"))
+        verify(!policy.deleteSupported("roam:displayed:s1"))
+    }
+}

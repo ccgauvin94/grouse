@@ -134,6 +134,30 @@ internal fun CoreConfigOption.toApp(): ConfigOption = ConfigOption(
     choices = choices.map { Choice(it.value, it.name) },
 )
 
+/** Apply one config response without losing options omitted by a partial update.
+ *  An empty response is authoritative and clears the previous session's state. */
+internal fun configOptionsAfterResponse(
+    existing: List<ConfigOption>,
+    response: List<ConfigOption>,
+): List<ConfigOption> {
+    if (response.isEmpty()) return emptyList()
+    val merged = existing.toMutableList()
+    response.forEach { update ->
+        val index = merged.indexOfFirst { it.id == update.id }
+        if (index < 0) {
+            merged.add(update)
+        } else {
+            val current = merged[index]
+            merged[index] = current.copy(
+                name = update.name.ifEmpty { current.name },
+                currentValue = update.currentValue,
+                choices = update.choices.ifEmpty { current.choices },
+            )
+        }
+    }
+    return merged
+}
+
 internal fun ProjectSummary.toInfo(): ProjectInfo = ProjectInfo(
     id = path.substringAfterLast('/').removeSuffix(".md").ifEmpty { name },
     name = name,

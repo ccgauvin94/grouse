@@ -181,6 +181,19 @@ pub struct SessionOwner {
     pub label: String,
 }
 
+/// A standard ACP `elicitation/create` request, independent of the Goose
+/// unstable shim. `schema` is the requested JSON schema; `request_id` is the
+/// opaque key to pass back to [`Core::respond_elicitation`].
+#[derive(uniffi::Record, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ElicitationRequest {
+    pub request_id: String,
+    pub schema: String,
+    /// Display session id (`roam:<label>:<id>` for a peer), or empty when the
+    /// server did not scope the form to a session.
+    pub session_id: String,
+    pub owner: SessionOwner,
+}
+
 /// A read-only snapshot of the capabilities one endpoint negotiated at
 /// `initialize`. Clients use it to degrade the UI per endpoint: hide Goose-only
 /// controls (`goose_support`) and history/list/delete controls when the
@@ -944,6 +957,13 @@ pub trait CoreListener: Send + Sync {
     fn on_speak(&self, text: String);
     fn on_config(&self, options: Vec<ConfigOption>);
     fn on_permission_request(&self, request: PermissionRequest);
+    /// A standard ACP elicitation form. This is the portable counterpart of
+    /// the Goose unstable form callback; answer it with
+    /// [`Core::respond_elicitation`].
+    fn on_elicitation_request(&self, request: ElicitationRequest);
+    /// A session was deleted successfully on the server. Clients clear only
+    /// their matching local state; rejected deletes never emit this event.
+    fn on_session_deleted(&self, session_id: String);
     fn on_session_touched(&self, session_id: String, title: String, updated_at: String);
     fn on_projects(&self, projects: Vec<ProjectSummary>);
     /// A roam peer's lifecycle line (CONTRACT §6).
@@ -1263,6 +1283,9 @@ struct CoreState {
     /// picker options are re-emitted from here instead of leaving the previous
     /// chat's on screen.
     session_configs: HashMap<String, Vec<ConfigOption>>,
+    /// Sessions whose config list has actually been reported. Unlike a map
+    /// lookup, this distinguishes "never seen" from a full empty list.
+    session_config_known: HashSet<String>,
     /// The server the connection (and reconnects) use.
     last_config: Option<ServerConfig>,
     /// Display ids with a turn on the wire. A turn in chat A must not gate
@@ -1539,6 +1562,9 @@ impl Drop for OpenGuard {
 
 struct CoreInner {
     listener: Arc<dyn CoreListener>,
+    /// Keeps the portable Core listener registered for standard ACP forms.
+    /// The unstable shim may register its own listener independently.
+    _server_requests: crate::spine::ServerRequestListenerGuard,
     /// Outbound image rescale (CONTRACT §8.1): every `PromptBlock::Image` the
     /// UI hands in is downscaled to imgrescale::MAX_EDGE before it reaches the
     /// wire, the echoed row and the transcript. A UI setting (persisted
@@ -1817,6 +1843,26 @@ impl Core {
     pub fn new(listener: Box<dyn CoreListener>, cache_dir: String) -> Arc<Self> {
         install_panic_log();
         let listener: Arc<dyn CoreListener> = Arc::from(listener);
+        let server_requests = crate::spine::register_server_request_listener({
+            let listener = listener.clone();
+            Arc::new(move |method: &str, owner: SessionOwner, request_id: String, params: Value| {
+                if method != "elicitation/create" {
+                    return;
+                }
+                let schema = params
+                    .get("requestedSchema")
+                    .cloned()
+                    .unwrap_or(Value::Null)
+                    .to_string();
+                let session_id = crate::spine::elicitation_session_id(&owner, &params);
+                listener.on_elicitation_request(ElicitationRequest {
+                    request_id,
+                    schema,
+                    session_id,
+                    owner,
+                });
+            })
+        });
         // One hub for every session, main or roam. The display gate lives in
         // the hub, so a background chat can accumulate without painting.
         let active_peer_label = Arc::new(RwLock::new(None));
@@ -1829,6 +1875,7 @@ impl Core {
         let core = Arc::new(Self {
             inner: Arc::new(CoreInner {
                 listener,
+                _server_requests: server_requests,
                 image_rescale: std::sync::atomic::AtomicBool::new(true),
                 features: std::sync::atomic::AtomicBool::new(true),
                 grouse_tools: std::sync::atomic::AtomicBool::new(true),
@@ -1861,6 +1908,9 @@ impl Core {
             }),
         });
         let _ = core.inner.self_ref.set(Arc::downgrade(&core));
+        core.inner
+            ._server_requests
+            .set_owner(Arc::as_ptr(&core) as usize);
         // Seed any legacy unscoped directory immediately. Endpoint-scoped
         // directories are seeded after the first endpoint is known (see
         // connect_with), so a foreign server's names and cwds are never used.
@@ -3129,6 +3179,13 @@ impl Core {
         let Some(owner) = self.owner_for(&display) else {
             return;
         };
+        // A permission request is a server->client request, not part of the
+        // turn stream.  Answer it before leaving it parked forever; the
+        // registry match is scoped to this Core and the exact display session.
+        crate::spine::cancel_permissions_for_session(
+            &display,
+            self as *const Core as usize,
+        );
         let params = json!({ "sessionId": owner.wire_id(&display) });
         crate::roam::runtime().spawn(async move {
             let _ = owner.notify("session/cancel", params);
@@ -3177,8 +3234,9 @@ impl Core {
         );
     }
 
-    /// Delete a session outright (irreversible); re-lists. If it was the open
-    /// chat, the transcript view is dropped too.
+    /// Delete a session outright (irreversible). Local transcript, cache and
+    /// display state are cleared ONLY after the server accepts the delete; a
+    /// rejection or missing capability leaves the visible chat intact.
     pub fn delete_session(&self, session_id: String) {
         let Some(owner) = self.owner_for(&session_id) else {
             return;
@@ -3187,14 +3245,38 @@ impl Core {
             self.alert("session deletion is not supported by this ACP endpoint");
             return;
         }
-        if self.inner.hub.is_displayed(&session_id) {
-            if let Some(store) = self.store() {
-                store.clear();
+        let core = self.clone();
+        let key = session_id.clone();
+        crate::roam::runtime().spawn(async move {
+            let params = json!({ "sessionId": owner.wire_id(&key) });
+            match crate::session::request(owner.as_ref(), "session/delete", params).await {
+                Ok(_) => core.finish_session_delete(&key),
+                Err(error) => core.alert(format!(
+                    "session deletion failed for {key}: {error}; the chat was kept"
+                )),
             }
+        });
+    }
+
+    fn finish_session_delete(&self, session_id: &str) {
+        self.inner.hub.store(session_id).clear();
+        self.inner.hub.forget(session_id);
+        self.inner.cache.forget(session_id);
+        let mut state = self.inner.state.lock();
+        state.incomplete.remove(session_id);
+        state.sessions.retain(|session| session.id != session_id);
+        state.session_freshness.remove(session_id);
+        state.session_cwds.remove(session_id);
+        state.session_configs.remove(session_id);
+        state.session_config_known.remove(session_id);
+        state.session_models.remove(session_id);
+        drop(state);
+        self.inner.listener.on_session_deleted(session_id.to_string());
+        if let Some(peer) = self.peer_for_session(session_id) {
+            peer.relist();
+        } else {
+            self.list_sessions();
         }
-        self.inner.hub.forget(&session_id);
-        self.inner.state.lock().incomplete.remove(&session_id);
-        self.mutate_session("session/delete", json!({ "sessionId": session_id }));
     }
 
     /// Connect a roam peer in browse mode (CONTRACT §6). The peer's identity
@@ -3455,6 +3537,21 @@ impl Core {
         // As with the other peer creation APIs, only an explicit cwd is sent;
         // blank input is rejected locally instead of borrowing Main's path.
         peer.new_session_in_mode(cwd.trim().to_string(), mode);
+    }
+
+    /// Answer one standard ACP `elicitation/create` request. `action` is
+    /// `accept`, `decline`, or `cancel`; `content` is a JSON object for an
+    /// accepted form and may be empty for the other actions. The request id is
+    /// scoped to this Core, so a stale id cannot answer another client's form.
+    pub fn respond_elicitation(&self, request_id: String, action: String, content: String) {
+        if !crate::spine::answer_request(
+            crate::spine::PendingRequest::Elicitation,
+            &request_id,
+            crate::spine::elicitation_answer(&action, &content),
+            Some(self as *const Core as usize),
+        ) {
+            self.alert(format!("no pending elicitation for request {request_id}"));
+        }
     }
 
     /// Answer a permission request (CONTRACT §5); routes to the active peer
@@ -5555,16 +5652,34 @@ impl Core {
     /// `open_session_inner`), so [`Core::emit_session_config`] re-emits these
     /// rather than leaving another chat's model picker on screen.
     pub(crate) fn record_session_model(&self, key: &str, options: &[ConfigOption]) {
+        self.record_session_config(key, options, false);
+    }
+
+    /// Record either an authoritative full session/new|load list or a partial
+    /// update. A full empty list is known state and clears the old per-chat
+    /// picker/model; a partial empty update is a no-op.
+    fn record_session_config(&self, key: &str, options: &[ConfigOption], full: bool) {
         if key.is_empty() {
             return;
         }
         let parsed = model_from_config(options);
         let mut state = self.inner.state.lock();
+        if full {
+            state.session_configs.insert(key.to_string(), options.to_vec());
+            state.session_config_known.insert(key.to_string());
+            if let Some((provider, model)) = parsed {
+                state.session_models.insert(key.to_string(), (provider, model));
+            } else {
+                state.session_models.remove(key);
+            }
+            return;
+        }
         if !options.is_empty() {
             merge_config_options(
                 state.session_configs.entry(key.to_string()).or_default(),
                 options.to_vec(),
             );
+            state.session_config_known.insert(key.to_string());
         }
         if let Some((provider, model)) = parsed {
             let entry = state.session_models.entry(key.to_string()).or_default();
@@ -5577,20 +5692,30 @@ impl Core {
         }
     }
 
+    /// Apply a config reply to its owning chat. Full replies replace the
+    /// visible snapshot; partial updates merge into it.
+    pub(crate) fn apply_config(&self, key: &str, options: Vec<ConfigOption>, full: bool) {
+        self.record_session_config(key, &options, full);
+        if self.inner.hub.is_displayed(key) {
+            self.on_config_update(options, full);
+        }
+    }
+
     /// Re-emit the config options last reported for `key` — the session's own
     /// provider / model / thinking effort, for the picker. No-op when this
     /// process has never seen a config list for the chat.
     pub(crate) fn emit_session_config(&self, key: &str) {
-        let options = self
-            .inner
-            .state
-            .lock()
-            .session_configs
-            .get(key)
-            .cloned()
-            .unwrap_or_default();
-        if !options.is_empty() {
-            self.on_config_reply(options);
+        let (known, options) = {
+            let state = self.inner.state.lock();
+            (
+                state.session_config_known.contains(key),
+                state.session_configs.get(key).cloned().unwrap_or_default(),
+            )
+        };
+        if known {
+            // Repaint the exact per-chat snapshot, including an authoritative
+            // empty list, rather than merging another chat's visible state.
+            self.on_config_update(options, true);
         }
     }
 
@@ -5630,14 +5755,22 @@ impl Core {
     /// wholesale replace would wipe both, which is why the merge keeps the
     /// prior entry's choices when the incoming option has none.
     fn on_config_reply(&self, options: Vec<ConfigOption>) {
-        if options.is_empty() {
-            return; // null reply / empty update: keep the last full list
-        }
-        {
+        self.on_config_update(options, false);
+    }
+
+    fn on_config_update(&self, options: Vec<ConfigOption>, full: bool) {
+        let snapshot = {
             let mut state = self.inner.state.lock();
-            merge_config_options(&mut state.config, options);
-        }
-        let snapshot = self.inner.state.lock().config.clone();
+            if full {
+                state.config = options;
+            } else {
+                if options.is_empty() {
+                    return;
+                }
+                merge_config_options(&mut state.config, options);
+            }
+            state.config.clone()
+        };
         self.inner.listener.on_config(snapshot);
     }
 
@@ -6180,9 +6313,9 @@ impl Core {
             .await
             {
                 Ok(reply) => {
-                    let options = crate::session::parse_config_options(&reply);
-                    core.record_session_model(&key, &options);
-                    core.on_config_reply(options);
+                    if let Some(options) = crate::session::parse_config_options_present(&reply) {
+                        core.apply_config(&key, options, true);
+                    }
                     // Finalize this exact session, not whichever session the
                     // main connection happens to have bound (a Roam resync can
                     // be for a peer chat). refresh_stamp persists the probed
@@ -6786,14 +6919,8 @@ impl crate::session::DispatchHost for Core {
         // is the common case (an idle link dropping).
         self.finish_turn(key, "error", false);
     }
-    fn config(&self, key: &str, options: Vec<ConfigOption>) {
-        // Learn the chat's provider/model even when it is not the chat on
-        // screen: a background chat's turn still gets labelled, and the
-        // labeler must use THAT chat's model.
-        self.record_session_model(key, &options);
-        if self.inner.hub.is_displayed(key) {
-            self.on_config_reply(options);
-        }
+    fn config(&self, key: &str, options: Vec<ConfigOption>, full: bool) {
+        self.apply_config(key, options, full);
     }
     fn usage(&self, key: &str, used: i64, size: i64, cost: f64, currency: String) {
         if self.inner.hub.is_displayed(key) {
@@ -6848,9 +6975,7 @@ impl crate::session::DispatchHost for Core {
             }
             return;
         }
-        if self.inner.hub.is_displayed(key) {
-            self.inner.listener.on_permission_request(request);
-        }
+        self.inner.listener.on_permission_request(request);
     }
     fn quiet_replay(&self, key: &str) {
         self.inner.state.lock().quiet_replays.insert(key.to_string());
@@ -7418,6 +7543,7 @@ mod tests {
     }
 
     impl CoreListener for Events {
+        fn on_session_deleted(&self, _: String) {}
         fn on_advisor_report(&self, session_id: String, notes: Vec<AdvisorNote>) {
             for note in notes {
                 self.push(format!("advisor {session_id} {} {}", note.severity, note.text));
@@ -7450,6 +7576,7 @@ mod tests {
                 request.tool_call_id, request.session_id, request.owner
             ));
         }
+        fn on_elicitation_request(&self, _request: ElicitationRequest) {}
         fn on_session_touched(&self, _: String, _: String, _: String) {}
         fn on_projects(&self, _: Vec<ProjectSummary>) {}
         fn on_roam_peer_status(&self, _: String, _: String) {}
@@ -7496,6 +7623,9 @@ mod tests {
     struct ArcListener(Arc<dyn CoreListener>);
 
     impl CoreListener for ArcListener {
+        fn on_session_deleted(&self, session_id: String) {
+            self.0.on_session_deleted(session_id);
+        }
         fn on_advisor_report(&self, session_id: String, notes: Vec<AdvisorNote>) {
             self.0.on_advisor_report(session_id, notes);
         }
@@ -7534,6 +7664,9 @@ mod tests {
         }
         fn on_permission_request(&self, request: PermissionRequest) {
             self.0.on_permission_request(request);
+        }
+        fn on_elicitation_request(&self, request: ElicitationRequest) {
+            self.0.on_elicitation_request(request);
         }
         fn on_session_touched(&self, session_id: String, title: String, updated_at: String) {
             self.0.on_session_touched(session_id, title, updated_at);
@@ -9033,4 +9166,44 @@ mod tests {
             "the advisor keeps its unset = server default meaning"
         );
     }
+
+    #[test]
+    fn full_empty_config_clears_while_partial_empty_and_updates_merge() {
+        let (core, _) = core();
+        core.inner.hub.display("s1");
+        let option = |id: &str, value: &str| ConfigOption {
+            id: id.into(), value: value.into(), name: String::new(), choices: Vec::new(),
+        };
+        core.apply_config("s1", vec![option("provider", "openai"), option("model", "m-a")], true);
+        assert_eq!(core.config().len(), 2);
+        core.apply_config("s1", vec![option("model", "m-b")], false);
+        assert_eq!(core.config().len(), 2);
+        assert_eq!(core.config()[1].value, "m-b");
+        core.apply_config("s1", Vec::new(), false);
+        assert_eq!(core.config().len(), 2, "an empty partial update is not authority to clear");
+        core.apply_config("s1", Vec::new(), true);
+        assert!(core.config().is_empty(), "an authoritative empty full list clears");
+        assert!(core
+            .inner
+            .state
+            .lock()
+            .session_configs
+            .get("s1")
+            .cloned()
+            .unwrap_or_default()
+            .is_empty());
+    }
+
+    #[test]
+    fn background_permission_is_delivered_with_its_own_attribution() {
+        let (core, events) = core();
+        core.inner.hub.display("visible");
+        let request = PermissionRequest {
+            tool_call_id: "background-call".into(), title: "Run".into(), detail: String::new(),
+            options: Vec::new(), session_id: String::new(), owner: String::new(),
+        };
+        core.host().permission("roam:desk:background", request);
+        assert_eq!(events.permissions(), vec!["background-call roam:desk:background desk".to_string()]);
+    }
+
 }

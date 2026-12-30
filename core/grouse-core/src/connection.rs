@@ -262,6 +262,7 @@ impl Core {
             retain_roam_map(&mut state.unstreamed_runs);
             retain_roam_map(&mut state.ended_runs);
             retain_roam_map(&mut state.session_configs);
+            state.session_config_known.retain(|key| key.starts_with(crate::session::ROAM_PREFIX));
             retain_roam_map(&mut state.session_models);
             retain_roam_map(&mut state.turn_runs);
             retain_roam_map(&mut state.turn_mark);
@@ -767,7 +768,7 @@ impl Core {
         Arc::new(move |status| core.on_conn_status_from(Some(gen), status))
     }
 
-    pub(crate) fn config_hook(&self, gen: u64) -> Arc<dyn Fn(Vec<ConfigOption>) + Send + Sync> {
+    pub(crate) fn config_hook(&self, gen: u64) -> Arc<dyn Fn(Option<Vec<ConfigOption>>) + Send + Sync> {
         let core = self.clone();
         Arc::new(move |options| {
             // Config belongs to the wire that answered the initialize handshake;
@@ -784,9 +785,10 @@ impl Core {
                     .as_ref()
                     .and_then(|conn| conn.active_session_id());
                 if let Some(key) = key {
-                    core.record_session_model(&key, &options);
+                    if let Some(options) = options {
+                        core.apply_config(&key, options, true);
+                    }
                 }
-                core.on_config_reply(options);
             }
         })
     }

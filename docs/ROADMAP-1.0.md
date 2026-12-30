@@ -55,6 +55,13 @@ Complete the architecture in [the ACP ADR](ACP-AGNOSTIC-CLIENT.md):
 
 ## Layer 1 — Fully functional Goose/oi-kit ACP client
 
+**L1 audit/fix status (2026-12-30):** the parallel core, Android, and desktop/Roam audits are
+complete. Permission cancellation and session attribution, portable elicitation, authoritative
+empty-config handling, outcome-aware deletion, unknown-SAF-size rejection, and target-session
+capability gating have fixes with regression coverage. Optional boolean config options and broader
+plain-ACP/Roam reconnect integration coverage remain follow-up work; this is not a claim that every
+L1 integration test is complete.
+
 The existing client provides most of this layer. Finish the remaining baseline work rather than
 starting a rewrite:
 

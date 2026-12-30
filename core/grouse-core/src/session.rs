@@ -265,7 +265,7 @@ mod tests {
             fn touched(&self, _k: String, _t: String, _u: String) {}
             fn active_run(&self, _k: String, _r: String) {}
             fn turn_lost(&self, _k: &str) {}
-            fn config(&self, _k: &str, _o: Vec<ConfigOption>) {}
+            fn config(&self, _k: &str, _o: Vec<ConfigOption>, _full: bool) {}
             fn usage(&self, _k: &str, _u: i64, _s: i64, _c: f64, _cur: String) {}
             fn commands(&self, _k: &str, _n: Vec<crate::SlashCommand>) {}
             fn permission(&self, _k: &str, _r: PermissionRequest) {}
@@ -515,7 +515,7 @@ mod tests {
         fn touched(&self, _key: String, _title: String, _updated: String) {}
         fn active_run(&self, _key: String, _run: String) {}
         fn turn_lost(&self, _key: &str) {}
-        fn config(&self, _key: &str, _options: Vec<ConfigOption>) {}
+        fn config(&self, _key: &str, _options: Vec<ConfigOption>, _full: bool) {}
         fn usage(&self, _key: &str, _u: i64, _s: i64, _c: f64, _cur: String) {}
         fn commands(&self, _key: &str, _names: Vec<crate::SlashCommand>) {}
         fn permission(&self, _key: &str, _request: PermissionRequest) {}
@@ -1406,6 +1406,8 @@ mod tests {
         fn on_speak(&self, _: String) {}
         fn on_config(&self, _: Vec<ConfigOption>) {}
         fn on_permission_request(&self, _: PermissionRequest) {}
+        fn on_elicitation_request(&self, _: crate::ElicitationRequest) {}
+        fn on_session_deleted(&self, _: String) {}
         fn on_session_touched(&self, id: String, _: String, _: String) {
             self.events.lock().unwrap().push(format!("touched {id}"));
         }

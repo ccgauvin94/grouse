@@ -52,7 +52,8 @@ macro_rules! record_surface {
 
 use crate::attachments::{FileEvent, UploadedFile};
 use crate::{
-    AdvisorNote, ActiveWork, Artifact, ConfigChoice, ConfigOption, EndpointCapabilities, Item,
+    AdvisorNote, ActiveWork, Artifact, ConfigChoice, ConfigOption, ElicitationRequest,
+    EndpointCapabilities, Item,
     ItemKind, PermissionOption, PermissionRequest, ProjectSummary, PromptBlock, SessionOwner,
     SessionSummary, SlashCommand, SubagentStep, ToolCall, TranscriptOp, TranscriptWindow,
 };
@@ -359,6 +360,8 @@ pub static LISTENER_EVENTS: &[&str] = &[
     "listener.on_speak",
     "listener.on_config",
     "listener.on_permission_request",
+    "listener.on_elicitation_request",
+    "listener.on_session_deleted",
     "listener.on_session_touched",
     "listener.on_projects",
     "listener.on_roam_peer_status",
@@ -377,6 +380,12 @@ pub static LISTENER_EVENTS: &[&str] = &[
     "listener.on_session_opened",
     "listener.on_hidden_work",
 ];
+
+record_surface!(
+    ElicitationRequest,
+    ELICITATION_FIELDS,
+    "elicitation": request_id, schema, session_id, owner
+);
 
 // One advisor note as both clients render it: severity decides the badge, text is the line.
 record_surface!(AdvisorNote, ADVISOR_NOTE_FIELDS, "note": severity, text);
@@ -416,6 +425,8 @@ pub static LISTENER_SIGNATURES: &[&str] = &[
     "on_speak(text: String)",
     "on_config(options: Vec<ConfigOption>)",
     "on_permission_request(request: PermissionRequest)",
+    "on_elicitation_request(request: ElicitationRequest)",
+    "on_session_deleted(session_id: String)",
     "on_session_touched(session_id: String, title: String, updated_at: String)",
     "on_projects(projects: Vec<ProjectSummary>)",
     "on_roam_peer_status(label: String, status: String)",
@@ -536,6 +547,7 @@ mod tests {
             (CAPABILITIES_FIELDS, 7),
             (CONFIG_FIELDS, 4),
             (CHOICE_FIELDS, 2),
+            (ELICITATION_FIELDS, 4),
             (PERMISSION_FIELDS, 6),
             (PERMISSION_OPTION_FIELDS, 3),
             (PROJECT_FIELDS, 3),
@@ -544,8 +556,8 @@ mod tests {
             (FILE_EVENT_FIELDS, 2),
             (TRANSCRIPT_OPS, 6),
             (ITEM_KINDS, 10),
-            (LISTENER_EVENTS, 25),
-            (LISTENER_SIGNATURES, 25),
+            (LISTENER_EVENTS, 27),
+            (LISTENER_SIGNATURES, 27),
             (UNSTABLE_LISTENER_SIGNATURES, 25),
         ] {
             assert_eq!(group.len(), n, "{} changed size: {:?}", group.len(), group);

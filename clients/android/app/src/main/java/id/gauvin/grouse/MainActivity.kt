@@ -528,10 +528,10 @@ private fun MainApp(activity: FragmentActivity, cm: ConnectionManager, unlocked:
             pendingElicitations.forEach { (id, pending) ->
                 if (inlineElicitation(pending)) key(id) {
                     ElicitationSheet(pending.event, pending.ownerLabel,
-                        onAccept = { values -> cm.answerElicitation(id, pending.event.recipeParams, values) },
-                        onDecline = { cm.answerElicitation(id, pending.event.recipeParams, null) },
+                        onAccept = { values -> cm.answerElicitation(id, pending.event.recipeParams, values, portable = pending.event.portable) },
+                        onDecline = { cm.answerElicitation(id, pending.event.recipeParams, null, portable = pending.event.portable) },
                         onCancel = {
-                            cm.answerElicitation(id, pending.event.recipeParams, null, cancelled = true)
+                            cm.answerElicitation(id, pending.event.recipeParams, null, cancelled = true, portable = pending.event.portable)
                         })
                 }
             }

@@ -297,7 +297,7 @@ impl Conn {
         }
     }
 
-    pub(crate) fn set_on_config(&self, f: Arc<dyn Fn(Vec<ConfigOption>) + Send + Sync>) {
+    pub(crate) fn set_on_config(&self, f: Arc<dyn Fn(Option<Vec<ConfigOption>>) + Send + Sync>) {
         *self.inner.on_config.lock() = Some(f);
     }
 
@@ -389,7 +389,7 @@ impl Conn {
         if self.is_closing() {
             return;
         }
-        let options = parse_config_options(reply);
+        let options = parse_config_options_present(reply);
         if let Some(hook) = self.inner.on_config.lock().clone() {
             hook(options);
         }

@@ -308,7 +308,7 @@ public:
     /** Read the negotiated capabilities for a session, or for the main wire when
      *  sessionId is empty. A synthetic roam:<peer>: id is accepted for peer-only
      *  settings; it resolves the existing peer without opening a session. */
-    QJsonObject capabilitiesForSession(const QString &sessionId) const;
+    Q_INVOKABLE QVariantMap capabilitiesForSession(const QString &sessionId) const;
     bool gooseSupportedForSession(const QString &sessionId) const;
     bool gooseSupportedForPeer(const QString &peer) const;
     bool gooseSupportedForCurrentChat() const;
@@ -915,6 +915,8 @@ public:
      *  positive answer — neither a painted Window nor a wire Ready is an open
      *  result, because background fills and reconnects emit those too. */
     void coreOnSessionOpened(const QString &sessionId);
+    /** A successful server-side deletion; clear only the matching local chat. */
+    void coreOnSessionDeleted(const QString &sessionId);
     /** An open/resume failed and nothing was substituted (grouse#19). */
     void coreOnSessionOpenFailed(const QString &sessionId, const QString &message);
     void coreOnExport(const QString &data);
@@ -941,7 +943,9 @@ public:
         coreOnRecipeParams(QString(), QString(), parameters);
     }
     void coreOnElicitation(const QString &owner, const QString &requestId,
-                           const QString &schema, const QString &sessionId = QString());
+                           const QString &schema, const QString &sessionId = QString(),
+                           bool portable = false);
+    void coreOnCoreElicitationRequest(const QString &json);
     void coreOnElicitation(const QString &schema) {
         coreOnElicitation(QString(), QString(), schema);
     }

@@ -222,6 +222,7 @@ bool CoreBridge::resolve()
     RESOLVE(grouse_unstable_resources_read);
     RESOLVE(grouse_unstable_respond_recipe_params);
     RESOLVE(grouse_unstable_respond_elicitation);
+    RESOLVE(grouse_respond_elicitation);
     RESOLVE(grouse_unstable_context_report);
     RESOLVE(grouse_set_advisor);
     RESOLVE(grouse_advisor);
@@ -251,7 +252,7 @@ bool CoreBridge::resolve()
     // ABI 30 adds grouse_unstable_providers_refresh{, _for} (grouse#93).
     // ABI 31 adds slash_command records; ABI 32 adds grouse_artifacts (the
     // artifacts shelf, grouse#123).
-    static constexpr unsigned kExpectedAbiVersion = 39;
+    static constexpr unsigned kExpectedAbiVersion = 41;
     if (!a.grouse_abi_version) {
         qWarning() << "CoreBridge: core library predates the ABI version symbol; refusing it";
         return false;
@@ -265,7 +266,7 @@ bool CoreBridge::resolve()
     // left an otherwise accepted .so one NULL call away from a crash (the first
     // user of an unchecked Q_INVOKABLE). The size assertion makes a future
     // member without a REQUIRE line a build error instead of a runtime gap.
-    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 138,
+    static_assert(sizeof(AimsApi) / sizeof(void (*)()) == 139,
                   "AimsApi gained a symbol: add it to the resolve + REQUIRE lists");
     QStringList missing;
 #define REQUIRE(name) do { if (!a.name) missing << QStringLiteral(#name); } while (0)
@@ -304,7 +305,7 @@ bool CoreBridge::resolve()
     REQUIRE(grouse_unstable_recipes_schedule); REQUIRE(grouse_unstable_recipes_save); REQUIRE(grouse_unstable_recipes_delete); REQUIRE(grouse_unstable_schedules_list);
     REQUIRE(grouse_unstable_schedules_pause); REQUIRE(grouse_unstable_schedules_unpause); REQUIRE(grouse_unstable_schedules_run_now); REQUIRE(grouse_unstable_schedules_delete);
     REQUIRE(grouse_unstable_schedules_update); REQUIRE(grouse_unstable_working_dir_update); REQUIRE(grouse_unstable_tools_call); REQUIRE(grouse_unstable_tools_call_named);
-    REQUIRE(grouse_unstable_resources_read); REQUIRE(grouse_unstable_respond_recipe_params); REQUIRE(grouse_unstable_respond_elicitation); REQUIRE(grouse_unstable_context_report);
+    REQUIRE(grouse_unstable_resources_read); REQUIRE(grouse_unstable_respond_recipe_params); REQUIRE(grouse_unstable_respond_elicitation); REQUIRE(grouse_respond_elicitation); REQUIRE(grouse_unstable_context_report);
     REQUIRE(grouse_set_advisor); REQUIRE(grouse_advisor);
     REQUIRE(grouse_probe_active_runs);
     REQUIRE(grouse_set_grouse_tools); REQUIRE(grouse_grouse_tools_enabled);
@@ -471,6 +472,14 @@ static void cb_on_elicitation_request(void *u, const char *ownerJson, const char
     const QString sid = copyStr(sessionId);
     marshal(u, nullptr, [=](Manager *m) { m->coreOnElicitation(owner, id, s, sid); });
 }
+static void cb_on_core_elicitation_request(void *u, const char *json) {
+    const QString s = copyStr(json);
+    marshal(u, nullptr, [=](Manager *m) { m->coreOnCoreElicitationRequest(s); });
+}
+static void cb_on_core_session_deleted(void *u, const char *sessionId) {
+    const QString sid = copyStr(sessionId);
+    marshal(u, nullptr, [=](Manager *m) { m->coreOnSessionDeleted(sid); });
+}
 static void cb_on_peer_providers(void *u, const char *peer, const char *json)
 {
     const QString p = copyStr(peer);
@@ -599,6 +608,8 @@ void CoreBridge::installListener()
         cb_on_elicitation_request,     // ABI 20
         cb_on_peer_providers,          // ABI 26
         nullptr,   // on_hidden_work (ABI 33) — Android-only process hold
+        cb_on_core_elicitation_request, // ABI 40: portable Core elicitation
+        cb_on_core_session_deleted,      // ABI 41: successful deletion
     };
     m_listener = &table;
 

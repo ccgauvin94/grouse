@@ -56,6 +56,39 @@ static NEXT_REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
 /// Either way it is namespaced by the owning wire: two peers can hand out the
 /// same server id without one superseding the other's form. Clients treat the
 /// result as an opaque string and hand it straight back.
+pub(crate) fn elicitation_session_id(owner: &SessionOwner, params: &Value) -> String {
+    let raw = params
+        .get("sessionId")
+        .or_else(|| params.get("session_id"))
+        .or_else(|| params.get("session"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.starts_with("roam:") {
+        return raw.to_string();
+    }
+    if owner.kind == "roam" && !owner.label.is_empty() {
+        format!("roam:{}:{}", owner.label, raw)
+    } else {
+        raw.to_string()
+    }
+}
+
+/// Standard ACP elicitation result: `accept` carries a content object;
+/// `decline` and `cancel` carry neither.
+pub(crate) fn elicitation_answer(action: &str, content: &str) -> Value {
+    let mut result = json!({"action": action});
+    if !content.trim().is_empty() {
+        if let Ok(content) = serde_json::from_str::<Value>(content) {
+            result["content"] = content;
+        }
+    }
+    result
+}
+
 pub(crate) fn request_id_from_params(kind: PendingRequest, params: &Value, owner: &SessionOwner) -> String {
     const ID_KEYS: [&str; 3] = ["requestId", "request_id", "id"];
     let supplied = ID_KEYS
@@ -157,6 +190,8 @@ pub(crate) type ParkedPermission = Arc<Mutex<Option<Responder<RequestPermissionR
 struct RegisteredPermission {
     owner: String,
     owner_id: usize,
+    /// Display session id, namespaced for Roam just like PermissionRequest.
+    session_id: String,
     answer: PermissionAnswer,
 }
 
@@ -193,6 +228,7 @@ fn alert(message: impl AsRef<str>) {
 pub(crate) fn register_permission_answer_for(
     tool_call_id: String,
     owner: &str,
+    session_id: &str,
     answer: PermissionAnswer,
     reject: Option<PermissionReject>,
     source_owner: usize,
@@ -216,25 +252,11 @@ pub(crate) fn register_permission_answer_for(
         RegisteredPermission {
             owner: owner.to_string(),
             owner_id: source_owner,
+            session_id: session_id.to_string(),
             answer,
         },
     );
     true
-}
-
-/// Legacy two-argument seam (roam peers call it today). Each call gets a
-/// distinct owner token, so two wires can never silently overwrite each
-/// other's answer closure; the caller should move to
-/// [`register_permission_answer_for`] to give its duplicate responder an error
-/// and its alert a real label.
-pub(crate) fn register_permission_answer(
-    tool_call_id: String,
-    answer: PermissionAnswer,
-    source_owner: usize,
-) {
-    static LEGACY_SEQ: AtomicU64 = AtomicU64::new(1);
-    let owner = format!("legacy:{}", LEGACY_SEQ.fetch_add(1, Ordering::Relaxed));
-    let _ = register_permission_answer_for(tool_call_id, &owner, answer, None, source_owner);
 }
 
 /// Drop the owner registration (answer already sent, prompt cancelled, or wire
@@ -286,6 +308,31 @@ pub(crate) fn respond_permission(
     let owner = registered
         .ok_or_else(|| AcpError::internal_error().data("no pending permission request"))?;
     (owner.answer)(tool_call_id, outcome)
+}
+
+/// Cancel every parked permission belonging to one display session on one Core.
+///
+/// The owner scope is essential: tool call ids are server-chosen and may collide
+/// across independent Cores.  Do not use an unscoped id lookup here.
+pub(crate) fn cancel_permissions_for_session(session_id: &str, source_owner: usize) {
+    let answers = {
+        let mut owners = permission_owners().lock();
+        let keys: Vec<(String, usize)> = owners
+            .iter()
+            .filter(|((_, owner), entry)| {
+                *owner == source_owner && entry.session_id == session_id
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| {
+                owners.remove(&key).map(|entry| (key.0, entry.answer))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (tool_call_id, answer) in answers {
+        let _ = answer(&tool_call_id, PermissionOutcome::Cancelled);
+    }
 }
 
 /// A registered server-request listener (the unstable shim registers one at
@@ -461,7 +508,16 @@ impl Conn {
             let _ = responder.respond_with_error(Self::cancelled_error());
             return;
         }
-        let display_id = self.inner.session_id.lock().clone().unwrap_or_default();
+        let wire_session = req.session_id.to_string();
+        if wire_session.is_empty() {
+            let _ = responder.respond_with_error(
+                AcpError::internal_error().data("permission request has no session id"),
+            );
+            return;
+        }
+        // The request names its session; the bound session is only the chat
+        // currently on screen and may belong to a different conversation.
+        let display_id = self.inner.host.display_id(&wire_session);
         let request = crate::session::permission_request(&req).on_chat(&display_id, "main");
         let tool_call_id = request.tool_call_id.clone();
         let cell: ParkedPermission = Arc::new(Mutex::new(Some(responder)));
@@ -484,6 +540,7 @@ impl Conn {
         if !register_permission_answer_for(
             tool_call_id.clone(),
             "main",
+            &display_id,
             answer,
             Some(reject),
             self.inner.host.owner_id(),

@@ -47,6 +47,8 @@ impl CoreListener for L {
     fn on_commands(&self, _: Vec<grouse_core::SlashCommand>) {}
     fn on_session_open_failed(&self, _: String, _: String) {}
     fn on_tasks(&self, _: String) {}
+    fn on_elicitation_request(&self, _: grouse_core::ElicitationRequest) {}
+    fn on_session_deleted(&self, _: String) {}
     fn on_session_touched(&self, _: String, _: String, _: String) {}
 }
 

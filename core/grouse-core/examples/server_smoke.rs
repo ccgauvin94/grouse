@@ -47,6 +47,8 @@ impl CoreListener for L {
             }
         }
     }
+    fn on_elicitation_request(&self, _: grouse_core::ElicitationRequest) {}
+    fn on_session_deleted(&self, _: String) {}
     fn on_session_touched(&self, _session_id: String, title: String, updated_at: String) {
         // The id is deliberately not printed (session ids are credential-like; see
         // the note in lib.rs's mismatch log). The smoke run only needs to see that

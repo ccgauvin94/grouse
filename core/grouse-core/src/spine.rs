@@ -58,7 +58,8 @@ pub use agent_client_protocol::Error as AcpError;
 // The wire → record translators and ACP parameter builders live in `session`
 // so the roam transport shares them verbatim. Re-exported here because the
 // pinned seams (INTERNAL.md) name this module.
-pub(crate) use crate::session::parse_config_options;
+#[allow(unused_imports)]
+pub(crate) use crate::session::{parse_config_options, parse_config_options_present};
 #[cfg(test)]
 pub(crate) use crate::session::parse_sessions;
 
@@ -79,9 +80,10 @@ pub use responders::{
 };
 #[allow(unused_imports)]
 pub(crate) use responders::{
-    dispatch_custom_notification, install_alert_hook,
-    park_server_request_on, register_permission_answer, register_permission_answer_for,
-    request_id_from_params, respond_permission, unregister_permission_answer,
+    cancel_permissions_for_session, dispatch_custom_notification, elicitation_answer,
+    elicitation_session_id, install_alert_hook, park_server_request_on,
+    register_permission_answer_for, request_id_from_params, respond_permission,
+    unregister_permission_answer,
     unregister_permission_answer_owned, ParkedPermission, PermissionAnswer, PermissionReject,
 };
 #[allow(unused_imports)]
@@ -332,7 +334,7 @@ struct ConnInner {
     /// instead. It carries the DISPLAY id.
     on_session_bound: Mutex<Option<Arc<dyn Fn(String) + Send + Sync>>>,
     /// `configOptions` hook (Core mirrors the config getter).
-    on_config: Mutex<Option<Arc<dyn Fn(Vec<ConfigOption>) + Send + Sync>>>,
+    on_config: Mutex<Option<Arc<dyn Fn(Option<Vec<ConfigOption>>) + Send + Sync>>>,
     /// Connection-ended hook (Core: reconnect decision).
     on_ended: Mutex<Option<Arc<dyn Fn(Result<(), String>) + Send + Sync>>>,
     /// Pending `session/request_permission` responders, keyed by tool call id.
@@ -442,12 +444,15 @@ mod tests {
         for id in ["spine-test-perm-a", "spine-test-perm-b"] {
             let seen = seen.clone();
             let owned = id.to_string();
-            register_permission_answer(
+            register_permission_answer_for(
                 id.to_string(),
+                "main",
+                "",
                 Arc::new(move |id, _outcome| {
                     seen.lock().push(format!("{owned}:{id}"));
                     Ok(())
                 }),
+                None,
                 0,
             );
         }
@@ -481,6 +486,7 @@ mod tests {
         let accepted = register_permission_answer_for(
             "spine-test-dup-call".into(),
             "main",
+            "",
             Arc::new(move |id, _outcome| {
                 first_seen.lock().push(id.to_string());
                 Ok(())
@@ -498,6 +504,7 @@ mod tests {
         let accepted = register_permission_answer_for(
             "spine-test-dup-call".into(),
             "desk", // a roam peer with the same server-chosen id
+            "",
             Arc::new(|_id, _outcome| Ok(())),
             Some(Arc::new(move |error| seen_reject.lock().push(error.to_string()))),
             0,
@@ -521,12 +528,15 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         for (owner, label) in [(101, "a"), (202, "b")] {
             let seen = seen.clone();
-            register_permission_answer(
+            register_permission_answer_for(
                 "shared-permission".to_string(),
+                label,
+                "",
                 Arc::new(move |id, _outcome| {
                     seen.lock().push(format!("{label}:{id}"));
                     Ok(())
                 }),
+                None,
                 owner,
             );
         }

@@ -241,7 +241,7 @@ struct PeerInner {
     /// In-flight `session/request_permission` responders, keyed by tool call
     /// id so parallel calls can each be answered (the spine's map, not the old
     /// single slot that dropped the first responder).
-    pending_permission: HashMap<String, Responder<RequestPermissionResponse>>,
+    pending_permission: HashMap<String, crate::spine::ParkedPermission>,
     /// The dialed stream; `None` until the blocking dial completes.
     stream: Option<Arc<RoamStream>>,
     /// Set by [`RoamPeer::close`] so a teardown that races the dial or a
@@ -588,6 +588,8 @@ pub(crate) mod tests {
                 .lock()
                 .push(format!("permission {}", request.tool_call_id));
         }
+        fn on_elicitation_request(&self, _request: crate::ElicitationRequest) {}
+        fn on_session_deleted(&self, _: String) {}
         fn on_session_touched(&self, session_id: String, title: String, updated_at: String) {
             self.events
                 .lock()
@@ -689,7 +691,7 @@ pub(crate) mod tests {
                 .lock()
                 .push(format!("turn_lost {key}"));
         }
-        fn config(&self, key: &str, options: Vec<ConfigOption>) {
+        fn config(&self, key: &str, options: Vec<ConfigOption>, _full: bool) {
             if self.hub.is_displayed(key) {
                 self.recorder
                     .events

@@ -2973,3 +2973,65 @@ fn bounded_reply_without_backlog_metadata_falls_back_to_full_load() {
     );
     core.disconnect();
 }
+
+
+fn prompt_for_delete_test(core: &grouse_core::Core, rx: &std::sync::mpsc::Receiver<Ev>) {
+    core.send_prompt(
+        Prompt { blocks: vec![PromptBlock::Text { text: "hello".into() }] },
+        Some(SendExpect { session_id: "sess-e2e".into() }),
+    );
+    wait_for(rx, |ev| matches!(ev, Ev::RunEnded(_, _)), "prompt before delete");
+}
+
+#[test]
+fn successful_delete_clears_the_visible_session_after_the_reply() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "Ready");
+    prompt_for_delete_test(&core, &ev_rx);
+    assert!(!core.transcript().is_empty());
+
+    core.delete_session("sess-e2e".into());
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Item(TranscriptOp::Reset { .. })), "delete Reset");
+    assert!(core.transcript().is_empty());
+    assert_eq!(server.frames_for("session/delete").len(), 1);
+    core.disconnect();
+}
+
+#[test]
+fn rejected_delete_keeps_the_visible_session_and_reports_the_failure() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_fail_delete(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "Ready");
+    prompt_for_delete_test(&core, &ev_rx);
+
+    core.delete_session("sess-e2e".into());
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Alert { message }) if message.contains("deletion failed")), "delete rejection");
+    assert!(!core.transcript().is_empty());
+    core.disconnect();
+}
+
+#[test]
+fn missing_delete_capability_keeps_the_visible_session_without_an_rpc() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "plain Ready");
+    prompt_for_delete_test(&core, &ev_rx);
+
+    core.delete_session("sess-e2e".into());
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Alert { message }) if message.contains("not supported")), "missing delete capability");
+    assert!(!core.transcript().is_empty());
+    assert!(server.frames_for("session/delete").is_empty());
+    core.disconnect();
+}

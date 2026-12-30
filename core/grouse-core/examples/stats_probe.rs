@@ -31,6 +31,8 @@ impl CoreListener for L {
     fn on_status(&self, s: ConnectionStatus) { println!("status: {s:?}"); self.0.lock().unwrap().push(format!("{s:?}")); }
     fn on_thread_ready(&self, _: String, _: String) {}
     fn on_sessions(&self, _s: Vec<grouse_core::SessionSummary>) {}
+    fn on_elicitation_request(&self, _: grouse_core::ElicitationRequest) {}
+    fn on_session_deleted(&self, _: String) {}
     fn on_session_touched(&self, _i: String, t: String, u: String) { println!("-- touched: {:?} {}", t, u); }
     fn on_item(&self, _op: grouse_core::TranscriptOp) {}
     fn on_usage(&self, u: i64, s: i64, c: f64, cur: String) { println!("-- on_usage(acp): used={u} call={s} cost={c} model={cur}"); }
