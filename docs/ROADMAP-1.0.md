@@ -62,6 +62,11 @@ capability gating have fixes with regression coverage. Optional boolean config o
 plain-ACP/Roam reconnect integration coverage remain follow-up work; this is not a claim that every
 L1 integration test is complete.
 
+The 2026-12-30 synchronization follow-up also closed the fresh-cache/reopen race: post-load
+verification retries with a bounded merge when a write lands during suppression, busy opens are
+coalesced until the active replay ends, and deferred opens force a cache repaint so an Android shelf
+cannot hide newer rows. APK 340 was validated on cygnus without a full reload.
+
 The existing client provides most of this layer. Finish the remaining baseline work rather than
 starting a rewrite:
 
