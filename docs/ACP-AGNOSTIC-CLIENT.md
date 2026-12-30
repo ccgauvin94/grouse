@@ -3,6 +3,13 @@
 - **Status:** Proposed
 - **Date:** 2026-12-28
 - **Owners:** Grouse core, Android, desktop
+- **Implementation status (2026-12-29):** L0 implemented and validated; later-layer acceptance criteria remain open
+
+## Design decisions and evidence status
+
+The decisions below—portable core, optional Goose/Grouse layers, server-owned synchronization, capability degradation, and non-goals—are recorded architecture decisions, not claims that every later layer is implemented. The L0 portable foundation is implemented and validated; [the roadmap](ROADMAP-1.0.md) owns the final review and validation evidence.
+
+The completed two-client evidence covers server-owned session/transcript synchronization. Broader project-edit, My Day, thread-map, and sensitivity acceptance criteria remain later-layer work. The upgrade phases and acceptance criteria below remain the overall plan; no later-layer completion is implied.
 
 ## Context
 
