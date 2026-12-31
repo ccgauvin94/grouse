@@ -6,6 +6,19 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
+### Added — portable ACP and Goose-owned project metadata
+
+- **Core + clients:** completed the portable ACP endpoint, replay/cache degradation, boolean config,
+  reconnect, and Roam capability-lifecycle work, with fail-closed behavior for plain ACP peers.
+- **grouse-tools:** added transactional `session_tag_set` and `session_tag_delete` mutation for
+  Grouse-owned tags in Goose's sessions database. Project memory and instructions now share that
+  database in `project_records`, with validation, authorization, read-back verification, and
+  default-off feature gates.
+- **Projects:** migrated existing Goose project associations to Grouse-owned tags while preserving
+  legacy `projectId` fallback where tag support cannot be proven.
+
 ### Fixed — context reports stay on the post-compaction generation (gh#184)
 
 - **Android:** context-report requests now carry unique identities and conversation generations.
