@@ -192,6 +192,8 @@ use crate::{
 /// for the portable Core API. Desktop must mirror both before loading this .so.
 /// 41: append `on_core_session_deleted` so clients clear state only after a
 /// successful server-side deletion.
+/// The additive `ConfigOption.kind` JSON field remains ABI 41: no symbol or
+/// listener signature changed, and clients default a missing field to unknown.
 pub const GROUSE_ABI_VERSION: u32 = 41;
 
 /// The C ABI version this library implements (see [`GROUSE_ABI_VERSION`]).
@@ -2842,7 +2844,7 @@ mod capi_tests {
                 check: |e, n| expect(e, n, &[Payload::Text("slot_on_speak\u{FFFD}tail")]) },
             SlotCase { name: "on_config", fire: |l, _, _| CoreListener::on_config(l,
                 vec![ConfigOption { id: "slot_on_config".into(), value: "v".into(),
-                    name: "n".into(), choices: Vec::new() }]),
+                    name: "n".into(), kind: "unknown".into(), choices: Vec::new() }]),
                 check: |e, n| expect(e, n, &[Payload::Json("slot_on_config")]) },
             SlotCase { name: "on_permission_request", fire: |l, _, _|
                 CoreListener::on_permission_request(l, PermissionRequest {

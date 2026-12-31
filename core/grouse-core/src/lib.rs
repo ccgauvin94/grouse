@@ -643,13 +643,23 @@ pub enum ToolCallKind {
     },
 }
 
-/// A config entry (`provider` | `model` | `mode` | `thinking_effort`).
+fn unknown_config_option_kind() -> String {
+    "unknown".to_string()
+}
+
+/// A session config entry reported by ACP (provider/model/mode/thinking_effort
+/// are the common goose options, but servers may expose others).
 #[derive(uniffi::Record, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConfigOption {
     pub id: String,
     pub value: String,
     /// Human-readable label (the SDK's SessionConfigOption.name).
     pub name: String,
+    /// ACP option kind: `select`, `boolean`, or `unknown` when the server did
+    /// not provide enough information to identify one. An empty choice list
+    /// alone never makes an option boolean.
+    #[serde(default = "unknown_config_option_kind")]
+    pub kind: String,
     /// Selectable choices for dropdowns, from the reply's `choices` array
     /// ({value, name}); empty when the server doesn't send them (the
     /// config_option_update notification path has no choices in the schema).
@@ -4419,6 +4429,13 @@ fn merge_config_options(existing: &mut Vec<ConfigOption>, options: Vec<ConfigOpt
                 if !option.choices.is_empty() {
                     current.choices = option.choices;
                 }
+                // Partial replies (especially typed notifications) may omit
+                // the kind. Do not erase a kind already learned from a full
+                // option list, but do accept a newly identified kind.
+                if !option.kind.is_empty() && (current.kind.is_empty() || option.kind != "unknown")
+                {
+                    current.kind = option.kind.clone();
+                }
             }
             None => existing.push(option),
         }
@@ -5699,19 +5716,6 @@ impl Core {
         self.inner.listener.on_sessions(sessions);
     }
 
-    /// Record the provider/model a chat's config options report. Side channels
-    /// that should follow the chat (the run-label summarizer) read this back;
-    /// a hidden session minted with bare `session/new` would otherwise run on
-    /// the SERVER default, not the chat's picker.
-    ///
-    /// Also keeps the chat's full option list (`session_configs`): a reopen of
-    /// a live-turn chat binds locally with no `session/load` (see
-    /// `open_session_inner`), so [`Core::emit_session_config`] re-emits these
-    /// rather than leaving another chat's model picker on screen.
-    pub(crate) fn record_session_model(&self, key: &str, options: &[ConfigOption]) {
-        self.record_session_config(key, options, false);
-    }
-
     /// Record either an authoritative full session/new|load list or a partial
     /// update. A full empty list is known state and clears the old per-chat
     /// picker/model; a partial empty update is a no-op.
@@ -5776,19 +5780,51 @@ impl Core {
         }
     }
 
-    /// Record one `provider`/`model` pick the client just made (for the
-    /// set_config_option reply that carries no configOptions at all).
+    /// Record a pick when a set_config_option reply carries no configOptions.
+    /// Any option already known for this chat keeps its kind and choices; the
+    /// provider/model fallback preserves compatibility with older servers.
     pub(crate) fn record_config_pick(&self, key: &str, config_id: &str, value: &str) {
-        if config_id != "provider" && config_id != "model" {
-            return;
-        }
-        let option = ConfigOption {
-            id: config_id.to_string(),
-            value: value.to_string(),
-            name: String::new(),
-            choices: Vec::new(),
+        let option = {
+            let state = self.inner.state.lock();
+            let existing = state
+                .session_configs
+                .get(key)
+                .and_then(|options| options.iter().find(|option| option.id == config_id))
+                .cloned();
+            match existing {
+                Some(existing) => ConfigOption {
+                    id: config_id.to_string(),
+                    value: value.to_string(),
+                    name: existing.name,
+                    kind: existing.kind,
+                    choices: existing.choices,
+                },
+                None if config_id == "provider" || config_id == "model" => ConfigOption {
+                    id: config_id.to_string(),
+                    value: value.to_string(),
+                    name: String::new(),
+                    kind: "unknown".to_string(),
+                    choices: Vec::new(),
+                },
+                None => return,
+            }
         };
-        self.record_session_model(key, &[option]);
+        // This is a partial update for THIS chat. In particular, a delayed
+        // reply for a background chat must not be merged into the visible
+        // chat's picker snapshot.
+        self.apply_config(key, vec![option], false);
+    }
+
+    /// Whether the last known option list identifies this id as boolean.
+    /// Unknown/empty choice lists deliberately do not participate in this
+    /// inference: only an explicit ACP kind can enable a boolean write.
+    pub(crate) fn is_boolean_config(&self, key: &str, config_id: &str) -> bool {
+        let state = self.inner.state.lock();
+        state
+            .session_configs
+            .get(key)
+            .and_then(|options| options.iter().find(|option| option.id == config_id))
+            .is_some_and(|option| option.kind == "boolean")
     }
 
     /// The chat's known `(provider, model)`, if its config options ever
@@ -5802,19 +5838,9 @@ impl Core {
             .cloned()
     }
 
-    /// Merge a config reply into the cached option list (session/new|load
-    /// replies, set_config_option replies, and `config_option_update`
-    /// notifications all funnel here).
-    ///
-    /// Two shapes matter on the wire: goose can answer `set_config_option`
-    /// with a bare `null` (no `configOptions` key at all), and the typed
-    /// `config_option_update` notification carries no `choices` lists. A
-    /// wholesale replace would wipe both, which is why the merge keeps the
-    /// prior entry's choices when the incoming option has none.
-    fn on_config_reply(&self, options: Vec<ConfigOption>) {
-        self.on_config_update(options, false);
-    }
-
+    /// Publish a config snapshot for the currently displayed chat. Session
+    /// state is updated separately by `apply_config`; this function only
+    /// mirrors that chat's snapshot to the UI.
     fn on_config_update(&self, options: Vec<ConfigOption>, full: bool) {
         let snapshot = {
             let mut state = self.inner.state.lock();
@@ -9075,28 +9101,30 @@ mod tests {
             id: id.to_string(),
             value: value.to_string(),
             name: String::new(),
+            kind: "unknown".to_string(),
             choices: Vec::new(),
         };
-        core.record_session_model(
+        core.apply_config(
             "s1",
-            &[
+            vec![
                 option("mode", "auto"),
                 option("provider", "openai"),
                 option("model", "m-a"),
             ],
+            false,
         );
         assert_eq!(
             core.session_model("s1"),
             Some((Some("openai".to_string()), Some("m-a".to_string())))
         );
         // A partial update (only the model) keeps the provider.
-        core.record_session_model("s1", &[option("model", "m-b")]);
+        core.apply_config("s1", vec![option("model", "m-b")], false);
         assert_eq!(
             core.session_model("s1"),
             Some((Some("openai".to_string()), Some("m-b".to_string())))
         );
         // A blank value never erases what is known.
-        core.record_session_model("s1", &[option("model", " ")]);
+        core.apply_config("s1", vec![option("model", " ")], false);
         assert_eq!(
             core.session_model("s1"),
             Some((Some("openai".to_string()), Some("m-b".to_string())))
@@ -9108,6 +9136,86 @@ mod tests {
             core.session_model("s1"),
             Some((Some("gauvin-id".to_string()), Some("m-b".to_string())))
         );
+    }
+
+    #[test]
+    fn an_empty_set_reply_remembers_any_known_option() {
+        let (core, _) = core();
+        core.inner.hub.display("s1");
+        core.apply_config(
+            "s1",
+            vec![ConfigOption {
+                id: "verbose".into(),
+                value: "false".into(),
+                name: "Verbose".into(),
+                kind: "boolean".into(),
+                choices: Vec::new(),
+            }],
+            true,
+        );
+        assert!(core.is_boolean_config("s1", "verbose"));
+        core.record_config_pick("s1", "verbose", "true");
+        let option = core
+            .config()
+            .into_iter()
+            .find(|option| option.id == "verbose")
+            .unwrap();
+        assert_eq!(option.value, "true");
+        assert_eq!(option.kind, "boolean");
+        assert_eq!(option.name, "Verbose");
+    }
+
+    #[test]
+    fn background_config_replies_stay_session_scoped() {
+        let (core, _) = core();
+        core.inner.hub.display("visible");
+        let visible = ConfigOption {
+            id: "verbose".into(),
+            value: "false".into(),
+            name: "Verbose".into(),
+            kind: "select".into(),
+            choices: vec![ConfigChoice {
+                value: "false".into(),
+                name: "Off".into(),
+            }],
+        };
+        core.apply_config("visible", vec![visible.clone()], true);
+
+        // The same id can have a different kind in another chat. A background
+        // full reply and a later bare-null pick must not leak either the kind
+        // or the value into the visible chat's snapshot.
+        core.apply_config(
+            "background",
+            vec![ConfigOption {
+                id: "verbose".into(),
+                value: "true".into(),
+                name: "Verbose".into(),
+                kind: "boolean".into(),
+                choices: Vec::new(),
+            }],
+            true,
+        );
+        assert!(core.is_boolean_config("background", "verbose"));
+        assert!(!core.is_boolean_config("visible", "verbose"));
+        assert_eq!(core.config(), vec![visible.clone()]);
+
+        core.record_config_pick("background", "verbose", "false");
+        assert_eq!(core.config(), vec![visible]);
+        let state = core.inner.state.lock();
+        let background = state
+            .session_configs
+            .get("background")
+            .and_then(|options| options.iter().find(|option| option.id == "verbose"))
+            .expect("background option");
+        assert_eq!(background.value, "false");
+        assert_eq!(background.kind, "boolean");
+        let visible = state
+            .session_configs
+            .get("visible")
+            .and_then(|options| options.iter().find(|option| option.id == "verbose"))
+            .expect("visible option");
+        assert_eq!(visible.value, "false");
+        assert_eq!(visible.kind, "select");
     }
 
     #[test]
@@ -9193,11 +9301,13 @@ mod tests {
             id: id.to_string(),
             value: value.to_string(),
             name: String::new(),
+            kind: "unknown".into(),
             choices: Vec::new(),
         };
-        core.record_session_model(
+        core.apply_config(
             "sess-known",
-            &[option("provider", "gauvin-id"), option("model", "Muse Glimmer 1.5")],
+            vec![option("provider", "gauvin-id"), option("model", "Muse Glimmer 1.5")],
+            false,
         );
         assert_eq!(
             core.desired_pin("labels", "sess-known", None, None),
@@ -9229,7 +9339,7 @@ mod tests {
         let (core, _) = core();
         core.inner.hub.display("s1");
         let option = |id: &str, value: &str| ConfigOption {
-            id: id.into(), value: value.into(), name: String::new(), choices: Vec::new(),
+            id: id.into(), value: value.into(), name: String::new(), kind: "unknown".into(), choices: Vec::new(),
         };
         core.apply_config("s1", vec![option("provider", "openai"), option("model", "m-a")], true);
         assert_eq!(core.config().len(), 2);

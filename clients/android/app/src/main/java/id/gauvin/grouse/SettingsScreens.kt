@@ -996,6 +996,7 @@ internal fun ModelSheet(
             val providerOpt = byId["provider"]
             val modelOpt = byId["model"]
             val effortOpt = byId["thinking_effort"]
+            val booleanOptions = options.filter { it.isBoolean() }
             val activeProvider = providerOpt?.currentValue.orEmpty()
             fun providerLabelOf(id: String) =
                 providerOpt?.choices?.firstOrNull { it.value == id }?.label ?: id
@@ -1146,7 +1147,7 @@ internal fun ModelSheet(
                 // Effort, only when the server offers it (model-dependent). A segmented row
                 // is a one-tap knob for the 2–5 values it really has; anything longer falls
                 // back to the dropdown rather than overflowing the width.
-                if (effortOpt != null && effortOpt.choices.isNotEmpty()) {
+                if (effortOpt != null && !effortOpt.isBoolean() && effortOpt.choices.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
                     Text(effortOpt.name, style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1162,6 +1163,19 @@ internal fun ModelSheet(
                         }
                     } else {
                         ConfigDropdown(effortOpt, onPick)
+                    }
+                }
+
+                // ACP boolean options have no choices to dropdown. Render each as a
+                // session switch and send the same string value the core expects.
+                if (booleanOptions.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    booleanOptions.forEach { option ->
+                        SettingsSwitchRow(
+                            label = option.name,
+                            checked = option.booleanValue(),
+                            onChange = { on -> onPick(option.id, on.toString()) },
+                        )
                     }
                 }
             }

@@ -217,6 +217,14 @@ Controls.ApplicationWindow {
         const o = root.landingFindOption("model")
         return o ? o.choices : []
     }
+    function landingBooleanOptions() {
+        const rows = []
+        for (var i = 0; i < Mgr.config.length; i++) {
+            if (Mgr.config[i].kind === "boolean")
+                rows.push(Mgr.config[i])
+        }
+        return rows
+    }
     /// "Provider · model" for the landing button. Names, not ids — both lists come
     /// from the staging session's own ConfigOption.
     function landingChoiceName(list, value) {
@@ -1339,12 +1347,14 @@ Controls.ApplicationWindow {
             const e = root.landingFindOption("thinking_effort")
             return e ? e.choices : []
         }
+        booleanOptions: root.landingBooleanOptions()
         currentProvider: { const o = root.landingFindOption("provider"); return o ? o.currentValue : "" }
         currentModel: { const o = root.landingFindOption("model"); return o ? o.currentValue : "" }
         currentEffort: { const o = root.landingFindOption("thinking_effort"); return o ? o.currentValue : "" }
         onProviderPicked: (value) => Mgr.setConfigOption("provider", value)
         onModelPicked: (value) => Mgr.setConfigOption("model", value)
         onEffortPicked: (value) => Mgr.setConfigOption("thinking_effort", value)
+        onBooleanPicked: (id, value) => Mgr.setConfigOption(id, value)
     }
 
     // ONE roam endpoint's advisor model (grouse#49): the pin lives in THAT box's

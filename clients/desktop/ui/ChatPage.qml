@@ -287,6 +287,14 @@ Kirigami.Page {
         const e = page.findOption("thinking_effort")
         effortChoices = e ? e.choices : []
         effortIndex = page.indexOf(effortChoices, e ? e.currentValue : "")
+        // Only an explicit ACP kind makes a row a switch. In particular, an
+        // unknown option with no choices must not become a boolean control.
+        const booleans = []
+        for (var i = 0; i < Mgr.config.length; i++) {
+            if (Mgr.config[i].kind === "boolean")
+                booleans.push(Mgr.config[i])
+        }
+        booleanOptions = booleans
     }
 
     // "Provider · model · effort" for the one button that replaced the combos. Names,
@@ -371,12 +379,14 @@ Kirigami.Page {
         modelChoices: page.modelChoices
         liveModels: Mgr.supportedModels
         effortChoices: page.effortChoices
+        booleanOptions: page.booleanOptions
         currentProvider: { const o = page.findOption("provider"); return o ? o.currentValue : "" }
         currentModel: { const o = page.findOption("model"); return o ? o.currentValue : "" }
         currentEffort: { const o = page.findOption("thinking_effort"); return o ? o.currentValue : "" }
         onProviderPicked: (value) => Mgr.setConfigOption("provider", value)
         onModelPicked: (value) => Mgr.setConfigOption("model", value)
         onEffortPicked: (value) => Mgr.setConfigOption("thinking_effort", value)
+        onBooleanPicked: (id, value) => Mgr.setConfigOption(id, value)
     }
 
     property var pendingFiles: []
@@ -512,6 +522,7 @@ Kirigami.Page {
     // expose it — the picker hides itself when the list is empty.
     property var effortChoices: []
     property int effortIndex: -1
+    property var booleanOptions: []
 
     // A steer needs a live run id on the wire — that is what the server
     // validates against — so it is only offered while this chat's turn runs.
@@ -3576,6 +3587,7 @@ Keys.onPressed: (event) => {
                     // so `Mgr.online` (the main WebSocket) hid the whole bar there even
                     // though the chat had a working model.
                     visible: page.providerChoices.length > 0 || page.modelChoices.length > 0
+                             || page.booleanOptions.length > 0
                     spacing: Kirigami.Units.smallSpacing
 
                     // One button, one sheet (grouse#52). The stacked provider/model

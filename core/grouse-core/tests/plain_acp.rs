@@ -1248,3 +1248,185 @@ fn plain_acp_core_elicitation_can_be_answered_without_unstable_shim() {
     assert_no_goose_calls(&server);
     core.disconnect();
 }
+
+#[test]
+fn plain_acp_bound_session_reconnect_rebuilds_without_duplicate_or_stale_rows() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    *server.history.lock() = 2;
+    assert!(h.cache_store().save_transcript(
+        "sess-e2e",
+        &[item("cached-stale", ItemKind::Agent, "cached stale row")],
+        "2026-01-01T00:00:00.000Z",
+        true,
+    ));
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+
+    core.connect_resume(server_config(port), "sess-e2e".to_string());
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "initial plain bound Ready",
+    );
+    assert_eq!(core.active_session_id().as_deref(), Some("sess-e2e"));
+    assert_eq!(server.frames_for("initialize").len(), 1);
+    assert_eq!(server.frames_for("session/load").len(), 1);
+    while ev_rx.try_recv().is_ok() {}
+
+    server.drop_connections();
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Error { .. })),
+        "plain bound drop observed",
+    );
+    wait_for_frames(&server, "initialize", 2, "plain bound reconnect");
+    let loads = wait_for_frames(&server, "session/load", 2, "authoritative plain reload");
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "reconnected plain bound Ready",
+    );
+
+    assert_eq!(core.active_session_id().as_deref(), Some("sess-e2e"));
+    assert_eq!(loads.len(), 2);
+    for load in loads {
+        assert_eq!(
+            load.pointer("/params/sessionId").and_then(Value::as_str),
+            Some("sess-e2e")
+        );
+        assert!(
+            load.pointer("/params/_meta").is_none(),
+            "plain reconnect load must be a full standard ACP load: {load:?}"
+        );
+    }
+    let rows: Vec<String> = core
+        .transcript()
+        .iter()
+        .map(|message| message.content.clone())
+        .collect();
+    assert_eq!(
+        rows,
+        vec!["history row 0".to_string(), "history row 1".to_string()],
+        "the authoritative replay must replace, not append to, the live/cache rows: {rows:?}"
+    );
+    assert!(!rows.iter().any(|row| row.contains("cached stale row")));
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}
+
+#[test]
+fn plain_acp_attach_reconnect_restores_wire_without_binding() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+
+    core.connect_attach(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "initial plain attach Ready",
+    );
+    assert!(core.connected());
+    assert!(!core.ready());
+    assert_eq!(core.active_session_id(), None);
+    assert!(server.frames_for("session/load").is_empty());
+    assert!(server.frames_for("session/new").is_empty());
+    while ev_rx.try_recv().is_ok() {}
+
+    server.drop_connections();
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Error { .. })),
+        "plain attach drop observed",
+    );
+    wait_for_frames(&server, "initialize", 2, "plain attach reconnect");
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "reconnected plain attach Ready",
+    );
+
+    assert!(core.connected());
+    assert!(!core.ready());
+    assert_eq!(
+        core.active_session_id(),
+        None,
+        "an attach reconnect must not bind or display a session"
+    );
+    assert!(server.frames_for("session/load").is_empty());
+    assert!(server.frames_for("session/new").is_empty());
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}
+
+#[test]
+fn plain_acp_prompt_queued_during_reconnect_flushes_to_same_session() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.set_plain_acp(true);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+
+    core.connect_resume(server_config(port), "sess-e2e".to_string());
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "initial plain resume Ready",
+    );
+    assert_eq!(core.active_session_id().as_deref(), Some("sess-e2e"));
+    let new_sessions = server.frames_for("session/new").len();
+    while ev_rx.try_recv().is_ok() {}
+
+    server.drop_connections();
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Error { .. })),
+        "plain resume drop observed",
+    );
+    core.send_prompt(
+        Prompt {
+            blocks: vec![PromptBlock::Text {
+                text: "typed while plain ACP reconnects".to_string(),
+            }],
+        },
+        Some(SendExpect {
+            session_id: "sess-e2e".to_string(),
+        }),
+    );
+    assert!(
+        server.frames_for("session/prompt").is_empty(),
+        "the queued prompt must not be written to the dead socket"
+    );
+
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "plain reconnect Ready flushes pending prompt",
+    );
+    let prompts = wait_for_frames(&server, "session/prompt", 1, "queued plain prompt");
+    assert_eq!(
+        prompts[0]
+            .pointer("/params/sessionId")
+            .and_then(Value::as_str),
+        Some("sess-e2e")
+    );
+    assert_eq!(
+        prompts[0]
+            .pointer("/params/prompt/0/text")
+            .and_then(Value::as_str),
+        Some("typed while plain ACP reconnects")
+    );
+    assert!(core.ready());
+    assert_eq!(core.active_session_id().as_deref(), Some("sess-e2e"));
+    assert_eq!(
+        server.frames_for("session/new").len(),
+        new_sessions,
+        "reconnect must resume the bound session, not create a substitute"
+    );
+    assert_no_goose_calls(&server);
+    core.disconnect();
+}

@@ -27,8 +27,15 @@ final class ConfigStore: ObservableObject {
         var next = options
         for option in list {
             var merged = option
-            if merged.choices.isEmpty, let previous = options[option.id] {
-                merged.choices = previous.choices
+            if let previous = options[option.id] {
+                if merged.choices.isEmpty {
+                    merged.choices = previous.choices
+                }
+                // Typed partial updates may omit kind or report unknown. Keep
+                // metadata already learned, but accept a newly identified kind.
+                if merged.kind.isEmpty || (merged.kind == "unknown" && previous.kind != "unknown") {
+                    merged.kind = previous.kind
+                }
             }
             next[option.id] = merged
         }

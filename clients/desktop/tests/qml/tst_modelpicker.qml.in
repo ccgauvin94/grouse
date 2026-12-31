@@ -23,6 +23,8 @@ TestCase {
             property QtObject pickerRef: picker
             property string lastModel: ""
             property string lastProvider: ""
+            property string lastBooleanId: ""
+            property string lastBooleanValue: ""
 
             ModelPickerDialog {
                 id: picker
@@ -36,8 +38,16 @@ TestCase {
                 ]
                 currentProvider: "opencode-go"
                 currentModel: "mistral-5-nano"
+                booleanOptions: [
+                    { id: "web_search", name: "Web search", currentValue: "false" },
+                    { id: "auto_approve", name: "Auto approve", currentValue: "true" }
+                ]
                 onModelPicked: (value) => { win.lastModel = value }
                 onProviderPicked: (value) => { win.lastProvider = value }
+                onBooleanPicked: (id, value) => {
+                    win.lastBooleanId = id
+                    win.lastBooleanValue = value
+                }
             }
         }
     }
@@ -66,6 +76,9 @@ TestCase {
     }
     function modelRow(picker, label) {
         return findBy(picker.contentItem, (it) => it.label === label)
+    }
+    function booleanRow(picker, id) {
+        return findBy(picker.contentItem, (it) => it.booleanOptionId === id)
     }
 
     function openWindow() {
@@ -150,6 +163,48 @@ TestCase {
         picker.effortChoices = [{ value: "low", name: "Low" }]
         wait(50)
         compare(sep.visible, true, "the effort row is separated from the model list (grouse#117)")
+        picker.close()
+    }
+
+    function test_booleanOptionsEmitStringValues() {
+        const w = openWindow()
+        const picker = w.pickerRef
+        let off = booleanRow(picker, "web_search")
+        let on = booleanRow(picker, "auto_approve")
+        verify(off !== null)
+        verify(on !== null)
+        compare(off.checked, false)
+        compare(on.checked, true)
+
+        mouseClick(off)
+        wait(50)
+        compare(w.lastBooleanId, "web_search")
+        compare(w.lastBooleanValue, "true")
+        compare(off.checked, false, "the click must not destroy the server binding")
+        // A server-confirmed snapshot must drive the switch back, even after
+        // the user has toggled it; the Binding must not be destroyed by click.
+        picker.booleanOptions = [
+            { id: "web_search", name: "Web search", currentValue: "false" },
+            { id: "auto_approve", name: "Auto approve", currentValue: "true" }
+        ]
+        wait(50)
+        off = booleanRow(picker, "web_search")
+        on = booleanRow(picker, "auto_approve")
+        compare(off.checked, false)
+        compare(on.checked, true)
+        mouseClick(on)
+        wait(50)
+        compare(w.lastBooleanId, "auto_approve")
+        compare(w.lastBooleanValue, "false")
+        picker.booleanOptions = [
+            { id: "web_search", name: "Web search", currentValue: "true" },
+            { id: "auto_approve", name: "Auto approve", currentValue: "false" }
+        ]
+        wait(50)
+        off = booleanRow(picker, "web_search")
+        on = booleanRow(picker, "auto_approve")
+        compare(off.checked, true)
+        compare(on.checked, false)
         picker.close()
     }
 

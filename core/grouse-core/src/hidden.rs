@@ -2109,12 +2109,26 @@ rules, cwd={cwd}",
     ) {
         let core = self.clone();
         let key = session_id.clone();
+        let boolean = core.is_boolean_config(&key, &config_id);
         crate::roam::runtime().spawn(async move {
-            let params = json!({
+            let mut params = json!({
                 "sessionId": owner.wire_id(&session_id),
                 "configId": config_id,
-                "value": value,
+                "value": value.clone(),
             });
+            if boolean {
+                let parsed = match value.trim().to_ascii_lowercase().as_str() {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                };
+                let Some(parsed) = parsed else {
+                    core.alert(format!("{config_id} expects true or false"));
+                    return;
+                };
+                params["type"] = Value::String("boolean".to_string());
+                params["value"] = Value::Bool(parsed);
+            }
             let mut outcome =
                 crate::session::request(owner.as_ref(), "session/set_config_option", params.clone())
                     .await;
@@ -2140,13 +2154,17 @@ rules, cwd={cwd}",
             match outcome {
                 Ok(reply) => {
                     let options = crate::session::parse_config_options(&reply);
-                    core.record_session_model(&key, &options);
                     if options.is_empty() {
                         // goose may answer a set_config_option with a bare
                         // null: the pick still landed, so remember it.
                         core.record_config_pick(&key, &config_id, &value);
+                    } else {
+                        // A reply belongs to the session that sent the write,
+                        // not to whichever chat happens to be visible now.
+                        // apply_config records it and repaints only when that
+                        // session is still displayed.
+                        core.apply_config(&key, options, false);
                     }
-                    core.on_config_reply(options);
                     core.refresh_stamp(&key, false);
                 }
                 Err(error) => {

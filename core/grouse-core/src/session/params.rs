@@ -29,7 +29,8 @@ pub(crate) fn initialize_params_for(enrich_goose: bool) -> Value {
         },
         "clientCapabilities": {
             "fs": { "readTextFile": false, "writeTextFile": false },
-            "elicitation": { "form": {} }
+            "elicitation": { "form": {} },
+            "session": { "configOptions": { "boolean": {} } }
         }
     });
     if enrich_goose {
@@ -48,7 +49,14 @@ pub(crate) fn initialize_request_for(
     fs.write_text_file = false;
     let mut caps = ClientCapabilities::new()
         .fs(fs)
-        .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::default()));
+        .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::default()))
+        .session(
+            agent_client_protocol::schema::v1::ClientSessionCapabilities::new().config_options(
+                agent_client_protocol::schema::v1::SessionConfigOptionsCapabilities::new().boolean(
+                    agent_client_protocol::schema::v1::BooleanConfigOptionCapabilities::new(),
+                ),
+            ),
+        );
     if enrich_goose {
         caps.meta = Some(goose_meta());
     }
@@ -665,6 +673,22 @@ pub(crate) async fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initialize_builders_advertise_boolean_config_options() {
+        for request in [
+            initialize_params_for(false),
+            serde_json::to_value(initialize_request_for(false)).unwrap(),
+        ] {
+            assert_eq!(
+                request
+                    .pointer("/clientCapabilities/session/configOptions/boolean")
+                    .and_then(Value::as_object)
+                    .map(|capabilities| capabilities.is_empty()),
+                Some(true)
+            );
+        }
+    }
 
     #[test]
     fn goose_enrichment_retry_is_fail_closed_on_identity_change() {

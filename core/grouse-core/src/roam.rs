@@ -1445,6 +1445,83 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "requires a live serve --roam host and an accepted ROAM_TEST_SECRET"]
+    fn live_supervisor_redials_and_resumes_displayed_session() {
+        let secret = std::env::var("ROAM_TEST_SECRET")
+            .expect("ROAM_TEST_SECRET must name the host-accepted identity");
+        let card = std::env::var("ROAM_TEST_CARD").expect("ROAM_TEST_CARD must be set");
+        let listener = test_listener();
+        let hub = crate::session::SessionHub::new(listener.clone());
+        let host: Arc<dyn crate::session::DispatchHost> = Arc::new(TestHost {
+            label: "live".to_string(),
+            hub: hub.clone(),
+            recorder: listener.clone(),
+            replaying: Mutex::new(std::collections::HashSet::new()),
+            stamps: Mutex::new(std::collections::HashMap::new()),
+            probes: Mutex::new(Vec::new()),
+        });
+        let cache = Arc::new(CacheStore::new(std::env::temp_dir().join(format!(
+            "grouse-roam-live-supervisor-{}",
+            std::process::id()
+        ))));
+        let listener_dyn: Arc<dyn CoreListener> = listener.clone();
+        let peer = RoamPeer::connect(
+            secret,
+            card,
+            "live".to_string(),
+            listener_dyn,
+            host,
+            hub.clone(),
+            cache,
+        );
+        let count = |prefix: &str| {
+            listener
+                .events
+                .lock()
+                .iter()
+                .filter(|event| event.starts_with(prefix))
+                .count()
+        };
+        let wait = |condition: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+            while !condition() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "live Roam reconnect timed out; events={:?}",
+                    listener.events.lock()
+                );
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+
+        wait(&|| matches!(peer.status(), ConnectionStatus::Ready));
+        let cwd = std::env::var("ROAM_TEST_CWD")
+            .unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
+        peer.new_session(cwd);
+        wait(&|| peer.inner.lock().open_session_id.is_some());
+        let raw = peer.inner.lock().open_session_id.clone().unwrap();
+        let key = format!("roam:live:{raw}");
+        hub.display(&key);
+        let initial_opens = count("session_opened ");
+
+        // Drop the actual transport, not the peer's explicit close path. The
+        // supervisor must redial, initialize again, and resume THIS displayed
+        // session rather than creating a substitute or stealing another chat.
+        let stream = peer.inner.lock().stream.take().expect("live Roam stream");
+        stream.shutdown();
+        stream.cancel();
+        wait(&|| {
+            count("peer_status live connecting: dialing") >= 2
+                && count("session_opened ") > initial_opens
+                && matches!(peer.status(), ConnectionStatus::Ready)
+                && peer.inner.lock().resume_pending.is_none()
+        });
+        assert_eq!(peer.inner.lock().open_session_id.as_deref(), Some(raw.as_str()));
+        assert_eq!(hub.displayed_key().as_deref(), Some(key.as_str()));
+        peer.close();
+    }
+
+    #[test]
     fn clean_end_is_terminal_and_owes_nothing() {
         let listener = test_listener();
         let (peer, _cmd_rx) = offline_peer(

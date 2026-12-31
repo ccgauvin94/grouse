@@ -22,12 +22,15 @@ import kotlinx.serialization.json.put
  *  elicitation form's oneOf options; `description` is optional explanatory text. */
 data class Choice(val value: String, val label: String, val description: String = "")
 
-/** One goose session config knob — provider / model / mode / thinking_effort. */
+/** One goose session config knob. `kind` is the ACP option kind: select, boolean,
+ * or unknown when the server did not provide enough information to identify it. */
 data class ConfigOption(
     val id: String,
     val name: String,
     val currentValue: String,
     val choices: List<Choice>,
+    // Keep this last with a default so existing positional select-option callers stay valid.
+    val kind: String = "unknown",
 )
 
 /** An image to attach to a prompt (base64 payload + mime). */

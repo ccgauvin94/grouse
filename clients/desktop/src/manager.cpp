@@ -2003,9 +2003,13 @@ void Manager::coreOnConfig(const QString &json)
     const QJsonArray arr = parseArr(json);
     for (const auto &el : arr) {
         const QJsonObject o = el.toObject();
+        const QString kind = o.value("kind").toString();
         QVariantMap m{{"id", o.value("id").toString()},
                       {"name", o.value("name").toString()},
-                      {"currentValue", o.value("value").toString()}};
+                      {"currentValue", o.value("value").toString()},
+                      // Older cores did not send kind. Keep their select options
+                      // usable, but never infer boolean from an empty choice list.
+                      {"kind", kind.isEmpty() ? QStringLiteral("unknown") : kind}};
         QVariantList choices;
         for (const auto &c : o.value("choices").toArray()) {
             const QJsonObject co = c.toObject();

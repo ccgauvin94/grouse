@@ -44,6 +44,9 @@ Controls.Dialog {
     /// (Mgr.supportedModels, grouse#93). Empty on an older core.
     property var liveModels: []
     property var effortChoices: []
+    /// Explicit ACP boolean options: [{id, name, currentValue}]. Select options
+    /// stay on their existing provider/model/effort controls.
+    property var booleanOptions: []
     property string currentProvider: ""
     property string currentModel: ""
     property string currentEffort: ""
@@ -51,6 +54,7 @@ Controls.Dialog {
     signal providerPicked(string value)
     signal modelPicked(string value)
     signal effortPicked(string value)
+    signal booleanPicked(string id, string value)
 
     // What the user TAPPED in this sheet. Distinct from the applied value so a
     // choice cannot vanish under them while the server answers — the escape hatch
@@ -273,6 +277,38 @@ Controls.Dialog {
                 }
             }
             Item { Layout.fillWidth: true }
+        }
+
+        // Boolean config options are independent of provider/model choices. Use
+        // Binding rather than a plain checked: binding: a user toggle otherwise
+        // destroys the binding and a later server correction never reaches the row.
+        Kirigami.Separator {
+            objectName: "booleanSeparator"
+            Layout.fillWidth: true
+            visible: dialog.booleanOptions.length > 0
+        }
+        Repeater {
+            model: dialog.booleanOptions
+            delegate: Controls.Switch {
+                id: booleanRow
+                objectName: "booleanOption"
+                Layout.fillWidth: true
+                readonly property string booleanOptionId: modelData.id
+                readonly property string optionValue: modelData.currentValue
+                text: modelData.name
+                // Do not let the click itself toggle checked: that destroys
+                // the server binding. Emit the requested next value and let
+                // the next authoritative snapshot move the switch.
+                checkable: false
+                onClicked: dialog.booleanPicked(booleanRow.booleanOptionId,
+                                                checked ? "false" : "true")
+                Binding {
+                    target: booleanRow
+                    property: "checked"
+                    value: booleanRow.optionValue === "true"
+                    restoreMode: Binding.RestoreBindingOrValue
+                }
+            }
         }
 
         // Free text, because goose accepts a model id the picker does not list (a
