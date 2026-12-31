@@ -65,7 +65,7 @@ L1 integration test is complete.
 The 2026-12-30 synchronization follow-up also closed the fresh-cache/reopen race: post-load
 verification retries with a bounded merge when a write lands during suppression, busy opens are
 coalesced until the active replay ends, and deferred opens force a cache repaint so an Android shelf
-cannot hide newer rows. APK 340 was validated on cygnus without a full reload.
+cannot hide newer rows. APK 340 was validated on cygnus without a full reload. File downloads also wait briefly for a Goose-capable endpoint during `Syncing` instead of reporting a false capability error; APK 341 was validated on cygnus.
 
 The existing client provides most of this layer. Finish the remaining baseline work rather than
 starting a rewrite:
