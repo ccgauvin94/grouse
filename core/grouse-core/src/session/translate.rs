@@ -657,9 +657,9 @@ pub(crate) fn summary_from_fields_for_endpoint(
         has_new: false,
         archived,
         cached: false,
-        // Stamped by whoever knows the mode sets: a row never carries its tags
-        // back, so `parse_sessions` cannot see one.
-        mode: None,
+        // Older Goose rows omit tags; newer rows may carry the mode directly.
+        // Filtered walks remain the fallback when the row does not.
+        mode: crate::session::mode_from_meta(meta, goose),
     })
 }
 

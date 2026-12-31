@@ -151,11 +151,10 @@ pub struct SessionSummary {
     /// True while the session has backgrounded content the UI has not shown
     /// yet — the green-dot indicator (hub staging, for any transport).
     pub has_new: bool,
-    /// The session's mode (`grouse.mode`: `chat` / `dev`; `chat` is the default and is
-    /// chat. **Derived, not read**: the server carries no tags back on a row, so the
-    /// core learns modes by asking which sessions match each known value and stamps
-    /// the answer here. That also means a mode is fixed at creation — see
-    /// [`crate::session::MODE_TAG_KEY`].
+    /// The session's mode (`grouse.mode`: `chat` / `dev`, or `unknown` when the
+    /// endpoint has not proved tag filtering or a complete mode walk). A row's
+    /// own tag is used when present; otherwise proven filtered lists supply the
+    /// mode. Unknown is never silently promoted to chat or dev.
     pub mode: Option<String>,
     /// True when the session is archived (goose stamps `_meta.archivedAt` and
     /// `session/list` has no archived filter — the flag lets UIs list and
@@ -1785,6 +1784,46 @@ fn modes_for_rows(
     modes
 }
 
+/// Probe tag filtering once per connection using a read-only positive control.
+/// Goose identity is not enough: an endpoint can accept `_meta.tags` and ignore
+/// the filter, which must never turn every row into a dev chat.
+async fn probe_tag_support(conn: &crate::spine::Conn, rows: &[Value]) -> bool {
+    let Some(mut capabilities) = conn.server_capabilities() else {
+        return false;
+    };
+    if !capabilities.supports_goose()
+        || !capabilities.session_list
+        || capabilities.tag_probe_attempted
+    {
+        return capabilities.supports_tags();
+    }
+    if !capabilities.claim_tag_probe() {
+        return false;
+    }
+    // Publish the claim before awaiting so another intent cannot use tags while
+    // the proof is still pending.
+    conn.set_server_capabilities(capabilities.clone());
+    let filter = [(
+        crate::session::MODE_TAG_KEY.to_string(),
+        crate::session::DEV_MODE.to_string(),
+    )];
+    let matched = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        walk_session_list(conn, &filter, true),
+    )
+    .await;
+    let supported = matched.ok().flatten().is_some_and(|matched| {
+        crate::session::strict_tag_subset(
+            &crate::session::session_ids_from_values(rows),
+            &crate::session::session_ids_from_values(&matched),
+        )
+    });
+    conn.update_server_capabilities(|capabilities| {
+        capabilities.finish_tag_probe(supported);
+    });
+    supported
+}
+
 /// Walk every page of `session/list` (a page is 50 rows, and the cursor is opaque).
 /// `tags` filters server-side, which is the only way to READ a tag: this server
 /// stores tags and filters on them but never returns one on a row.
@@ -2200,17 +2239,41 @@ impl Core {
         String::new()
     }
 
-    /// Session IDs in the local index for a project, for save-time fan-out.
+    /// Session IDs from the latest server-derived directory for a project.
+    /// `project-index.json` is only a compatibility/version hint; it is never
+    /// used to authorize instruction fan-out or to invent missing sessions.
     pub fn project_sessions(&self, project_id: String) -> Vec<String> {
         if !self.projects_enabled() || !self.features() || !self.grouse_tools_enabled() {
             return Vec::new();
         }
-        self.inner.cache.project_sessions(&project_id)
+        let project_id = project_id.trim().to_string();
+        if project_id.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        let mut append = |session: SessionSummary| {
+            if !session.cached
+                && session.project_id.as_deref() == Some(project_id.as_str())
+                && seen.insert(session.id.clone())
+            {
+                ids.push(session.id);
+            }
+        };
+        for session in self.inner.state.lock().sessions.clone() {
+            append(session);
+        }
+        for peer in self.inner.peers.lock().clone() {
+            for session in peer.sessions() {
+                append(session);
+            }
+        }
+        ids
     }
 
-    /// Apply the current Grouse-owned instructions to one tag-only project session.
-    /// The local association index is required so legacy Goose project injection is
-    /// never duplicated. The operation is best-effort and never starts a model turn.
+    /// Apply the current Grouse-owned instructions to one confirmed tag-only
+    /// project session. Server-side association proof keeps legacy Goose project
+    /// injection from being duplicated; the local index is only a version hint.
     pub fn apply_project_instructions(&self, session_id: String, project_id: String) {
         if !self.projects_enabled() || !self.grouse_tools_wanted() {
             self.note("project instructions refused — projects or grouse-tools is disabled");
@@ -2218,16 +2281,6 @@ impl Core {
         }
         if project_id.trim().is_empty() {
             self.note("project instructions refused — project id is empty");
-            return;
-        }
-        let associated = self
-            .inner
-            .cache
-            .project_assignment(&session_id)
-            .map(|assignment| assignment.project_id == project_id)
-            .unwrap_or(false);
-        if !associated {
-            self.note("project instructions refused — session is not in the local project index");
             return;
         }
         let Some(owner) = self.owner_for(&session_id) else {
@@ -2245,6 +2298,17 @@ impl Core {
                 core.inner.file_sessions.lock().remove(&host_key);
                 core.hidden_failed(&format!("file:{host_key}"));
             };
+            let wire_session_id = owner.wire_id(&session_id);
+            if !crate::session::confirm_project_association(
+                owner.as_ref(),
+                &wire_session_id,
+                &project_id,
+            )
+            .await
+            {
+                this.note("project instructions refused — server did not confirm the tag association");
+                return;
+            }
             // Client-initiated tool calls require auto mode. Read through the
             // same hidden host as attachments, never through the visible chat.
             let hidden = match this.file_wire(&owner, &session_id).await {
@@ -2413,16 +2477,9 @@ impl Core {
                                 return;
                             }
                             this.record_project_assignment(session_id.clone(), pid.clone());
-                            // Recorded here because a brand-new chat is missing from
-                            // `session/list` until its first message lands, and the
-                            // advisor asks about a turn, not a listing.
-                            if let Some(mode) = md.as_deref() {
-                                crate::session::DispatchHost::session_mode(
-                                    &this,
-                                    &crate::session::display_id(None, &session_id),
-                                    mode,
-                                );
-                            }
+                            // The connection records the creation mode only when
+                            // the tag was actually written; an unproven endpoint
+                            // stays unknown rather than borrowing the request.
                             this.save_cache();
                             this.probe_stamp();
                             // This bind never goes through a handshake, so no
@@ -2905,28 +2962,58 @@ impl Core {
             // filter the server does not understand.
             let mut modes = serde_json::Map::new();
             if goose && !rows.is_empty() {
-                for value in crate::session::MODE_VALUES
-                    .iter()
-                    .filter(|value| **value != crate::session::DEFAULT_MODE)
-                {
-                    if core.inner.state.lock().conn_gen != gen {
-                        return;
-                    }
-                    let filter = [(
-                        crate::session::MODE_TAG_KEY.to_string(),
-                        (**value).to_string(),
-                    )];
-                    let Some(matched) = walk_session_list(&conn, &filter, goose).await else {
-                        continue;
-                    };
-                    if core.inner.state.lock().conn_gen != gen || conn.generation() != gen {
-                        return;
-                    }
-                    let ids: Vec<Value> = matched
+                let tags_supported = probe_tag_support(&conn, &rows).await;
+                if core.inner.state.lock().conn_gen != gen || conn.generation() != gen {
+                    return;
+                }
+                if tags_supported {
+                    let mut complete = true;
+                    for value in crate::session::MODE_VALUES
                         .iter()
-                        .filter_map(|row| row.get("sessionId").cloned())
-                        .collect();
-                    modes.insert((**value).to_string(), Value::Array(ids));
+                        .filter(|value| **value != crate::session::DEFAULT_MODE)
+                    {
+                        if core.inner.state.lock().conn_gen != gen {
+                            return;
+                        }
+                        let filter = [(
+                            crate::session::MODE_TAG_KEY.to_string(),
+                            (**value).to_string(),
+                        )];
+                        let Some(matched) = walk_session_list(&conn, &filter, goose).await else {
+                            // A failed walk is not evidence that the remaining
+                            // rows are chat. Keep any positive claims, but leave
+                            // every unclaimed row unknown.
+                            complete = false;
+                            break;
+                        };
+                        if core.inner.state.lock().conn_gen != gen || conn.generation() != gen {
+                            return;
+                        }
+                        let ids: Vec<Value> = matched
+                            .iter()
+                            .filter_map(|row| row.get("sessionId").cloned())
+                            .collect();
+                        modes.insert((**value).to_string(), Value::Array(ids));
+                    }
+                    if complete {
+                        // With every non-default mode walked successfully, the
+                        // complement is genuinely the default chat mode. Without
+                        // that proof, do not manufacture a chat mode.
+                        let claimed: HashSet<String> = modes
+                            .values()
+                            .filter_map(Value::as_array)
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect();
+                        let chat: Vec<Value> = rows
+                            .iter()
+                            .filter_map(|row| row.get("sessionId").and_then(Value::as_str))
+                            .filter(|id| !claimed.contains(*id))
+                            .map(|id| Value::String(id.to_string()))
+                            .collect();
+                        modes.insert(crate::session::DEFAULT_MODE.to_string(), Value::Array(chat));
+                    }
                 }
             }
             core.on_sessions_reply_for_gen(
@@ -3343,6 +3430,7 @@ impl Core {
             self.inner.hub.clone(),
             self.inner.cache.clone(),
         );
+        peer.set_features(self.features());
         self.inner.peers.lock().push(peer);
     }
 
@@ -3803,6 +3891,9 @@ impl Core {
         if let Some(conn) = self.inner.conn.lock().clone() {
             conn.set_features(enabled);
             conn.set_projects(self.projects_enabled() && enabled && self.grouse_tools_enabled());
+        }
+        for peer in self.inner.peers.lock().iter() {
+            peer.set_features(enabled);
         }
     }
 
@@ -5641,11 +5732,14 @@ impl Core {
                 rejected.len()
             )
         });
-        // Modes arrive out of band (`{"dev": [ids], "plan": [ids]}`) because a tag
-        // is write-only on this server: the only read path is a filtered list per
-        // known value. The first value that claims a session wins.
+        // Modes arrive out of band (`{"dev": [ids], "chat": [ids]}`) only after
+        // a complete, proven mode walk. A row that carries its own mode tag is
+        // stronger evidence and is not overwritten by the filtered walk.
         if let Some(modes) = reply.get("modes").and_then(Value::as_object) {
             for session in &mut sessions {
+                if session.mode.is_some() {
+                    continue;
+                }
                 for (mode, ids) in modes {
                     let claims = ids.as_array().is_some_and(|ids| {
                         ids.iter().any(|id| id.as_str() == Some(session.id.as_str()))
@@ -5658,10 +5752,11 @@ impl Core {
             }
         }
         for session in &mut sessions {
-            // The effective mode, never absent: an untagged chat IS a chat, and a
-            // client should not have to re-derive the default in three places.
+            // Absence of a proven mode claim is not proof of chat. In particular
+            // an ignored filter must never turn every row into a dev chat (or a
+            // normal chat) just to make the sidebar look populated.
             if session.mode.is_none() {
-                session.mode = Some(crate::session::DEFAULT_MODE.to_string());
+                session.mode = Some(crate::session::UNKNOWN_MODE.to_string());
             }
             // Remembered, not just reported: the advisor's trigger is the END OF A
             // TURN, which is long after the list that taught us the mode.
@@ -9371,6 +9466,47 @@ mod tests {
         };
         core.host().permission("roam:desk:background", request);
         assert_eq!(events.permissions(), vec!["background-call roam:desk:background desk".to_string()]);
+    }
+
+    #[test]
+    fn project_index_is_only_a_hint_not_project_session_authority() {
+        let dir = std::env::temp_dir().join(format!(
+            "grouse-project-index-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (core, _) = core_in(&dir);
+        core.set_projects_enabled(true);
+        let cache = CacheStore::new(dir.clone());
+        assert!(cache.put_project_assignment(
+            "disk-only",
+            ProjectAssignment {
+                project_id: "alpha".into(),
+                instruction_version: None,
+            },
+        ));
+        assert!(
+            core.project_sessions("alpha".into()).is_empty(),
+            "a disk-only association must not invent a server session"
+        );
+
+        let mut server_row = summary("server-row", "Server row");
+        server_row.project_id = Some("alpha".into());
+        let mut cached_row = summary("cached-row", "Cached row");
+        cached_row.project_id = Some("alpha".into());
+        cached_row.cached = true;
+        core.inner
+            .state
+            .lock()
+            .sessions
+            .extend([server_row, cached_row]);
+        assert_eq!(
+            core.project_sessions("alpha".into()),
+            vec!["server-row"],
+            "paint-only directory rows are hints, not server authority"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
 }

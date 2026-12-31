@@ -1973,9 +1973,10 @@ void Manager::applySessionsJson(const QString &json)
         m["hasRecipe"] = o.value("has_recipe").toBool();
         m["archived"] = o.value("archived").toBool();
         m["cached"] = o.value("cached").toBool();
-        // The core DERIVES this (`grouse.mode`: chat | dev): the server returns no tags
-        // on a row, so the core asks which sessions match the value and stamps it.
-        m["mode"] = o.value("mode").toString();
+        // The core derives this only after proving tag filtering. Missing or
+        // blank metadata stays unknown; it is not permission to invent chat.
+        const QString mode = o.value("mode").toString();
+        m["mode"] = mode.isEmpty() ? QStringLiteral("unknown") : mode;
         // This handler now receives the CORE'S MERGED list: main + peer sessions,
         // each with its `roam:<peer>:<id>` display id. Ask the core which wire owns
         // the row rather than parsing the prefix or — worse — using the peer whose
@@ -2269,9 +2270,10 @@ void Manager::coreOnRoamSessions(const QString &label, const QString &json)
         m["hasRecipe"] = o.value("has_recipe").toBool();
         m["archived"] = o.value("archived").toBool();
         m["cached"] = o.value("cached").toBool();
-        // The effective mode the core stamped on this row ("chat" when the peer's
-        // per-mode walk claimed nothing) — the roam sidebar's `</>` marker.
-        m["mode"] = o.value("mode").toString();
+        // The effective mode is unknown when the peer could not prove a complete
+        // mode walk; only an explicit chat/dev value is rendered as such.
+        const QString mode = o.value("mode").toString();
+        m["mode"] = mode.isEmpty() ? QStringLiteral("unknown") : mode;
         m["peer"] = label;
         sessions << m;
     }

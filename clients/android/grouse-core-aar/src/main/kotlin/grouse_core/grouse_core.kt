@@ -1976,7 +1976,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_all_sessions() and 0xFFFF) != 12587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_apply_project_instructions() and 0xFFFF) != 63070) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_apply_project_instructions() and 0xFFFF) != 30105) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_archive_session() and 0xFFFF) != 46828) {
@@ -2099,7 +2099,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_probe_active_runs() and 0xFFFF) != 49172) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_grouse_core_checksum_method_core_project_sessions() and 0xFFFF) != 34657) {
+    if ((lib.uniffi_grouse_core_checksum_method_core_project_sessions() and 0xFFFF) != 55763) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_core_projects_enabled() and 0xFFFF) != 6422) {
@@ -3150,9 +3150,9 @@ public interface CoreInterface {
     fun `allSessions`(): List<SessionSummary>
 
     /**
-     * Apply the current Grouse-owned instructions to one tag-only project session.
-     * The local association index is required so legacy Goose project injection is
-     * never duplicated. The operation is best-effort and never starts a model turn.
+     * Apply the current Grouse-owned instructions to one confirmed tag-only
+     * project session. Server-side association proof keeps legacy Goose project
+     * injection from being duplicated; the local index is only a version hint.
      */
     fun `applyProjectInstructions`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
 
@@ -3504,7 +3504,9 @@ public interface CoreInterface {
     fun `probeActiveRuns`(`sessionIds`: List<kotlin.String>)
 
     /**
-     * Session IDs in the local index for a project, for save-time fan-out.
+     * Session IDs from the latest server-derived directory for a project.
+     * `project-index.json` is only a compatibility/version hint; it is never
+     * used to authorize instruction fan-out or to invent missing sessions.
      */
     fun `projectSessions`(`projectId`: kotlin.String): List<kotlin.String>
 
@@ -4066,9 +4068,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
 
     /**
-     * Apply the current Grouse-owned instructions to one tag-only project session.
-     * The local association index is required so legacy Goose project injection is
-     * never duplicated. The operation is best-effort and never starts a model turn.
+     * Apply the current Grouse-owned instructions to one confirmed tag-only
+     * project session. Server-side association proof keeps legacy Goose project
+     * injection from being duplicated; the local index is only a version hint.
      */override fun `applyProjectInstructions`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
         =
     callWithHandle {
@@ -4887,7 +4889,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface
 
 
     /**
-     * Session IDs in the local index for a project, for save-time fan-out.
+     * Session IDs from the latest server-derived directory for a project.
+     * `project-index.json` is only a compatibility/version hint; it is never
+     * used to authorize instruction fan-out or to invent missing sessions.
      */override fun `projectSessions`(`projectId`: kotlin.String): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
     callWithHandle {
@@ -9469,11 +9473,10 @@ data class SessionSummary (
     var `hasNew`: kotlin.Boolean
     ,
     /**
-     * The session's mode (`grouse.mode`: `chat` / `dev`; `chat` is the default and is
-     * chat. **Derived, not read**: the server carries no tags back on a row, so the
-     * core learns modes by asking which sessions match each known value and stamps
-     * the answer here. That also means a mode is fixed at creation — see
-     * [`crate::session::MODE_TAG_KEY`].
+     * The session's mode (`grouse.mode`: `chat` / `dev`, or `unknown` when the
+     * endpoint has not proved tag filtering or a complete mode walk). A row's
+     * own tag is used when present; otherwise proven filtered lists supply the
+     * mode. Unknown is never silently promoted to chat or dev.
      */
     var `mode`: kotlin.String?
     ,

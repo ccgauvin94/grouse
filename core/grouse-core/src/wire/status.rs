@@ -137,6 +137,19 @@ impl Conn {
         self.inner.server_capabilities.lock().clone()
     }
 
+    pub(crate) fn set_server_capabilities(&self, capabilities: crate::session::ServerCapabilities) {
+        *self.inner.server_capabilities.lock() = Some(capabilities);
+    }
+
+    pub(crate) fn update_server_capabilities(
+        &self,
+        update: impl FnOnce(&mut crate::session::ServerCapabilities),
+    ) {
+        if let Some(capabilities) = self.inner.server_capabilities.lock().as_mut() {
+            update(capabilities);
+        }
+    }
+
     /// Whether this wire negotiated the Goose `_goose/unstable/*` surface.
     pub(crate) fn supports_goose(&self) -> bool {
         self.server_capabilities()

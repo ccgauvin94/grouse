@@ -123,6 +123,8 @@ names are `grouse-tools__project_memory_read`, `grouse-tools__project_memory_upd
 | `project_memory_update` | `projectId`, `key`, `value`, optional `expectedVersion` | the updated memory record |
 | `project_instructions_read` | `projectId` | `{projectId, found, content, version, updatedAt}` |
 | `project_instructions_update` | `projectId`, `content`, optional `expectedVersion` | the updated instruction record |
+| `session_tag_set` | `sessionId`, `key`, `value` | the stored Grouse-owned tag |
+| `session_tag_delete` | `sessionId`, `key` | deletion confirmation |
 
 A missing row returns `found: false` with null value/version/timestamp fields. Updates are
 upserts; `expectedVersion` is optional compare-and-swap, with zero meaning "must not exist yet".
@@ -130,11 +132,14 @@ A conflict returns an error containing the current version. Values and instructi
 limited to 64 KiB each. Project IDs and keys are validated, and every operation checks the
 server-side project gate and allowlist (empty denies all; `*` allows all).
 
-`GROUSE_PROJECTS_ENABLED=0` hides these tools and rejects direct calls.
+The project gate defaults to `0` (off); set `GROUSE_PROJECTS_ENABLED=1` to enable it. When set to
+`0`, these tools are hidden and direct calls are rejected.
 `GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project ID allowlist; empty fails closed, and
-`*` explicitly allows all projects for a single-user deployment. `GROUSE_PROJECT_DB` selects the
-shared SQLite database (the supplied HTTP Quadlet uses `/data/projects.db`). These are new
-capabilities with no legacy alternate.
+`*` explicitly allows all projects for a single-user deployment. Project records and session tags
+default to `GOOSE_SESSIONS_DB`; `GROUSE_PROJECT_DB` is an explicit override for isolated tests and
+migrations. Metadata keys must use the `grouse.` namespace, values are limited to 1024 bytes, and
+mutations use a transaction with read-back verification. These are new capabilities with no
+legacy alternate.
 
 ## Namespace and legacy migration
 

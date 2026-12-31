@@ -72,6 +72,8 @@ capability. Option descriptions are folded into titles because Goose's typed sch
   never an automatic retry.
 - **Projects:** project-scoped memory and instruction read/update tools with versioned storage,
   independent of working directories. Global Goose memory remains a separate layer.
+- **Session metadata:** `session_tag_set` and `session_tag_delete` mutate Grouse-owned `grouse.*`
+  tags in Goose's sessions database with transaction and read-back verification.
 
 See [`docs/TOOLS.md`](docs/TOOLS.md) for the complete client-required inventory and argument shapes.
 
@@ -88,10 +90,11 @@ See [`.env.example`](.env.example). In short:
   tools are not advertised; local tools still work.
 - **Prepared send:** the state operation plus ACP secret must both be present. `GOOSE_WORKING_DIR`
   overrides the hidden session's default `/workspace`.
-- **Projects:** `GROUSE_PROJECT_DB` selects the shared SQLite database and `GROUSE_PROJECTS_ENABLED`
-  controls the server feature gate. `GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project-ID
-  allowlist: empty denies every project, while `*` explicitly allows all for a single-user
-  deployment. The supplied HTTP Quadlet uses `/data/projects.db`.
+- **Projects:** `GROUSE_PROJECTS_ENABLED` controls the server feature gate (default `0`, off; set
+  `1` to enable). Project records default to `GOOSE_SESSIONS_DB`, so session tags and project
+  records share Goose's database; `GROUSE_PROJECT_DB` is an explicit override for isolated tests
+  and migrations. `GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project-ID allowlist: empty
+  denies every project, while `*` explicitly allows all for a single-user deployment.
 
 The one-click install supplies the conventional `ASSISTANT_STATE_URL=http://assistant-state:8765`
 and names the two secret keys above. Edit that URL for a different backend layout.

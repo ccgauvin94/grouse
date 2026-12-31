@@ -148,6 +148,10 @@ impl crate::session::ChatEndpoint for Conn {
         Conn::server_capabilities(self)
     }
 
+    fn connection_generation(&self) -> u64 {
+        self.generation()
+    }
+
     fn supports_goose(&self) -> bool {
         Conn::supports_goose(self)
     }

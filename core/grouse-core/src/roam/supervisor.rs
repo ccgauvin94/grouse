@@ -35,6 +35,7 @@ impl RoamPeer {
         let (cmd_tx, cmd_rx) = tokio_mpsc::unbounded_channel();
         let peer = Arc::new(Self {
             label: label.clone(),
+            features: AtomicBool::new(true),
             endpoint_id: cache_identity.clone(),
             inner: Mutex::new(PeerInner::new()),
             cmd_tx,
@@ -448,14 +449,28 @@ impl RoamPeer {
             ListSessionsResponse::new(Vec::new())
         };
         // A tag is write-only, so a peer's modes cost one filtered list per known
-        // non-default value. Best-effort: a failed walk leaves rows reading as chats.
-        // Plain ACP has no tag filtering and must not receive those walks.
-        let modes = if can_list && self.supports_goose() {
-            peer_session_modes(&cx, self.supports_goose()).await
-        } else {
-            HashMap::new()
-        };
-        self.apply_sessions_with_modes(&list, &modes);
+        // non-default value, and only after a strict-subset probe proves the
+        // filter works. A failed walk leaves unclaimed rows unknown, never chat.
+        let mut capabilities = capabilities.unwrap_or_default();
+        let (modes, modes_complete, tags_supported) =
+            if can_list && capabilities.supports_goose() && !list.sessions.is_empty() {
+                let supported = probe_peer_tag_support(self, &cx, &list).await;
+                capabilities = self.server_capabilities().unwrap_or(capabilities);
+                if supported {
+                    let (modes, complete) = peer_session_modes(&cx, true, true).await;
+                    (modes, complete, true)
+                } else {
+                    (HashMap::new(), false, false)
+                }
+            } else {
+                (
+                    HashMap::new(),
+                    false,
+                    capabilities.supports_goose() && capabilities.supports_tags(),
+                )
+            };
+        self.inner.lock().server_capabilities = Some(capabilities);
+        self.apply_sessions_with_modes(&list, &modes, tags_supported, modes_complete);
 
         // Resume owed from a supervised reconnect: re-open the session that
         // was live when the link died (the peer mirror of the main
@@ -524,12 +539,34 @@ impl RoamPeer {
                         if let Ok(list) =
                             list_all_peer_sessions(&cx, &[], self.supports_goose()).await
                         {
-                            let modes = if self.supports_goose() {
-                                peer_session_modes(&cx, self.supports_goose()).await
-                            } else {
-                                HashMap::new()
-                            };
-                            self.apply_sessions_with_modes(&list, &modes);
+                            let mut capabilities = self.server_capabilities().unwrap_or_default();
+                            let (modes, modes_complete, tags_supported) =
+                                if capabilities.supports_goose() && !list.sessions.is_empty() {
+                                    let supported =
+                                        probe_peer_tag_support(self, &cx, &list).await;
+                                    capabilities = self.server_capabilities().unwrap_or(capabilities);
+                                    if supported {
+                                        let (modes, complete) =
+                                            peer_session_modes(&cx, true, true).await;
+                                        (modes, complete, true)
+                                    } else {
+                                        (HashMap::new(), false, false)
+                                    }
+                                } else {
+                                    (
+                                        HashMap::new(),
+                                        false,
+                                        capabilities.supports_goose()
+                                            && capabilities.supports_tags(),
+                                    )
+                                };
+                            self.inner.lock().server_capabilities = Some(capabilities);
+                            self.apply_sessions_with_modes(
+                                &list,
+                                &modes,
+                                tags_supported,
+                                modes_complete,
+                            );
                         }
                     }
                 }
@@ -697,11 +734,73 @@ pub(crate) async fn list_all_peer_sessions(
 /// Known gap, shared with the main wire: goose omits empty sessions from `session/list`,
 /// so a chat with no messages yet is invisible to this walk. [`PeerInner::open_session_mode`]
 /// covers the one this client just created.
+/// Probe a Roam endpoint's tag filter once, using the already fetched unfiltered
+/// list as the baseline. The probe is read-only and bounded like the main-wire
+/// probe. An empty or unchanged filtered result is not proof of support.
+pub(crate) async fn probe_peer_tag_support(
+    peer: &RoamPeer,
+    cx: &agent_client_protocol::ConnectionTo<Agent>,
+    list: &ListSessionsResponse,
+) -> bool {
+    let Some(mut capabilities) = peer.server_capabilities() else {
+        return false;
+    };
+    if !capabilities.supports_goose()
+        || !capabilities.session_list
+        || capabilities.tag_probe_attempted
+    {
+        return capabilities.supports_tags();
+    }
+    if !capabilities.claim_tag_probe() {
+        return false;
+    }
+    // Publish the claim before awaiting, so a concurrent relist sees the
+    // single-shot state and cannot start a second probe.
+    peer.inner.lock().server_capabilities = Some(capabilities.clone());
+    let all: HashSet<String> = list
+        .sessions
+        .iter()
+        .map(|info| info.session_id.to_string())
+        .collect();
+    let filter = [(
+        crate::session::MODE_TAG_KEY.to_string(),
+        crate::session::DEV_MODE.to_string(),
+    )];
+    let matched = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        list_all_peer_sessions(cx, &filter, true),
+    )
+    .await;
+    let supported = matched
+        .ok()
+        .and_then(Result::ok)
+        .is_some_and(|matched| {
+            let filtered: HashSet<String> = matched
+                .sessions
+                .iter()
+                .map(|info| info.session_id.to_string())
+                .collect();
+            crate::session::strict_tag_subset(&all, &filtered)
+        });
+    if let Some(capabilities) = peer.inner.lock().server_capabilities.as_mut() {
+        capabilities.finish_tag_probe(supported);
+    }
+    supported
+}
+
+/// Walk every known non-default mode only after tag support was proved. The
+/// boolean is false when any walk fails: callers must then leave unclaimed rows
+/// unknown rather than calling them chat.
 pub(crate) async fn peer_session_modes(
     cx: &agent_client_protocol::ConnectionTo<Agent>,
     goose: bool,
-) -> HashMap<String, String> {
+    tags_supported: bool,
+) -> (HashMap<String, String>, bool) {
     let mut modes = HashMap::new();
+    if !goose || !tags_supported {
+        return (modes, false);
+    }
+    let mut complete = true;
     for value in crate::session::MODE_VALUES
         .iter()
         .filter(|value| **value != crate::session::DEFAULT_MODE)
@@ -710,12 +809,18 @@ pub(crate) async fn peer_session_modes(
             crate::session::MODE_TAG_KEY.to_string(),
             (*value).to_string(),
         )];
-        if let Ok(list) = list_all_peer_sessions(cx, &tags, goose).await {
-            for info in list.sessions {
-                modes.insert(info.session_id.to_string(), (*value).to_string());
+        match list_all_peer_sessions(cx, &tags, goose).await {
+            Ok(list) => {
+                for info in list.sessions {
+                    modes.insert(info.session_id.to_string(), (*value).to_string());
+                }
+            }
+            Err(_) => {
+                complete = false;
+                break;
             }
         }
     }
-    modes
+    (modes, complete)
 }
 

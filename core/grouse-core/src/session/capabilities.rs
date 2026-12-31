@@ -34,12 +34,40 @@ pub(crate) struct ServerCapabilities {
     /// suggests Goose but requires a bounded probe; `Some(false)` means the
     /// endpoint is plain or the probe failed; `Some(true)` means verified.
     pub goose_support: Option<bool>,
+    /// Client-tag support is independent of Goose identity. `None` means not
+    /// yet probed or ambiguous; `Some(false)` means the filter was ignored or
+    /// failed; `Some(true)` means a filtered list proved a strict subset.
+    pub tags_supported: Option<bool>,
+    /// Bounds the read-only tag probe to once per connection.
+    pub tag_probe_attempted: bool,
 }
 
 impl ServerCapabilities {
     /// Does this endpoint support Goose `_goose/unstable/*` methods?
     pub(crate) fn supports_goose(&self) -> bool {
         self.goose_support.unwrap_or(false)
+    }
+
+    /// Only a proven strict subset enables tag-dependent behavior. Unknown and
+    /// unsupported endpoints retain the legacy, non-tag path.
+    pub(crate) fn supports_tags(&self) -> bool {
+        self.tags_supported == Some(true)
+    }
+
+    /// Claim the single read-only probe for this connection. The state is
+    /// fail-closed while the RPC is in flight: a caller that observes the
+    /// claim cannot accidentally write tags before the proof arrives.
+    pub(crate) fn claim_tag_probe(&mut self) -> bool {
+        if self.tag_probe_attempted || !self.supports_goose() || !self.session_list {
+            return false;
+        }
+        self.tag_probe_attempted = true;
+        self.tags_supported = Some(false);
+        true
+    }
+
+    pub(crate) fn finish_tag_probe(&mut self, supported: bool) {
+        self.tags_supported = Some(supported);
     }
 
     fn is_goose_name(name: &str) -> bool {
@@ -101,6 +129,8 @@ impl ServerCapabilities {
                 .as_ref()
                 .map(|info| info.version.clone()),
             goose_support,
+            tags_supported: None,
+            tag_probe_attempted: false,
         }
     }
 
@@ -281,5 +311,21 @@ mod tests {
         }));
         assert_eq!(capabilities.protocol_version, 1);
         assert!(!capabilities.load_session);
+    }
+
+    #[test]
+    fn tag_probe_is_single_shot_and_fail_closed_while_pending() {
+        let mut capabilities = ServerCapabilities {
+            goose_support: Some(true),
+            session_list: true,
+            ..ServerCapabilities::default()
+        };
+        assert!(!capabilities.supports_tags());
+        assert!(capabilities.claim_tag_probe());
+        assert!(!capabilities.supports_tags());
+        assert!(!capabilities.claim_tag_probe());
+        capabilities.finish_tag_probe(true);
+        assert!(capabilities.supports_tags());
+        assert!(!capabilities.claim_tag_probe());
     }
 }

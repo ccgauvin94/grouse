@@ -7,8 +7,10 @@ no database connection or project data is kept in process memory.
 The public tools are intentionally small and versioned.  A read returns a
 ``found`` flag rather than turning a missing row into a transport error.  An
 update is an upsert, but an optional ``expectedVersion`` makes it a compare-and-
-swap operation: version zero means "must not exist yet". Project authorization
-fails closed unless an allowlist (or the explicit single-user ``*``) is configured.
+swap operation: version zero means "must not exist yet". Omitting it deliberately
+permits last-write-wins for compatibility; callers that need concurrency control
+must supply the version they read. Project authorization fails closed unless an
+allowlist (or the explicit single-user ``*``) is configured.
 """
 
 from __future__ import annotations
@@ -127,8 +129,8 @@ class VersionConflict(ProjectError):
 
 
 def available() -> bool:
-    """Whether the server-side project feature gate is enabled."""
-    return os.environ.get("GROUSE_PROJECTS_ENABLED", "1").strip().lower() not in {
+    """Whether the server-side project feature gate is explicitly enabled."""
+    return os.environ.get("GROUSE_PROJECTS_ENABLED", "0").strip().lower() not in {
         "0", "false", "no", "off",
     }
 
@@ -197,6 +199,11 @@ def _database_path() -> Path:
     configured = os.environ.get("GROUSE_PROJECT_DB")
     if configured:
         return Path(configured).expanduser()
+    # Grouse metadata belongs in Goose's sessions database. An explicit
+    # GROUSE_PROJECT_DB remains available for isolated tests and migrations.
+    goose_db = os.environ.get("GOOSE_SESSIONS_DB")
+    if goose_db:
+        return Path(goose_db).expanduser()
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return data / "grouse-tools" / "projects.db"
 

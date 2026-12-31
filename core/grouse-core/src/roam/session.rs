@@ -571,9 +571,33 @@ impl RoamPeer {
         // The remote goose's session/new deserializer REQUIRES mcpServers
         // (a missing field is a hard protocol error, not a default) — the
         // shared builder sends it for every transport.
-        // A peer session has no grouse tags to write: the mode is a client convention and
-        // this is the peer's own goose. `features` off is the same packet.
-        let params = crate::session::session_new_params("grouse", cwd, None, None, mode, false, self.supports_goose());
+        // Goose identity is not tag proof. Write a mode only after this
+        // connection's read-only probe proved filtered tag support; otherwise
+        // create the ordinary legacy session and leave its mode unknown.
+        let tags_supported = self.supports_tags();
+        let features = self.features();
+        let params = crate::session::session_new_params(
+            "grouse",
+            cwd,
+            None,
+            None,
+            mode,
+            crate::session::SessionNewGates::new(
+                features,
+                self.supports_goose(),
+                tags_supported,
+            ),
+        );
+        let requested_mode = mode
+            .map(str::trim)
+            .filter(|value| crate::session::MODE_VALUES.contains(value));
+        let open_mode = if features && tags_supported && requested_mode.is_some() {
+            requested_mode.map(str::to_string)
+        } else if features && tags_supported && mode.is_none() {
+            Some(crate::session::DEFAULT_MODE.to_string())
+        } else {
+            Some(crate::session::UNKNOWN_MODE.to_string())
+        };
         let reply = cx
             .send_request(UntypedMessage::new("session/new", params)?)
             .block_task()
@@ -591,10 +615,10 @@ impl RoamPeer {
         {
             let mut inner = self.inner.lock();
             inner.open_session_id = Some(sid.clone());
-            // What the tag was written with. The synthetic row reads this because a
-            // chat with no messages is in neither the peer's list nor the mode walk.
-            inner.open_session_mode =
-                mode.map(str::to_string).filter(|m| !m.is_empty());
+            // What this creation actually proved. The synthetic row reads this
+            // because a chat with no messages is in neither the peer's list nor
+            // the mode walk; an unproven mode stays unknown.
+            inner.open_session_mode = open_mode;
             // A just-created chat is EMPTY: goose will not list it until its
             // first message, so it lives only in the synthetic row for now.
             inner.open_session_listed = false;
@@ -628,12 +652,26 @@ impl RoamPeer {
             if let Ok(Ok(list)) = relist {
                 // The new chat is empty, so the mode walk cannot see it yet —
                 // `open_session_mode` (set below) is what the synthetic row reads.
-                let modes = if self.supports_goose() {
-                    peer_session_modes(cx, true).await
-                } else {
-                    HashMap::new()
-                };
-                self.apply_sessions_with_modes(&list, &modes);
+                let mut capabilities = self.server_capabilities().unwrap_or_default();
+                let (modes, modes_complete, tags_supported) =
+                    if capabilities.supports_goose() && !list.sessions.is_empty() {
+                        let supported = probe_peer_tag_support(self, cx, &list).await;
+                        capabilities = self.server_capabilities().unwrap_or(capabilities);
+                        if supported {
+                            let (modes, complete) = peer_session_modes(cx, true, true).await;
+                            (modes, complete, true)
+                        } else {
+                            (HashMap::new(), false, false)
+                        }
+                    } else {
+                        (
+                            HashMap::new(),
+                            false,
+                            capabilities.supports_goose() && capabilities.supports_tags(),
+                        )
+                    };
+                self.inner.lock().server_capabilities = Some(capabilities);
+                self.apply_sessions_with_modes(&list, &modes, tags_supported, modes_complete);
             }
         }
         Ok(())
@@ -710,15 +748,19 @@ impl RoamPeer {
     /// the tests, and any caller with nothing to say about them.
     #[cfg(test)]
     pub(crate) fn apply_sessions(&self, list: &ListSessionsResponse) {
-        self.apply_sessions_with_modes(list, &HashMap::new());
+        self.apply_sessions_with_modes(list, &HashMap::new(), false, false);
     }
 
     /// [`Self::apply_sessions`] plus the per-mode walk's answer: raw session id ->
-    /// mode, for the sessions that are NOT plain chats.
+    /// mode, for the sessions that are NOT plain chats. `modes_complete` is true
+    /// only when every non-default filtered walk succeeded; otherwise unclaimed
+    /// rows remain unknown instead of being relabelled chat.
     pub(crate) fn apply_sessions_with_modes(
         &self,
         list: &ListSessionsResponse,
         modes: &HashMap<String, String>,
+        tags_supported: bool,
+        modes_complete: bool,
     ) {
         let goose = self
             .inner
@@ -737,15 +779,19 @@ impl RoamPeer {
                 let mut summary =
                     crate::session::summary_from_info_for_endpoint(Some(&self.label), s, goose)?;
                 summary.has_new = self.hub.has_new(&summary.id);
-                // The effective mode, never absent: an untagged chat IS a chat, the same
-                // rule the main connection applies, so a client does not have to
-                // re-derive the default for a peer's rows.
-                summary.mode = Some(
-                    modes
-                        .get(&id)
-                        .cloned()
-                        .unwrap_or_else(|| crate::session::DEFAULT_MODE.to_string()),
-                );
+                // A row's own tag wins. Otherwise use a filtered claim, and use
+                // the default only when the complete walk proves the complement.
+                if summary.mode.is_none() {
+                    summary.mode = Some(
+                        modes.get(&id).cloned().unwrap_or_else(|| {
+                            if tags_supported && modes_complete {
+                                crate::session::DEFAULT_MODE.to_string()
+                            } else {
+                                crate::session::UNKNOWN_MODE.to_string()
+                            }
+                        }),
+                    );
+                }
                 Some(summary)
             })
             .collect();
