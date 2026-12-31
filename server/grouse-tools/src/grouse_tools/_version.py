@@ -1,4 +1,4 @@
 """Generated from the Grouse monorepo's root VERSION by scripts/sync-version.py."""
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 CONTRACT_VERSION = 1

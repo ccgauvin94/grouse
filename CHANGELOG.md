@@ -6,6 +6,14 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-31
+
+### Fixed — memory pointer works with instruction injection off
+
+- **Core:** new tag-only project chats receive the project-memory pointer even when instruction
+  injection is disabled. Instruction text remains gated by the project-memory setting; memory
+  content itself is still read on demand through grouse-tools.
+
 ## [0.4.4] - 2026-12-31
 
 ### Fixed — project prompts point to project memory
