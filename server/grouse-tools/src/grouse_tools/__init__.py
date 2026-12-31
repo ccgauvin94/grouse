@@ -6,7 +6,8 @@ One process, one URL, one install. The catalog groups are:
   files     attachment_* (in-process)
   notify    notify, thread_note, compact_thread, tidy_sessions, … (in-process)
   ask       ask_user (MCP form elicitation, mid-tool-call; in-process)
-  projects  project_memory_*, project_instructions_* (shared SQLite store)
+  projects  project_memory_*, project_instructions_* (Goose sessions DB)
+  metadata  session_tag_set, session_tag_delete (Goose sessions DB)
   state     state_*, task_*, thread_* (proxied), plus the narrow prepared send
 
 Third-party stores and integrations remain backend implementation details. In particular,
@@ -48,6 +49,7 @@ import notify_mcp as _notify  # noqa: E402
 from . import ask_user as _ask_user  # noqa: E402
 from . import prepared_send as _prepared_send  # noqa: E402
 from . import project_memory as _project_memory  # noqa: E402
+from . import session_metadata as _session_metadata  # noqa: E402
 from ._version import CONTRACT_VERSION, VERSION  # noqa: E402
 
 STATE_URL = os.environ.get("ASSISTANT_STATE_URL", "").rstrip("/")
@@ -109,7 +111,8 @@ def discover_state_tools() -> None:
         return
     try:
         discovered = list(_state_rpc("tools/list", timeout=5.0).get("tools") or [])
-        reserved = _local_names | _project_memory.TOOL_NAMES | {_prepared_send.TOOL_NAME}
+        reserved = (_local_names | _project_memory.TOOL_NAMES
+                    | _session_metadata.TOOL_NAMES | {_prepared_send.TOOL_NAME})
         STATE_TOOLS = [tool for tool in discovered
                        if isinstance(tool, dict) and tool.get("name") not in reserved]
         log(f"state: {len(STATE_TOOLS)} tools from {STATE_URL}")
@@ -129,7 +132,7 @@ def prepared_send_available() -> bool:
 def capabilities() -> list[str]:
     found = ["identity", "attachments", "notify", "ask_user"]
     if _project_memory.available():
-        found.extend(["project_memory", "project_instructions"])
+        found.extend(["project_memory", "project_instructions", "session_metadata"])
     if STATE_TOOLS:
         found.append("state")
     if prepared_send_available():
@@ -153,6 +156,7 @@ def tool_list() -> list[dict]:
     tools = list(_local_tools)
     if _project_memory.available():
         tools.extend(_project_memory.TOOLS)
+        tools.extend(_session_metadata.TOOLS)
     tools.extend(STATE_TOOLS)
     if prepared_send_available():
         tools.append(_prepared_send.TOOL)
@@ -171,6 +175,11 @@ def call_tool(name: str, arguments: dict, ctx=None, meta: dict | None = None) ->
         if not _project_memory.available():
             return _text("project tools are disabled", error=True)
         payload = _project_memory.call_tool(name, arguments or {})
+        return _text(json.dumps(payload, sort_keys=True))
+    if name in _session_metadata.TOOL_NAMES:
+        if not _project_memory.available():
+            return _text("metadata tools are disabled", error=True)
+        payload = _session_metadata.call_tool(name, arguments or {})
         return _text(json.dumps(payload, sort_keys=True))
     if name == _prepared_send.TOOL_NAME and prepared_send_available():
         return _prepared_send.call_tool(arguments or {}, _state_rpc, _acp_factory)

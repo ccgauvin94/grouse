@@ -199,6 +199,11 @@ def _database_path() -> Path:
     configured = os.environ.get("GROUSE_PROJECT_DB")
     if configured:
         return Path(configured).expanduser()
+    # Grouse metadata belongs in Goose's sessions database. An explicit
+    # GROUSE_PROJECT_DB remains available for isolated tests and migrations.
+    goose_db = os.environ.get("GOOSE_SESSIONS_DB")
+    if goose_db:
+        return Path(goose_db).expanduser()
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
     return data / "grouse-tools" / "projects.db"
 

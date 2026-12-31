@@ -79,6 +79,9 @@ a misspelt param is silently dropped, never rejected.
 - **session/list**: `_meta.types` and `_meta.tags` as filters; per row we read `_meta.projectId`,
   `.lastMessageAt`, `.lastMessageSnippet`, `.messageCount`, `.model`, `.hasRecipe`, `.archivedAt`,
   and `_meta.tags["grouse.project"]`.
+- **Grouse metadata mutation**: grouse-tools provides `session_tag_set` and `session_tag_delete`
+  for `grouse.*` keys in Goose's `session_tags` table. Project records use `project_records` in
+  the same Goose sessions database. This is a Grouse compatibility layer, not standard ACP.
 
 Read off traffic:
 
