@@ -136,8 +136,9 @@ trusted. Read-only project grouping uses fresh filtered session-list claims even
 editor is off; `project-index.json` is only a compatibility/version hint, never authority for
 authorization or fan-out. Saving instructions fans out only to sessions whose association the
 owning server confirms; an ignored filter or an unconfirmed row refuses the write. The keyed
-prompt extra identifies the project chat and includes its display name, project ID, and
-instructions; project memory is not auto-loaded by this append. `session_tag_set` and
+prompt extra identifies the project chat and includes its display name, project ID, instructions,
+and a pointer to `grouse-tools__project_memory_read` for on-demand project-memory access. Memory
+content itself is not auto-loaded by this append. `session_tag_set` and
 `session_tag_delete` clear Goose's legacy `project_id` in the same transaction for `grouse.project`.
 `expectedVersion` is optional for compatibility: updates supply it for compare-and-swap when a
 version is known, while an omitted version deliberately permits last-write-wins rather than

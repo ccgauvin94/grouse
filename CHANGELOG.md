@@ -6,6 +6,15 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-31
+
+### Fixed — project prompts point to project memory
+
+- **Core + clients:** every Grouse project prompt now includes the project ID and explicit
+  `grouse-tools__project_memory_read` / `grouse-tools__project_memory_update` guidance, including
+  projects with empty instruction text. Existing tagged sessions were repaired with the same
+  keyed, idempotent prompt extra; memory content remains on-demand rather than auto-loaded.
+
 ## [0.4.3] - 2026-12-31
 
 ### Fixed — complete the tag-only project migration

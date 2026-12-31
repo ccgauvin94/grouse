@@ -933,9 +933,11 @@ Separate `GrouseUnstable` interface, clearly marked for retirement. Methods
   `set_project_gates(features, grouse_tools, projects)` keeps all three client switches in force.
   Instruction injection uses keyed `append`; reusing `grouse.project-instructions` replaces the
   prior value and empty text removes it. The extra contains `# Grouse project chat: <name>`, the
-  project ID, and the instruction text. The display name comes from `sources/list`, with the ID as
-  a fallback. Project memory is not auto-loaded by this append. Goose rebuilds the prompt at the
-  next reply, so no session reload is needed.
+  project ID, the instruction text when present, and a pointer to read project memories with
+  `grouse-tools__project_memory_read` using that project ID (usually key `notes`). The display name
+  comes from `sources/list`, with the ID as a fallback. Project memory itself is not auto-loaded;
+  the pointer tells the model where to find it on demand. Goose rebuilds the prompt at the next
+  reply, so no session reload is needed.
 
 Server→client requests (both stable and unstable), answered by the CORE, with
 the UI prompted only where a human decision is needed:
