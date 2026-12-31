@@ -78,16 +78,15 @@ data class SessionInfo(
      *  Archived chats stay reachable under the drawer's ARCHIVED section and
      *  can be restored via unarchive. */
     val archived: Boolean = false,
-    /** The session's MODE, `chat` or `dev` (the `grouse.mode` tag). Effective, never
-     *  blank: the core asks which sessions carry each known value, because a tag is
-     *  never returned with a row, and stamps the answer. A mode is fixed at creation —
-     *  our goose has no mutation for tags — so this is a readout, not a setting. */
-    val mode: String = "chat",
+    /** The session's MODE, `chat`, `dev`, or `unknown` when tag support or a
+     *  complete mode walk did not prove it. Unknown is never silently promoted
+     *  to an ordinary chat. A mode is fixed at creation, so this is a readout. */
+    val mode: String = "unknown",
     /** True when this row is a paint-only directory cache, not a fresh server list. */
     val cached: Boolean = false,
 ) {
-    /** A dev session: it carries the mode tag, which is what gates the dev-only UI
-     *  (plan mode today). An unknown/absent mode is a plain chat. */
+    /** A dev session: it carries the mode tag, which is what gates the dev-only UI.
+     *  Unknown and absent modes are not promoted to dev or chat here. */
     val isDev: Boolean get() = mode == "dev"
 }
 

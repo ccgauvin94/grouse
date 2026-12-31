@@ -39,11 +39,11 @@
 //! resumes the session that was open. Only an explicit [`RoamPeer::close`]
 //! (or [`Core::roam_disconnect`]) ends a peer for good.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc as std_mpsc, Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -87,7 +87,9 @@ use pins::{pins_path, verify_card_fingerprint, verify_card_pin};
 #[allow(unused_imports)]
 pub(crate) use transport::{RoamCodec, RoamTransport};
 pub(crate) use state::{active_peer, all_peer_sessions, freshness_stamp, peer_by_label, peer_for_session};
-pub(crate) use supervisor::{list_all_peer_sessions, peer_session_modes};
+pub(crate) use supervisor::{
+    list_all_peer_sessions, peer_session_modes, probe_peer_tag_support,
+};
 
 
 // ---------------------------------------------------------------------------
@@ -148,6 +150,9 @@ pub enum Outcome {
 pub(crate) struct RoamPeer {
     /// Stable peer name; the routing key and the `roam:<label>:` id prefix.
     label: String,
+    /// Master Grouse feature gate for this peer's creation-time tags. This is
+    /// mirrored from Core and never inferred from Goose identity.
+    features: AtomicBool,
     /// Fingerprinted endpoint identity used for caches and hidden hosts. A
     /// reusable label does not identify the machine behind it.
     endpoint_id: String,
@@ -223,6 +228,8 @@ struct PeerInner {
     conn: Option<agent_client_protocol::ConnectionTo<Agent>>,
     /// Capabilities negotiated with this peer, if initialize succeeded.
     server_capabilities: Option<crate::session::ServerCapabilities>,
+    /// Increments on every dial so multi-RPC proofs cannot cross attempts.
+    generation: u64,
     /// Whether this connection's initialize request carries Goose enrichment.
     /// Discovery starts with false and is enabled only after a successful probe.
     enrich_goose: bool,
@@ -270,6 +277,7 @@ impl PeerInner {
             active_run: None,
             conn: None,
             server_capabilities: None,
+            generation: 0,
             enrich_goose: false,
             enrichment_retry: false,
             enrichment_retries: 0,
@@ -301,6 +309,20 @@ impl RoamPeer {
             .unwrap_or(false)
     }
 
+    /// Whether this peer proved that session/list honors Grouse tags.
+    pub(crate) fn supports_tags(&self) -> bool {
+        self.server_capabilities()
+            .is_some_and(|caps| caps.supports_tags())
+    }
+
+    pub(crate) fn set_features(&self, enabled: bool) {
+        self.features.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(crate) fn features(&self) -> bool {
+        self.features.load(Ordering::Relaxed)
+    }
+
     /// A cwd known on this peer, used only for a new session when the caller
     /// did not supply one. Prefer the open chat, then the newest listed chat;
     /// never consult the main connection's configuration.
@@ -328,6 +350,7 @@ impl RoamPeer {
         let enrichment_retry = inner.enrichment_retry;
         inner.ever_ready = false;
         inner.server_capabilities = None;
+        inner.generation = inner.generation.wrapping_add(1);
         // Only the immediate retry after a probe keeps its initialization
         // choice and retry budget. Every independent dial starts again with
         // standard ACP discovery; otherwise a later plain endpoint could inherit
@@ -482,6 +505,10 @@ impl crate::session::ChatEndpoint for RoamPeer {
 
     fn server_capabilities(&self) -> Option<crate::session::ServerCapabilities> {
         RoamPeer::server_capabilities(self)
+    }
+
+    fn connection_generation(&self) -> u64 {
+        self.inner.lock().generation
     }
 
     fn supports_goose(&self) -> bool {
@@ -819,6 +846,7 @@ pub(crate) mod tests {
         });
         let peer = Arc::new(RoamPeer {
             label: label.to_string(),
+            features: AtomicBool::new(true),
             endpoint_id: format!("roam:{label}:test"),
             inner: Mutex::new(PeerInner::new()),
             cmd_tx,
@@ -1337,7 +1365,9 @@ pub(crate) mod tests {
         // A new dial attempt starts with no capabilities, even if the dial or
         // initialize fails before a fresh InitializeResponse can be stored.
         peer.inner.lock().server_capabilities = Some(capabilities.clone());
+        let generation = peer.inner.lock().generation;
         peer.begin_attempt();
+        assert!(peer.inner.lock().generation > generation);
         assert_eq!(peer.server_capabilities(), None);
 
         // Teardown is the other boundary: no disconnected peer may expose the
@@ -1671,6 +1701,8 @@ pub(crate) mod tests {
                 ("s2", "Dev", "2026-01-02T00:00:00Z"),
             ]),
             &modes,
+            true,
+            true,
         );
 
         let sessions = peer.inner.lock().sessions.clone();
@@ -1682,6 +1714,36 @@ pub(crate) mod tests {
         };
         assert_eq!(mode_of("s2").as_deref(), Some("dev"));
         assert_eq!(mode_of("s1").as_deref(), Some("chat"));
+    }
+
+    #[test]
+    fn unproven_or_incomplete_mode_walk_leaves_peer_rows_unknown() {
+        let listener = test_listener();
+        let (peer, _cmd_rx) =
+            offline_peer("laptop", listener, gate(Arc::new(AtomicBool::new(true))));
+        let list = list_response(&[
+            ("s1", "Plain", "2026-01-01T00:00:00Z"),
+            ("s2", "Dev", "2026-01-02T00:00:00Z"),
+        ]);
+        peer.apply_sessions_with_modes(&list, &HashMap::new(), false, false);
+        assert!(
+            peer.inner
+                .lock()
+                .sessions
+                .iter()
+                .all(|session| session.mode.as_deref() == Some("unknown")),
+            "an ignored or incomplete filter must not label every row chat or dev"
+        );
+
+        peer.apply_sessions_with_modes(&list, &HashMap::new(), true, false);
+        assert!(
+            peer.inner
+                .lock()
+                .sessions
+                .iter()
+                .all(|session| session.mode.as_deref() == Some("unknown")),
+            "a failed non-default walk leaves the complement unknown"
+        );
     }
 
     #[test]
@@ -1700,6 +1762,8 @@ pub(crate) mod tests {
                 ("s2", "Dev", "2026-01-02T00:00:00Z"),
             ]),
             &modes,
+            true,
+            true,
         );
 
         let emitted = peer.sessions();
@@ -1791,6 +1855,8 @@ pub(crate) mod tests {
         peer.apply_sessions_with_modes(
             &list_response(&[("s1", "Other", "2026-01-01T00:00:00Z")]),
             &HashMap::new(),
+            true,
+            true,
         );
 
         let sessions = peer.inner.lock().sessions.clone();

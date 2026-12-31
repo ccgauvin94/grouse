@@ -196,6 +196,14 @@ class ProjectMemory(unittest.TestCase):
         reply = grouse_tools.call_tool("project_memory_read", {"projectId": "alpha", "key": "x"})
         self.assertTrue(reply["isError"])
 
+    def test_project_tools_default_off_when_gate_is_unset(self):
+        os.environ.pop("GROUSE_PROJECTS_ENABLED")
+        self.assertFalse(project_memory.available())
+        names = {tool["name"] for tool in grouse_tools.tool_list()}
+        self.assertTrue(names.isdisjoint(project_memory.TOOL_NAMES))
+        reply = grouse_tools.call_tool("project_memory_read", {"projectId": "alpha", "key": "x"})
+        self.assertTrue(reply["isError"])
+
     def test_json_rpc_catalog_and_call(self):
         listed = grouse_tools.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         names = {tool["name"] for tool in listed["result"]["tools"]}

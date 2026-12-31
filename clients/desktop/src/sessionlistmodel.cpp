@@ -65,7 +65,7 @@ QVariant SessionListModel::data(const QModelIndex &index, int role) const
     case CountRole: return m.value("count").toInt();
     // A dev session, from the core's derived `mode` (`grouse.mode`): the server
     // never returns a tag, so the core asks which sessions match the value and
-    // stamps every row with an effective mode ("chat" when nothing matched).
+    // stamps every row with an effective mode ("unknown" when no complete proof exists).
     case DevRole: return m.value("mode").toString() == QLatin1String("dev");
     // The core keeps archived rows in the merged list and stamps the flag; dropping
     // it here is what made the sidebar's Archive a one-way door.

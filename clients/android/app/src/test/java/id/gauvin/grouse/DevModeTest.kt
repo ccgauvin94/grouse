@@ -21,9 +21,13 @@ class DevModeTest {
             model = "", mode = "dev",
         )
         assertTrue(row.isDev)
-        // The effective mode is never blank, but an older core could send nothing: that is
-        // a plain chat, not a dev one.
+        // Unknown or missing mode metadata is not proof of either chat or dev.
         assertFalse(row.copy(mode = "chat").isDev)
+        assertFalse(row.copy(mode = "unknown").isDev)
         assertFalse(row.copy(mode = "").isDev)
+        assertFalse(SessionInfo(
+            sessionId = "s2", title = "Unknown", updatedAt = "", messageCount = 0,
+            model = "",
+        ).isDev)
     }
 }

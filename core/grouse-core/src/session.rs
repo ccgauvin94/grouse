@@ -1098,7 +1098,7 @@ mod tests {
         // column still drives instruction injection, the tag is what survives its
         // retirement. Writing both at creation is the whole P0 — and a server that
         // predates tags just ignores the key.
-        let params = session_new_params("grouse-test", "/w", None, Some("media"), None, true, true);
+        let params = session_new_params("grouse-test", "/w", None, Some("media"), None, SessionNewGates::new(true, true, true));
         assert_eq!(
             params.pointer("/_meta/projectId").and_then(Value::as_str),
             Some("media")
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(PROJECT_TAG_KEY, "grouse.project");
 
         // No project, no tag: an unfiled chat must not grow an empty bag.
-        let unfiled = session_new_params("grouse-test", "/w", Some("recipe-1"), None, None, true, true);
+        let unfiled = session_new_params("grouse-test", "/w", Some("recipe-1"), None, None, SessionNewGates::new(true, true, true));
         assert!(unfiled.pointer("/_meta/tags").is_none());
         assert!(unfiled.pointer("/_meta/projectId").is_none());
     }
@@ -1125,8 +1125,7 @@ mod tests {
             None,
             Some("media"),
             None,
-            true,
-            true,
+            SessionNewGates::new(true, true, true),
         );
         assert!(params.pointer("/_meta/projectId").is_none());
         assert_eq!(
@@ -1144,14 +1143,29 @@ mod tests {
             None,
             Some("media"),
             None,
-            false,
-            true,
+            SessionNewGates::new(false, true, true),
         );
         assert_eq!(
             plain.pointer("/_meta/projectId").and_then(Value::as_str),
             Some("media")
         );
         assert!(plain.pointer("/_meta/tags").is_none());
+
+        // Unknown tag support is not permission to drop the legacy column or
+        // write a tag the server may ignore.
+        let unproven = session_new_params_tag_only(
+            "grouse-test",
+            "/w",
+            None,
+            Some("media"),
+            Some("dev"),
+            SessionNewGates::new(true, true, false),
+        );
+        assert_eq!(
+            unproven.pointer("/_meta/projectId").and_then(Value::as_str),
+            Some("media")
+        );
+        assert!(unproven.pointer("/_meta/tags").is_none());
     }
 
     #[test]
@@ -1159,13 +1173,13 @@ mod tests {
         // A mode is a client tag written ONCE, at creation: this server stores and
         // filters on tags but returns none and cannot mutate one, so creation is the
         // only moment a chat can be given a mode at all.
-        let dev = session_new_params("grouse-test", "/w", None, None, Some("dev"), true, true);
+        let dev = session_new_params("grouse-test", "/w", None, None, Some("dev"), SessionNewGates::new(true, true, true));
         assert_eq!(
             dev.pointer("/_meta/tags/grouse.mode").and_then(Value::as_str),
             Some("dev")
         );
         // A mode rides alongside a project rather than replacing its tag.
-        let both = session_new_params("grouse-test", "/w", None, Some("media"), Some("dev"), true, true);
+        let both = session_new_params("grouse-test", "/w", None, Some("media"), Some("dev"), SessionNewGates::new(true, true, true));
         assert_eq!(
             both.pointer("/_meta/tags/grouse.project").and_then(Value::as_str),
             Some("media")
@@ -1175,12 +1189,12 @@ mod tests {
             Some("dev")
         );
         // An unknown mode is dropped: a typo must not mint a tag nothing filters on.
-        let typo = session_new_params("grouse-test", "/w", None, None, Some("devel"), true, true);
+        let typo = session_new_params("grouse-test", "/w", None, None, Some("devel"), SessionNewGates::new(true, true, true));
         assert!(typo.pointer("/_meta/tags").is_none());
         assert_eq!(MODE_VALUES, &["chat", "dev"]);
         assert_eq!(DEFAULT_MODE, "chat");
         // "chat" is the default, so an explicit chat tag is legal but redundant.
-        let chat = session_new_params("grouse-test", "/w", None, None, Some("chat"), true, true);
+        let chat = session_new_params("grouse-test", "/w", None, None, Some("chat"), SessionNewGates::new(true, true, true));
         assert_eq!(
             chat.pointer("/_meta/tags/grouse.mode").and_then(Value::as_str),
             Some("chat")
@@ -1619,6 +1633,11 @@ pub(crate) trait ChatEndpoint: Send + Sync {
     /// default to `None`; real transports return their InitializeResponse view.
     fn server_capabilities(&self) -> Option<ServerCapabilities> {
         None
+    }
+    /// Connection generation used to keep multi-RPC proofs on one endpoint
+    /// attempt. Test doubles retain zero; real transports override it.
+    fn connection_generation(&self) -> u64 {
+        0
     }
     /// Does this endpoint speak the Goose `_goose/unstable/*` extension
     /// surface? Default `false`: a transport that never negotiated

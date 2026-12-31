@@ -130,7 +130,8 @@ A conflict returns an error containing the current version. Values and instructi
 limited to 64 KiB each. Project IDs and keys are validated, and every operation checks the
 server-side project gate and allowlist (empty denies all; `*` allows all).
 
-`GROUSE_PROJECTS_ENABLED=0` hides these tools and rejects direct calls.
+The project gate defaults to `0` (off); set `GROUSE_PROJECTS_ENABLED=1` to enable it. When set to
+`0`, these tools are hidden and direct calls are rejected.
 `GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project ID allowlist; empty fails closed, and
 `*` explicitly allows all projects for a single-user deployment. `GROUSE_PROJECT_DB` selects the
 shared SQLite database (the supplied HTTP Quadlet uses `/data/projects.db`). These are new

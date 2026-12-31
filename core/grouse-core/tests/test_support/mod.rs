@@ -467,6 +467,12 @@ pub(crate) struct FakeServer {
     pub(crate) plain_acp_no_load: Arc<std::sync::atomic::AtomicBool>,
     /// Simulate a Goose-identity endpoint that rejects the capability probe.
     pub(crate) goose_probe_fail: Arc<std::sync::atomic::AtomicBool>,
+    /// Honor Grouse tag filters. The default `sess-e2e` row is `dev`; an extra
+    /// untagged row provides the nonempty strict subset needed by the probe.
+    pub(crate) tag_filtering: Arc<std::sync::atomic::AtomicBool>,
+    /// Reject every filtered session/list, modelling an endpoint that does not
+    /// implement tag filtering at all.
+    pub(crate) fail_tag_filter: Arc<std::sync::atomic::AtomicBool>,
     /// Change to a plain identity starting at this initialize request (1-based).
     /// Zero disables the profile. The server also switches subsequent requests
     /// on that connection to the standard-only oracle.
@@ -579,6 +585,8 @@ impl FakeServer {
             plain_acp_no_history: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             plain_acp_no_load: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             goose_probe_fail: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            tag_filtering: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail_tag_filter: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             plain_after_initialize: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             initialize_seq: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             post_turn_touch: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -682,6 +690,22 @@ impl FakeServer {
     pub(crate) fn set_goose_probe_fail(&self, enabled: bool) {
         self.goose_probe_fail
             .store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Enable a real filtered-list oracle with one dev row and one ordinary
+    /// row. This lets a test prove tag support instead of assuming Goose identity
+    /// is sufficient.
+    #[allow(dead_code)] // used by the spine integration target
+    pub(crate) fn enable_tag_filtering(&self) {
+        self.tag_filtering
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        *self.extra_list_rows.lock() = vec![json!({
+            "sessionId": "sess-chat",
+            "title": "Ordinary chat",
+            "updatedAt": "2026-08-11T00:00:00.000Z",
+            "cwd": "/tmp",
+            "_meta": { "messageCount": 1 }
+        })];
     }
 
     #[allow(dead_code)] // used by the two_cores integration target
@@ -952,6 +976,19 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
             continue;
         }
 
+        if method == "session/list"
+            && server.fail_tag_filter.load(std::sync::atomic::Ordering::SeqCst)
+            && params.pointer("/_meta/tags").is_some()
+        {
+            let reply = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32601, "message": "tag filters are not supported"}
+            });
+            let _ = tx.send(WsMessage::Text(reply.to_string().into())).await;
+            continue;
+        }
+
         if method == "_goose/unstable/config/read-all"
             && server
                 .goose_probe_fail
@@ -1117,6 +1154,30 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                         "_meta": { "messageCount": 1, "lastMessageSnippet": "hi from the list" }
                     })];
                     rows.extend(server.extra_list_rows.lock().iter().cloned());
+                    if server
+                        .tag_filtering
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                    {
+                        if let Some(mode) = params
+                            .pointer("/_meta/tags/grouse.mode")
+                            .and_then(Value::as_str)
+                        {
+                            rows.retain(|row| {
+                                let row_mode = if row
+                                    .get("sessionId")
+                                    .and_then(Value::as_str)
+                                    == Some("sess-e2e")
+                                {
+                                    "dev"
+                                } else {
+                                    row.pointer("/_meta/tags/grouse.mode")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("chat")
+                                };
+                                row_mode == mode
+                            });
+                        }
+                    }
                     json!({ "sessions": rows })
                 }
             }

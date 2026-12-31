@@ -89,7 +89,7 @@ See [`.env.example`](.env.example). In short:
 - **Prepared send:** the state operation plus ACP secret must both be present. `GOOSE_WORKING_DIR`
   overrides the hidden session's default `/workspace`.
 - **Projects:** `GROUSE_PROJECT_DB` selects the shared SQLite database and `GROUSE_PROJECTS_ENABLED`
-  controls the server feature gate. `GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project-ID
+  controls the server feature gate (default `0`, off; set `1` to enable). `GROUSE_PROJECTS_ALLOWLIST` is a comma-separated project-ID
   allowlist: empty denies every project, while `*` explicitly allows all for a single-user
   deployment. The supplied HTTP Quadlet uses `/data/projects.db`.
 

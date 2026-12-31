@@ -1107,7 +1107,7 @@ final class CoreBridge: ObservableObject, @unchecked Sendable {
                                            model: "",
                                            hasRecipe: false,
                                            hasNew: true,
-                                           mode: "chat",
+                                           mode: "unknown",
                                            archived: false,
                                            cached: false), at: 0)
         }

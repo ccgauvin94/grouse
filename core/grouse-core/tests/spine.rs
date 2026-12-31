@@ -2064,6 +2064,121 @@ fn a_saved_chat_paints_before_any_connection_and_only_once() {
 }
 
 // ---------------------------------------------------------------------------
+// Tag capability is proved, not inferred from Goose identity
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ignored_tag_filter_leaves_modes_unknown_and_stops_after_probe() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    *server.extra_list_rows.lock() = vec![json!({
+        "sessionId": "sess-other",
+        "title": "Other",
+        "updatedAt": "2026-08-11T00:00:00.000Z",
+        "cwd": "/tmp",
+        "_meta": { "messageCount": 1 }
+    })];
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "ready");
+
+    core.list_sessions();
+    let sessions = match wait_for(&ev_rx, |ev| matches!(ev, Ev::Sessions(_)), "session list") {
+        Ev::Sessions(sessions) => sessions,
+        _ => unreachable!(),
+    };
+    assert!(!sessions.is_empty());
+    assert!(
+        sessions.iter().all(|session| session.mode.as_deref() == Some("unknown")),
+        "an ignored filter must not invent chat or dev: {sessions:?}"
+    );
+    let filtered = server
+        .frames_for("session/list")
+        .into_iter()
+        .filter(|frame| frame.pointer("/params/_meta/tags").is_some())
+        .count();
+    assert_eq!(filtered, 1, "only the bounded probe may run after an ignored filter");
+    core.disconnect();
+}
+
+#[test]
+fn tag_probe_rpc_failure_fails_closed() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server
+        .fail_tag_filter
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "ready");
+
+    core.list_sessions();
+    let sessions = match wait_for(&ev_rx, |ev| matches!(ev, Ev::Sessions(_)), "session list") {
+        Ev::Sessions(sessions) => sessions,
+        _ => unreachable!(),
+    };
+    assert!(sessions.iter().all(|session| session.mode.as_deref() == Some("unknown")));
+    core.disconnect();
+}
+
+#[test]
+fn strict_subset_proves_modes_and_the_chat_complement() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    server.enable_tag_filtering();
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "ready");
+
+    core.list_sessions();
+    let sessions = match wait_for(&ev_rx, |ev| matches!(ev, Ev::Sessions(_)), "session list") {
+        Ev::Sessions(sessions) => sessions,
+        _ => unreachable!(),
+    };
+    let mode = |id: &str| {
+        sessions
+            .iter()
+            .find(|session| session.id == id)
+            .and_then(|session| session.mode.as_deref())
+    };
+    assert_eq!(mode("sess-e2e"), Some("dev"));
+    assert_eq!(mode("sess-chat"), Some("chat"));
+    core.disconnect();
+}
+
+#[test]
+fn unproven_project_creation_preserves_legacy_project_id_without_grouse_injection() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "ready");
+    core.set_projects_enabled(true);
+
+    core.new_session_with_mode(None, Some("media".to_string()), Some("dev".to_string()));
+    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "new project chat");
+    let created = server
+        .frames_for("session/new")
+        .last()
+        .cloned()
+        .expect("project session/new");
+    assert_eq!(
+        created.pointer("/params/_meta/projectId").and_then(Value::as_str),
+        Some("media")
+    );
+    assert!(created.pointer("/params/_meta/tags").is_none());
+    assert!(
+        server.frames_for("_goose/unstable/tools/call").is_empty(),
+        "legacy projectId must use Goose's instruction path, not a duplicate Grouse injection"
+    );
+    core.disconnect();
+}
+
+// ---------------------------------------------------------------------------
 // session/list is PAGED — following the cursor is what keeps a project's chats
 // ---------------------------------------------------------------------------
 
@@ -2384,10 +2499,14 @@ fn advisor_prompts(server: &FakeServer) -> Vec<Value> {
 fn advisor_auto_review_skips_a_dev_turn_with_no_tool_calls() {
     let h = spine_harness();
     let (server, port) = h.server();
+    server.enable_tag_filtering();
     let (ev_tx, ev_rx) = h.listener();
     let core = h.core(ev_tx);
     core.connect(server_config(port));
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "Ready");
+    core.list_sessions();
+    let _ = wait_for(&ev_rx, |ev| matches!(ev, Ev::Sessions(_)), "tag-capable session list");
+    while ev_rx.try_recv().is_ok() {}
     core.set_advisor(true);
     core.new_session_with_mode(None, None, Some("dev".to_string()));
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "dev session");
@@ -2411,12 +2530,16 @@ fn advisor_auto_review_skips_a_dev_turn_with_no_tool_calls() {
 fn advisor_auto_review_skips_a_lookup_only_dev_turn() {
     let h = spine_harness();
     let (server, port) = h.server();
+    server.enable_tag_filtering();
     // The default scripted tool is `kagi_search_fetch`: a lookup, not work.
     server.tool_turn.store(true, std::sync::atomic::Ordering::SeqCst);
     let (ev_tx, ev_rx) = h.listener();
     let core = h.core(ev_tx);
     core.connect(server_config(port));
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "Ready");
+    core.list_sessions();
+    let _ = wait_for(&ev_rx, |ev| matches!(ev, Ev::Sessions(_)), "tag-capable session list");
+    while ev_rx.try_recv().is_ok() {}
     core.set_advisor(true);
     core.new_session_with_mode(None, None, Some("dev".to_string()));
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "dev session");
@@ -2455,12 +2578,16 @@ fn advisor_auto_review_skips_a_lookup_only_dev_turn() {
 fn advisor_auto_review_runs_on_a_dev_turn_with_real_tool_calls() {
     let h = spine_harness();
     let (server, port) = h.server();
+    server.enable_tag_filtering();
     server.tool_turn.store(true, std::sync::atomic::Ordering::SeqCst);
     *server.tool_title.lock() = "shell".to_string();
     let (ev_tx, ev_rx) = h.listener();
     let core = h.core(ev_tx);
     core.connect(server_config(port));
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "Ready");
+    core.list_sessions();
+    let _ = wait_for(&ev_rx, |ev| matches!(ev, Ev::Sessions(_)), "tag-capable session list");
+    while ev_rx.try_recv().is_ok() {}
     core.set_advisor(true);
     core.new_session_with_mode(None, None, Some("dev".to_string()));
     wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "dev session");

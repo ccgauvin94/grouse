@@ -106,9 +106,9 @@ pub struct ToolCache {
 
 /// A session's project association and the instruction version last applied to it.
 ///
-/// This is the interim index for chats whose association cannot be read back from
-/// Goose's session rows. New chats can instead be enumerated with the `grouse.project`
-/// tag filter; existing chats use this persistent local index.
+/// This is a compatibility cache for association and applied-version hints only.
+/// It is never authority for project authorization or instruction fan-out: the
+/// owning server must confirm the session's tag association first.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectAssignment {

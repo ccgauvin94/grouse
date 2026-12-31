@@ -309,6 +309,27 @@ impl Conn {
         }
     }
 
+    fn record_created_session_mode(
+        &self,
+        session_id: &str,
+        requested: Option<&str>,
+        tags_supported: bool,
+    ) {
+        let requested = requested.map(str::trim);
+        let effective = if !self.features() || !tags_supported {
+            crate::session::UNKNOWN_MODE
+        } else if let Some(mode) = requested.filter(|mode| crate::session::MODE_VALUES.contains(mode)) {
+            mode
+        } else if requested.is_none() {
+            crate::session::DEFAULT_MODE
+        } else {
+            crate::session::UNKNOWN_MODE
+        };
+        self.inner
+            .host
+            .session_mode(session_id, effective);
+    }
+
     pub(crate) async fn start_new_session(
         &self,
         recipe_id: Option<String>,
@@ -327,14 +348,21 @@ impl Conn {
                 .data("recipe, project, and dev-mode sessions require Goose"));
         }
         let project_id = project_id.filter(|id| !id.trim().is_empty());
+        let tags_supported = self
+            .server_capabilities()
+            .is_some_and(|caps| caps.supports_tags());
+        let tag_only = self.projects() && self.features() && tags_supported;
         let params = session_new_params(
             &self.inner.config,
             recipe_id.as_deref(),
             project_id.as_deref(),
             mode.as_deref(),
-            self.features(),
-            self.projects(),
-            self.supports_goose(),
+            tag_only,
+            crate::session::SessionNewGates::new(
+                self.features(),
+                self.supports_goose(),
+                tags_supported,
+            ),
         );
         let reply: Value = self
             .rpc_async("session/new", params)
@@ -350,7 +378,8 @@ impl Conn {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        if self.projects() && self.features() {
+        self.record_created_session_mode(&session_id, mode.as_deref(), tags_supported);
+        if tag_only {
             if let Some(project) = project_id.as_deref() {
                 self.apply_project_instructions(&session_id, project).await;
             }
@@ -389,14 +418,21 @@ impl Conn {
                 .data("recipe, project, and dev-mode sessions require Goose"));
         }
         let project_id = project_id.filter(|id| !id.trim().is_empty());
+        let tags_supported = self
+            .server_capabilities()
+            .is_some_and(|caps| caps.supports_tags());
+        let tag_only = self.projects() && self.features() && tags_supported;
         let params = session_new_params(
             &self.inner.config,
             recipe_id.as_deref(),
             project_id.as_deref(),
             mode.as_deref(),
-            self.features(),
-            self.projects(),
-            self.supports_goose(),
+            tag_only,
+            crate::session::SessionNewGates::new(
+                self.features(),
+                self.supports_goose(),
+                tags_supported,
+            ),
         );
         let reply: Value = self.rpc_async("session/new", params).await?;
         let session_id = reply
@@ -404,7 +440,8 @@ impl Conn {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        if self.projects() && self.features() {
+        self.record_created_session_mode(&session_id, mode.as_deref(), tags_supported);
+        if tag_only {
             if let Some(project) = project_id.as_deref() {
                 self.apply_project_instructions(&session_id, project).await;
             }
@@ -443,14 +480,23 @@ impl Conn {
             None,
             project_id,
             None,
-            self.features(),
             false,
-            self.supports_goose(),
+            crate::session::SessionNewGates::new(
+                self.features(),
+                self.supports_goose(),
+                false,
+            ),
         );
         // Organising tags (`grouse.role`, `grouse.item`, `grouse.area`): goose stores
         // them at creation only, so a chat that should be findable by them has to carry
         // them from its first call.
-        if self.features() && self.supports_goose() && !tags.is_empty() {
+        if self.features()
+            && self.supports_goose()
+            && self
+                .server_capabilities()
+                .is_some_and(|capabilities| capabilities.supports_tags())
+            && !tags.is_empty()
+        {
             crate::session::add_tags(&mut params, tags);
         }
         let reply: Value = self.rpc_async("session/new", params).await?;
@@ -530,19 +576,17 @@ pub(crate) fn session_new_params_with_project_mode(
     recipe_id: Option<&str>,
     project_id: Option<&str>,
     mode: Option<&str>,
-    features: bool,
     tag_only: bool,
-    goose_support: bool,
+    gates: crate::session::SessionNewGates,
 ) -> Value {
-    if tag_only && features && goose_support {
+    if tag_only && gates.features && gates.goose_support && gates.tags_supported {
         return crate::session::session_new_params_tag_only(
             &config.client_id,
             &config.cwd,
             recipe_id,
             project_id,
             mode,
-            features,
-            goose_support,
+            gates,
         );
     }
     crate::session::session_new_params(
@@ -551,8 +595,7 @@ pub(crate) fn session_new_params_with_project_mode(
         recipe_id,
         project_id,
         mode,
-        features,
-        goose_support,
+        gates,
     )
 }
 
@@ -561,18 +604,16 @@ pub(crate) fn session_new_params(
     recipe_id: Option<&str>,
     project_id: Option<&str>,
     mode: Option<&str>,
-    features: bool,
     projects_enabled: bool,
-    goose_support: bool,
+    gates: crate::session::SessionNewGates,
 ) -> Value {
     session_new_params_with_project_mode(
         config,
         recipe_id,
         project_id,
         mode,
-        features,
         projects_enabled,
-        goose_support,
+        gates,
     )
 }
 

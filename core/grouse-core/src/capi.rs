@@ -177,7 +177,7 @@ use crate::{
 /// 36: `grouse_set_projects_enabled`, `grouse_projects_enabled`, and
 /// `grouse_apply_project_instructions` — the opt-in project memory/instructions
 /// gate and its per-session apply operation. No listener slot changed.
-/// 37: `grouse_project_sessions` — enumerate the local index for save-time fan-out.
+/// 37: `grouse_project_sessions` — enumerate the latest server-derived directory for save-time fan-out.
 /// 38: `grouse_unstable_project_tool_call` — synchronous project tool calls for
 /// thin desktop clients running on the core worker.
 ///
@@ -1372,8 +1372,8 @@ pub extern "C" fn grouse_projects_enabled(h: *mut c_void) -> i32 {
     catch_unwind(AssertUnwindSafe(|| handle(h).core.projects_enabled() as i32)).unwrap_or(0)
 }
 
-/// Apply the current project instructions to one tag-only session. The local
-/// association index is required; this never starts a model turn.
+/// Apply the current project instructions to one server-confirmed tag-only session.
+/// The local association index is only a version hint; this never starts a model turn.
 #[no_mangle]
 pub extern "C" fn grouse_apply_project_instructions(
     h: *mut c_void,
@@ -1392,7 +1392,7 @@ pub extern "C" fn grouse_apply_project_instructions(
     .ok();
 }
 
-/// Session IDs in the local project index, as a JSON array of strings.
+/// Session IDs in the latest server-derived project directory, as a JSON array of strings.
 #[no_mangle]
 pub extern "C" fn grouse_project_sessions(h: *mut c_void, project_id: *const c_char) -> *mut c_char {
     let Some(project_id) = (unsafe { c_param(project_id) }).map(str::to_owned) else {

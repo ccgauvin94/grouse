@@ -120,19 +120,23 @@ not disabled by this switch.
 
 Project memory and instructions are an additional capability group, not a replacement for Goose's
 global memory. They use explicit project IDs rather than working directories. The server exposes
-`GROUSE_PROJECTS_ENABLED` as a feature gate and `GROUSE_PROJECTS_ALLOWLIST` as a server-side
-authorization boundary; an empty allowlist fails closed, while `*` explicitly opts into the
+`GROUSE_PROJECTS_ENABLED` as a feature gate (default `0`, off; set `1` to enable) and
+`GROUSE_PROJECTS_ALLOWLIST` as a server-side authorization boundary; an empty allowlist fails closed, while `*` explicitly opts into the
 single-user allow-all deployment.
 
 The native Android and desktop **Project memory and instructions** settings provide the client
-gate (default OFF) and are pushed to both Core and the unstable tool caller. When enabled, new
-project chats use tag-only association (`grouse.project` without legacy `projectId`), and a
-persistent local `project-index.json` records association and applied instruction versions for
-chats already associated by Grouse. Saving instructions fans out to the sessions in that index.
+gate (default OFF) and are pushed to both Core and the unstable tool caller. Tags are used only
+after the endpoint proves filtered tag support; unknown support preserves legacy `projectId`.
+When enabled and supported, new project chats use tag-only association (`grouse.project` without
+legacy `projectId`). A persistent local `project-index.json` is only a compatibility/version hint,
+never authority for authorization or fan-out. Saving instructions fans out only to sessions whose
+association the owning server confirms; an ignored filter or an unconfirmed row refuses the write.
 The keyed prompt extra identifies the project chat and includes its display name, project ID, and
 instructions; project memory is not auto-loaded by this append. Pre-existing legacy Goose-project
 chats stay on Goose's legacy instruction path; enabling the new setting does not implicitly clear
-or migrate their `projectId`. These tools have no legacy fallback.
+or migrate their `projectId`. These tools have no legacy fallback. `expectedVersion` is optional
+for compatibility: updates supply it for compare-and-swap when a version is known, while an
+omitted version deliberately permits last-write-wins rather than inventing a concurrency guarantee.
 
 ## 6. Installation
 

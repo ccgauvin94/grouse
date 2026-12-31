@@ -623,7 +623,7 @@ mod tests {
             initial_recipe_id: None,
             initial_project_id: None,
         };
-        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"), true, false, true);
+        let p = session_new_params(&cfg, Some("r-1"), Some("proj-9"), Some("dev"), false, crate::session::SessionNewGates::new(true, true, false));
         assert_eq!(
             p.pointer("/_meta/client").and_then(Value::as_str),
             Some("grouse-desktop")
@@ -638,7 +638,7 @@ mod tests {
         );
 
         // Absent/empty ids are omitted, never emitted as `""`.
-        let p = session_new_params(&cfg, None, Some(""), None, true, false, true);
+        let p = session_new_params(&cfg, None, Some(""), None, false, crate::session::SessionNewGates::new(true, true, false));
         assert!(p.pointer("/_meta/recipeId").is_none());
         assert!(p.pointer("/_meta/projectId").is_none());
     }
@@ -664,8 +664,7 @@ mod tests {
             Some("proj-9"),
             None,
             true,
-            true,
-            true,
+            crate::session::SessionNewGates::new(true, true, true),
         );
         assert!(tagged.pointer("/_meta/projectId").is_none());
         assert_eq!(
@@ -679,9 +678,8 @@ mod tests {
             None,
             Some("proj-9"),
             None,
-            true,
             false,
-            true,
+            crate::session::SessionNewGates::new(true, true, true),
         );
         assert_eq!(
             legacy.pointer("/_meta/projectId").and_then(Value::as_str),

@@ -112,8 +112,9 @@ internal fun SessionSummary.toInfo(): SessionInfo = SessionInfo(
     projectId = projectId,
     hasNew = hasNew,
     archived = archived,
-    // Effective mode from the core (`dev`, or `chat` when nothing claimed the row).
-    mode = mode.orEmpty().ifBlank { "chat" },
+    // Effective mode from the core. Missing/blank means unknown, not a fabricated
+    // ordinary chat when the endpoint could not prove its tag filter.
+    mode = mode.orEmpty().ifBlank { "unknown" },
     cached = cached,
 )
 

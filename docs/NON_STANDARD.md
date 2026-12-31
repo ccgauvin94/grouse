@@ -67,12 +67,14 @@ a misspelt param is silently dropped, never rejected.
   degrades to a plain tool chip.
 - **session/new**: `_meta.client` (types the session as `User`, so Desktop/CLI list it),
   `_meta.projectId` (persisted at creation), `_meta.recipeId`, `_meta.hidden`, and
-  `_meta.tags {grouse.project, grouse.mode}`. With the native project-memory setting enabled,
-  the project-chat path writes only the `grouse.project` tag and omits `projectId`, avoiding
-  Goose's legacy project-instruction injection; `project-index.json` holds the association and
-  applied-version fallback for chats already associated by Grouse. Pre-existing legacy-project
-  chats are not implicitly migrated. Internal assistant/thread sessions retain the legacy
-  `projectId` path.
+  `_meta.tags {grouse.project, grouse.mode}`. Tags are sent only after a strict-subset filter
+  probe proves support; unknown support preserves the legacy `projectId` path. With the native
+  project-memory setting enabled and tags proven, the project-chat path writes only the
+  `grouse.project` tag and omits `projectId`, avoiding Goose's legacy project-instruction
+  injection. `project-index.json` is only a compatibility/version hint, not authority for
+  association or fan-out; the owning server must confirm the tag association. Pre-existing
+  legacy-project chats are not implicitly migrated. Internal assistant/thread sessions retain
+  the legacy `projectId` path.
 - **session/load**: `_meta.replayTail`; and we read `_meta.replaySkipped` off the reply.
 - **session/list**: `_meta.types` and `_meta.tags` as filters; per row we read `_meta.projectId`,
   `.lastMessageAt`, `.lastMessageSnippet`, `.messageCount`, `.model`, `.hasRecipe`, `.archivedAt`,
