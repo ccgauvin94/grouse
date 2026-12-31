@@ -1081,7 +1081,7 @@ mod tests {
         let reply = json!({"sessions": [
             {"sessionId": "s_thread", "title": "Thread: Dentist reschedule", "cwd": "/projects/x",
              "updatedAt": "2026-10-30T21:00:00Z",
-             "_meta": {"projectId": "assistant", "lastMessageAt": "2026-10-30T21:02:00Z"}},
+             "_meta": {"tags": {"grouse.project": "assistant"}, "lastMessageAt": "2026-10-30T21:02:00Z"}},
             {"sessionId": "s_chat", "title": "Ordinary chat", "cwd": "/projects/y",
              "updatedAt": "2026-10-30T20:00:00Z", "_meta": {}}
         ]});
@@ -1093,16 +1093,9 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_carries_its_project_as_both_a_column_and_a_tag() {
-        // goose is moving project association out of the server (grouse#5): the
-        // column still drives instruction injection, the tag is what survives its
-        // retirement. Writing both at creation is the whole P0 — and a server that
-        // predates tags just ignores the key.
+    fn a_new_session_carries_its_project_only_as_a_tag() {
         let params = session_new_params("grouse-test", "/w", None, Some("media"), None, SessionNewGates::new(true, true, true));
-        assert_eq!(
-            params.pointer("/_meta/projectId").and_then(Value::as_str),
-            Some("media")
-        );
+        assert!(params.pointer("/_meta/projectId").is_none());
         assert_eq!(
             params
                 .pointer("/_meta/tags/grouse.project")
@@ -1135,8 +1128,8 @@ mod tests {
             Some("media")
         );
 
-        // Plain Goose clients keep the old behavior; the tag-only path is only
-        // for Grouse's project-memory feature.
+        // Without the Grouse feature gate there is no project association at
+        // all—never a legacy projectId fallback.
         let plain = session_new_params_tag_only(
             "grouse-test",
             "/w",
@@ -1145,14 +1138,11 @@ mod tests {
             None,
             SessionNewGates::new(false, true, true),
         );
-        assert_eq!(
-            plain.pointer("/_meta/projectId").and_then(Value::as_str),
-            Some("media")
-        );
+        assert!(plain.pointer("/_meta/projectId").is_none());
         assert!(plain.pointer("/_meta/tags").is_none());
 
-        // Unknown tag support is not permission to drop the legacy column or
-        // write a tag the server may ignore.
+        // Unknown tag support is not permission to write either association
+        // form; the caller must refuse project creation instead.
         let unproven = session_new_params_tag_only(
             "grouse-test",
             "/w",
@@ -1161,10 +1151,7 @@ mod tests {
             Some("dev"),
             SessionNewGates::new(true, true, false),
         );
-        assert_eq!(
-            unproven.pointer("/_meta/projectId").and_then(Value::as_str),
-            Some("media")
-        );
+        assert!(unproven.pointer("/_meta/projectId").is_none());
         assert!(unproven.pointer("/_meta/tags").is_none());
     }
 
@@ -1251,8 +1238,8 @@ mod tests {
         );
         assert_eq!(
             project("s_both").as_deref(),
-            Some("hacking"),
-            "the column is authoritative while it exists"
+            Some("media"),
+            "the Grouse tag is authoritative; legacy projectId is ignored"
         );
         assert!(project("s_blank").is_none(), "blank is not a project");
         assert!(project("s_other").is_none(), "an unrelated tag is not ours");

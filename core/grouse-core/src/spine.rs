@@ -107,6 +107,11 @@ pub trait RpcConn: Send + Sync {
     fn supports_goose(&self) -> bool {
         false
     }
+    /// Whether filtered Grouse tags were proven on this endpoint. Test doubles
+    /// retain the fail-closed default; real transports override it.
+    fn supports_tags(&self) -> bool {
+        false
+    }
     /// Whether the connection has completed its Ready handshake. Test doubles
     /// retain the default; real transports override it.
     fn is_ready(&self) -> bool {
@@ -300,6 +305,8 @@ struct ConnInner {
     features: AtomicBool,
     /// Opt-in project memory/instructions path, mirrored from Core.
     projects: AtomicBool,
+    /// The project catalog has been loaded, so tag-based grouping may be read.
+    project_tags: AtomicBool,
     /// Set after a successful plain-ACP load so Core can relist once and
     /// refresh the cache's freshness token from the server's current metadata.
     plain_relist: AtomicBool,
@@ -396,6 +403,7 @@ impl Conn {
                 closing: AtomicBool::new(false),
                 features: AtomicBool::new(true),
                 projects: AtomicBool::new(false),
+                project_tags: AtomicBool::new(false),
                 plain_relist: AtomicBool::new(false),
                 suppress_replay: AtomicBool::new(false),
                 merge_replay: AtomicBool::new(false),
@@ -605,11 +613,9 @@ mod tests {
         );
     }
 
-    /// grouse#5 P0: `session/new` must carry `_meta.projectId` when a project
-    /// chat is created, so stock goose persists it at creation instead of us
-    /// calling the doomed `session/project/update`.
+    /// Grouse project association never uses Goose's legacy projectId column.
     #[test]
-    fn session_new_params_stamps_project_id() {
+    fn session_new_params_never_stamps_legacy_project_id() {
         let cfg = ServerConfig {
             host: "h".into(),
             port: 1,
@@ -632,10 +638,7 @@ mod tests {
             p.pointer("/_meta/recipeId").and_then(Value::as_str),
             Some("r-1")
         );
-        assert_eq!(
-            p.pointer("/_meta/projectId").and_then(Value::as_str),
-            Some("proj-9")
-        );
+        assert!(p.pointer("/_meta/projectId").is_none());
 
         // Absent/empty ids are omitted, never emitted as `""`.
         let p = session_new_params(&cfg, None, Some(""), None, false, crate::session::SessionNewGates::new(true, true, false));
@@ -644,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn project_mode_selects_tag_only_without_changing_plain_clients() {
+    fn project_mode_is_tag_only_for_every_client() {
         let cfg = ServerConfig {
             host: "h".into(),
             port: 1,
@@ -673,7 +676,7 @@ mod tests {
                 .and_then(Value::as_str),
             Some("proj-9")
         );
-        let legacy = session_new_params_with_project_mode(
+        let untagged = session_new_params_with_project_mode(
             &cfg,
             None,
             Some("proj-9"),
@@ -681,8 +684,11 @@ mod tests {
             false,
             crate::session::SessionNewGates::new(true, true, true),
         );
+        assert!(untagged.pointer("/_meta/projectId").is_none());
         assert_eq!(
-            legacy.pointer("/_meta/projectId").and_then(Value::as_str),
+            untagged
+                .pointer("/_meta/tags/grouse.project")
+                .and_then(Value::as_str),
             Some("proj-9")
         );
     }

@@ -69,7 +69,7 @@ pub struct ServerConfig {
     pub auto_connect: bool,
     pub client_id: String,     // _meta.client, e.g. "grouse-desktop" | "grouse" | "grouse-cli"
     pub initial_recipe_id: Option<String>, // session/new recipeId for the fresh session
-    pub initial_project_id: Option<String>, // session/new _meta.projectId; stock goose persists it to the project_id column
+    pub initial_project_id: Option<String>, // requested Grouse project; emitted only as a proven grouse.project tag
 }
 ```
 
@@ -103,7 +103,7 @@ pub struct EndpointCapabilities {
 | `connect_resume(config, session_id)` | — | connect, and BIND `session_id` on the first handshake (no throwaway `session/new`): the cold start for a client that already knows which chat to show. Binding is also DISPLAYING — the cached transcript is painted and becomes the one the client sees |
 | `connect_attach(config)` | — | **New 2026-11-22.** connect and bind **nothing**: no `session/new`, no `session/load`, no display change. The reconnect for a wire whose job is the CONNECTION while a chat this wire does not own is on screen (a roam peer's) or no chat is open at all — `session/list`, projects and My Day all work with no session bound, and the first `open_session` binds. Never use a resume here: resuming binds, which repaints the client's transcript with that chat (2026-11-22: a foreground reconnect naming the last MAIN chat replaced the roam chat on screen with it) |
 | `disconnect()` | — | explicit close, no reconnect |
-| `new_session(recipe_id: Option<String>, project_id: Option<String>)` | — | `session/new` with `_meta.client` + cwd; `recipeId`/`projectId` when given. Tags are written only after the endpoint proves filtered tag support; otherwise the legacy `projectId` column is preserved and no Grouse tag is sent. With the project-memory setting OFF (the default), a proven-tag endpoint may write the project both ways; with it ON, the tag-only path is used only when supported. Grouse-owned instructions require server-confirmed tag association, while `project-index.json` is only a compatibility/version hint. Internal assistant/thread sessions retain the legacy column so their persona is not lost. The read side (`project_from_meta`) takes the column first and falls back to the tag, and blank counts as absent in both. Older rows may omit tags; mode remains `unknown` until a complete filtered walk proves the complement |
+| `new_session(recipe_id: Option<String>, project_id: Option<String>)` | — | `session/new` with `_meta.client` + cwd and `recipeId` when given. Grouse project association is emitted only as `_meta.tags["grouse.project"]` after the endpoint proves filtered tag support; project creation fails closed otherwise and never emits legacy `projectId`. The project-memory toggle controls instruction application, not read-only project grouping. Fresh filtered session-list claims drive the directory, while `project-index.json` is only a compatibility/version hint. Assistant/thread sessions use the same tag-only association and Grouse-owned persona. The read side ignores legacy `projectId`; mode remains `unknown` until a complete filtered walk proves the complement |
 | `open_session(session_id: String)` | — | `session/load` with the real cwd (core resolves it); a settled, matching cache paints authoritatively and suppresses the replay, a settled-but-stale one merges a bounded tail, an incomplete one repaints provisionally and takes a tail big enough to replace what it painted — and a session with a **turn in flight** paints NOTHING and takes a BIND-ONLY load (`_meta.replayTail: 1`), because the server cannot know the reply being streamed and a replay that replaces the store would delete it. The recent part paints first and history behind it is paged in (`load_older`, §3.5) |
 | `refresh_session(session_id: String, mode: RefreshMode)` | — | routes by id: a `roam:<label>:<raw>` id reloads on its peer (`RoamPeer::open_session_with`, `force` honoured), anything else on the main wire. `RefreshMode::Quick` lets freshness decide (a settled, current cache suppresses the replay; a settled-but-stale one merges a bounded tail; an incomplete store still replays in full); `RefreshMode::Full` is a RELOAD: it deletes that session's cache file (transcript and tool cache — invalidation, not merely ignoring the stamp, so nothing can be merged from or re-saved out of a store known to be wrong), clears the painted transcript, takes a fresh BOUNDED tail from `session/load` (the recent part is authoritative on the first round trip; the history behind it is re-fetched from the server page by page), and reports it on `on_replay_progress`. A session with a **turn in flight** is the one thing a `Full` cannot improve on (the server has no copy of the reply being streamed), so its cache and store are NOT cleared and the live store is repainted instead. **One reload per session at a time**: a `Full` arriving while that session's replay is in flight is dropped, because a second one would clear the transcript again mid-rebuild. Either way the replay is ingested silently and ends in one windowed paint (grouse#18) |
 | `list_sessions()` | — | refreshes `session/list` |
@@ -686,10 +686,9 @@ reason this path exists.
   dropped from the map at the open FAILURE — the one place a cached id is proven
   stale (grouse#19).
 - **A thread gets its own conversation, filed under the assistant project.**
-  "Discuss this thread" opens a real session created with
-  `_meta.projectId = assistant_project()`, so goose injects the project's
-  instructions (`agents/state_machine/ops_project.rs`) and the thread chat answers
-  with the assistant's persona without a client pasting anything in. The slug is
+  "Discuss this thread" opens a real session created with the proven
+  `_meta.tags["grouse.project"] = assistant_project()` association and the
+  Grouse-owned persona instructions. The slug is
   exported (`assistant_project()`, C ABI `grouse_assistant_project`) rather than
   written down in a client, because the filing and the hiding below are one rule:
   **session lists drop every session in that project** (`in_assistant_project`,

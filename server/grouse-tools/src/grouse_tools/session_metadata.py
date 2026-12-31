@@ -102,6 +102,8 @@ def _mutate(arguments: Any, delete: bool) -> dict[str, Any]:
     if key == "grouse.project" and value is not None:
         # Project IDs use the same authorization boundary as project memory.
         _project_memory._project_id(value)
+    # Grouse projects are tag-only. Never leave Goose's legacy project_id behind.
+    clears_legacy = key == "grouse.project"
 
     connection = _connect()
     try:
@@ -111,6 +113,13 @@ def _mutate(arguments: Any, delete: bool) -> dict[str, Any]:
         ).fetchone()
         if exists is None:
             raise MetadataError("session not found")
+        if clears_legacy:
+            # A project tag is the Grouse-owned association. Clear Goose's legacy
+            # column in the SAME transaction so the two sources cannot disagree
+            # or inject the old project's instructions alongside ours.
+            connection.execute(
+                "UPDATE sessions SET project_id=NULL WHERE id=?", (session_id,)
+            )
         if delete:
             connection.execute(
                 "DELETE FROM session_tags WHERE session_id=? AND key=?",
@@ -131,6 +140,12 @@ def _mutate(arguments: Any, delete: bool) -> dict[str, Any]:
                 raise MetadataError("tag deletion did not persist")
         elif stored is None or stored[0] != value:
             raise MetadataError("tag update did not persist")
+        if clears_legacy:
+            legacy = connection.execute(
+                "SELECT project_id FROM sessions WHERE id=?", (session_id,)
+            ).fetchone()
+            if legacy is None or legacy[0] is not None:
+                raise MetadataError("legacy project association did not clear")
         connection.commit()
     except Exception:
         connection.rollback()

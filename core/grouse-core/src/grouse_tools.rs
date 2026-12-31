@@ -24,6 +24,7 @@ pub(crate) enum ToolGroup {
     Notify,
     State,
     Projects,
+    Metadata,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,7 @@ impl ToolGroup {
             Self::Notify => "notify",
             Self::State => "assistantstate",
             Self::Projects => "projects",
+            Self::Metadata => "metadata",
         }
     }
 
@@ -58,7 +60,7 @@ impl ToolGroup {
                 extension: "Assistant State",
                 key: "assistantstate",
             }),
-            Self::Projects => None,
+            Self::Projects | Self::Metadata => None,
         }
     }
 }
@@ -85,6 +87,7 @@ pub(crate) fn group_for_tool(tool: &str) -> Option<ToolGroup> {
         | "project_instructions_read" | "project_instructions_update" => {
             Some(ToolGroup::Projects)
         }
+        "session_tag_set" | "session_tag_delete" => Some(ToolGroup::Metadata),
         _ if tool.starts_with("state_")
             || tool.starts_with("task_")
             || tool.starts_with("thread_") =>

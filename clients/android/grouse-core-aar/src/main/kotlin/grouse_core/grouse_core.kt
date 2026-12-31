@@ -1137,6 +1137,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_new_session_with_mode(
     ): Int
+    external fun uniffi_grouse_core_checksum_method_core_note_project_catalog(
+    ): Int
     external fun uniffi_grouse_core_checksum_method_core_open_issue(
     ): Int
     external fun uniffi_grouse_core_checksum_method_core_open_on_peer(
@@ -1290,6 +1292,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_grouse_core_checksum_method_grouseunstable_list_global_extensions(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_list_tools(
+    ): Int
+    external fun uniffi_grouse_core_checksum_method_grouseunstable_metadata_enabled(
     ): Int
     external fun uniffi_grouse_core_checksum_method_grouseunstable_project_instructions_read(
     ): Int
@@ -1580,6 +1584,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_new_session_with_mode(`ptr`: Long,`recipeId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_grouse_core_fn_method_core_note_project_catalog(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Unit
     external fun uniffi_grouse_core_fn_method_core_open_issue(`ptr`: Long,`itemId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_method_core_open_on_peer(`ptr`: Long,`label`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -1746,6 +1752,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_list_tools(`ptr`: Long,`sessionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
+    external fun uniffi_grouse_core_fn_method_grouseunstable_metadata_enabled(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
     external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_read(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     external fun uniffi_grouse_core_fn_method_grouseunstable_project_instructions_update(`ptr`: Long,`sessionId`: RustBuffer.ByValue,`projectId`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`expectedVersion`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
@@ -2075,6 +2083,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_grouse_core_checksum_method_core_new_session_with_mode() and 0xFFFF) != 34744) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_grouse_core_checksum_method_core_note_project_catalog() and 0xFFFF) != 37876) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_grouse_core_checksum_method_core_open_issue() and 0xFFFF) != 63179) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2304,6 +2315,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_list_tools() and 0xFFFF) != 33901) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_metadata_enabled() and 0xFFFF) != 42872) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_grouse_core_checksum_method_grouseunstable_project_instructions_read() and 0xFFFF) != 45084) {
@@ -3417,6 +3431,8 @@ public interface CoreInterface {
      * creation is the only moment it can be written until upstream adds a mutation.
      */
     fun `newSessionWithMode`(`recipeId`: kotlin.String?, `projectId`: kotlin.String?, `mode`: kotlin.String?)
+
+    fun `noteProjectCatalog`()
 
     /**
      * Open one board item's own chat (an ISSUE chat), creating it the first time.
@@ -4702,6 +4718,18 @@ open class Core: Disposable, AutoCloseable, CoreInterface
         FfiConverterOptionalString.lower(`recipeId`),
         FfiConverterOptionalString.lower(`projectId`),
         FfiConverterOptionalString.lower(`mode`),_status)
+}
+    }
+
+
+
+    override fun `noteProjectCatalog`()
+        =
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_core_note_project_catalog(
+        it,
+        _status)
 }
     }
 
@@ -6509,6 +6537,8 @@ public interface GrouseUnstableInterface {
      */
     fun `listTools`(`sessionId`: kotlin.String)
 
+    fun `metadataEnabled`(): kotlin.Boolean
+
     fun `projectInstructionsRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
 
     fun `projectInstructionsUpdate`(`sessionId`: kotlin.String, `projectId`: kotlin.String, `content`: kotlin.String, `expectedVersion`: kotlin.ULong?)
@@ -7211,6 +7241,19 @@ open class GrouseUnstable: Disposable, AutoCloseable, GrouseUnstableInterface
 }
     }
 
+
+
+    override fun `metadataEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_grouse_core_fn_method_grouseunstable_metadata_enabled(
+        it,
+        _status)
+}
+    }
+    )
+    }
 
 
     override fun `projectInstructionsRead`(`sessionId`: kotlin.String, `projectId`: kotlin.String)
@@ -9317,10 +9360,9 @@ data class ServerConfig (
     var `initialRecipeId`: kotlin.String?
     ,
     /**
-     * Start the fresh session filed under this project (`session/new`
-     * `_meta.projectId`), for a project chat on a cold start (mirrors
-     * `initial_recipe_id`). Stock goose persists it to the `project_id`
-     * column, so no post-creation `session/project/update` is needed.
+     * Start the fresh session under this Grouse project on a cold start.
+     * The association is emitted only as a proven `grouse.project` tag;
+     * legacy Goose `projectId` is never used.
      */
     var `initialProjectId`: kotlin.String?
 
@@ -9446,8 +9488,8 @@ data class SessionSummary (
     var `lastMessageSnippet`: kotlin.String?
     ,
     /**
-     * The session's project, from the reply's `_meta.projectId` (absent for
-     * un-filed sessions and for roam peer sessions).
+     * The session's Grouse project, learned from fresh `grouse.project`
+     * filtered-list claims (absent for unfiled sessions).
      */
     var `projectId`: kotlin.String?
     ,

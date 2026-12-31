@@ -201,6 +201,14 @@ impl Conn {
         self.inner.projects.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn set_project_tags(&self, enabled: bool) {
+        self.inner.project_tags.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(crate) fn project_tags(&self) -> bool {
+        self.inner.project_tags.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn mark_plain_relist(&self) {
         if !self.supports_goose() {
             self.inner.plain_relist.store(true, Ordering::SeqCst);

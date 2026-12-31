@@ -66,22 +66,21 @@ a misspelt param is silently dropped, never rejected.
   The last one is a hard gate: without it goose strips `_meta.goose.mcpApp` and every MCP app
   degrades to a plain tool chip.
 - **session/new**: `_meta.client` (types the session as `User`, so Desktop/CLI list it),
-  `_meta.projectId` (persisted at creation), `_meta.recipeId`, `_meta.hidden`, and
-  `_meta.tags {grouse.project, grouse.mode}`. Tags are sent only after a strict-subset filter
-  probe proves support; unknown support preserves the legacy `projectId` path. With the native
-  project-memory setting enabled and tags proven, the project-chat path writes only the
-  `grouse.project` tag and omits `projectId`, avoiding Goose's legacy project-instruction
-  injection. `project-index.json` is only a compatibility/version hint, not authority for
-  association or fan-out; the owning server must confirm the tag association. Pre-existing
-  legacy-project chats are not implicitly migrated. Internal assistant/thread sessions retain
-  the legacy `projectId` path.
+  `_meta.recipeId`, `_meta.hidden`, and `_meta.tags {grouse.project, grouse.mode}`. Grouse
+  project association is tag-only and is sent only after a strict-subset filter probe proves
+  support; unsupported project creation fails closed. Legacy `projectId` is never emitted.
+  `project-index.json` is only a compatibility/version hint, not authority for association or
+  fan-out; the owning server must confirm the tag association. Internal assistant/thread sessions
+  use the same tag-only association and Grouse-owned persona.
 - **session/load**: `_meta.replayTail`; and we read `_meta.replaySkipped` off the reply.
-- **session/list**: `_meta.types` and `_meta.tags` as filters; per row we read `_meta.projectId`,
-  `.lastMessageAt`, `.lastMessageSnippet`, `.messageCount`, `.model`, `.hasRecipe`, `.archivedAt`,
-  and `_meta.tags["grouse.project"]`.
+- **session/list**: `_meta.types` and `_meta.tags` as filters. Ordinary rows do not carry
+  `grouse.project`; project membership is learned from fresh filtered-list walks, not from a
+  legacy `projectId` column. Other per-row fields include `.lastMessageAt`,
+  `.lastMessageSnippet`, `.messageCount`, `.model`, `.hasRecipe`, and `.archivedAt`.
 - **Grouse metadata mutation**: grouse-tools provides `session_tag_set` and `session_tag_delete`
-  for `grouse.*` keys in Goose's `session_tags` table. Project records use `project_records` in
-  the same Goose sessions database. This is a Grouse compatibility layer, not standard ACP.
+  for `grouse.*` keys in Goose's `session_tags` table. For `grouse.project`, both operations also
+  clear Goose's legacy `project_id` in the same transaction. Project records use `project_records`
+  in the same Goose sessions database. This is a Grouse compatibility layer, not standard ACP.
 
 Read off traffic:
 
@@ -236,9 +235,9 @@ Threads are the most coupled idea in the product:
 - the title `Thread: <Label>`, and the map `thread_sessions` (`{label: session_id}`, schema v6);
 - the literal session title **`Assistant`** for the assistant thread — id-independent on purpose,
   because ids go stale;
-- the project slug `assistant`, written *twice* (`_meta.projectId` and
-  `_meta.tags["grouse.project"]`) because goose is retiring the column, and filtered out of every
-  list (`session/translate.rs:405`) so "not in the list" never means "deleted".
+- the project slug `assistant`, written only as `_meta.tags["grouse.project"]` and filtered out of
+  every list (`session/translate.rs:405`) so "not in the list" never means "deleted". Legacy
+  `projectId` is not used.
 
 Push is its own convention: envelope `{type, session, text}`, `type ∈ turn | task | tasks`,
 anything else degrading to `briefing` — so a typo is a silently wrong tap destination, not an

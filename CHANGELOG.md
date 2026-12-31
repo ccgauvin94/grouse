@@ -6,6 +6,26 @@ All notable changes to Grouse are recorded here. The format is based on
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-31
+
+### Fixed — complete the tag-only project migration
+
+- **Projects:** converted the remaining existing-project sessions to `grouse.project` tags and
+  unfiled deleted-project rows. No legacy `project_id` values remain.
+- **Core + Android + Roam:** removed legacy project read/write fallback, made project creation and
+  filing require proven tags, and kept fresh tag-based grouping independent of the memory-editor
+  toggle. Project catalogs now drive membership claims before session refreshes.
+
+## [0.4.2] - 2026-12-31
+
+### Fixed — Android project membership and filing use Grouse tags
+
+- **Core + Android + Roam:** derive project membership from fresh `grouse.project`-filtered
+  session lists instead of expecting tags in ordinary `session/list` rows. Tag-only chats no
+  longer appear unfiled, and instruction fan-out performs its own fresh server-side walk.
+- **grouse-tools:** project tag set/delete atomically clear Goose's legacy `project_id`; Grouse
+  project association is tag-only and has no legacy fallback.
+
 ## [0.4.1] - 2026-12-31
 
 ### Added — portable ACP and Goose-owned project metadata

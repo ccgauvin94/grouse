@@ -36,6 +36,7 @@ impl RoamPeer {
         let peer = Arc::new(Self {
             label: label.clone(),
             features: AtomicBool::new(true),
+            project_tags: AtomicBool::new(false),
             endpoint_id: cache_identity.clone(),
             inner: Mutex::new(PeerInner::new()),
             cmd_tx,
@@ -470,7 +471,14 @@ impl RoamPeer {
                 )
             };
         self.inner.lock().server_capabilities = Some(capabilities);
-        self.apply_sessions_with_modes(&list, &modes, tags_supported, modes_complete);
+        let project_claims = peer_project_claims(self, &list).await;
+        self.apply_sessions_with_modes_and_projects(
+            &list,
+            &modes,
+            tags_supported,
+            modes_complete,
+            &project_claims,
+        );
 
         // Resume owed from a supervised reconnect: re-open the session that
         // was live when the link died (the peer mirror of the main
@@ -561,11 +569,13 @@ impl RoamPeer {
                                     )
                                 };
                             self.inner.lock().server_capabilities = Some(capabilities);
-                            self.apply_sessions_with_modes(
+                            let project_claims = peer_project_claims(self, &list).await;
+                            self.apply_sessions_with_modes_and_projects(
                                 &list,
                                 &modes,
                                 tags_supported,
                                 modes_complete,
+                                &project_claims,
                             );
                         }
                     }
@@ -734,6 +744,24 @@ pub(crate) async fn list_all_peer_sessions(
 /// Known gap, shared with the main wire: goose omits empty sessions from `session/list`,
 /// so a chat with no messages yet is invisible to this walk. [`PeerInner::open_session_mode`]
 /// covers the one this client just created.
+pub(crate) async fn peer_project_claims(
+    peer: &RoamPeer,
+    list: &ListSessionsResponse,
+) -> HashMap<String, String> {
+    if !peer.project_tags() || !peer.features() || !peer.supports_tags()
+        || list.sessions.is_empty()
+    {
+        return HashMap::new();
+    }
+    let all_ids: std::collections::HashSet<String> = list
+        .sessions
+        .iter()
+        .map(|session| session.session_id.to_string())
+        .collect();
+    let claims = crate::session::project_tag_claims(peer, &all_ids).await;
+    crate::session::project_claims_by_session(&claims)
+}
+
 /// Probe a Roam endpoint's tag filter once, using the already fetched unfiltered
 /// list as the baseline. The probe is read-only and bounded like the main-wire
 /// probe. An empty or unchanged filtered result is not proof of support.

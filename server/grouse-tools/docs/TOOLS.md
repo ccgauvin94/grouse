@@ -138,8 +138,9 @@ The project gate defaults to `0` (off); set `GROUSE_PROJECTS_ENABLED=1` to enabl
 `*` explicitly allows all projects for a single-user deployment. Project records and session tags
 default to `GOOSE_SESSIONS_DB`; `GROUSE_PROJECT_DB` is an explicit override for isolated tests and
 migrations. Metadata keys must use the `grouse.` namespace, values are limited to 1024 bytes, and
-mutations use a transaction with read-back verification. These are new capabilities with no
-legacy alternate.
+mutations use a transaction with read-back verification. For `grouse.project`, set and delete also
+clear Goose's legacy `project_id` atomically; legacy project association is not supported. These
+are new capabilities with no legacy alternate.
 
 ## Namespace and legacy migration
 

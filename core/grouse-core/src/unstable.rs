@@ -207,12 +207,48 @@ impl GrouseUnstable {
 
     pub fn session_project(&self, session_id: String, project_id: Option<String>) {
         let Some(conn) = self.route(&session_id) else { return };
-        self.call(
-            &*conn,
-            "_goose/unstable/session/project/update",
-            json!({"sessionId": session_id, "projectId": project_id}),
-        );
+        if !conn.supports_tags() || !self.metadata_enabled() {
+            self.listener.on_error(
+                "_goose/unstable/session/project/update".to_string(),
+                "project association requires proven Grouse tags and grouse-tools".to_string(),
+            );
+            return;
+        }
+        let label = self.project_owner_label(&session_id);
+        let raw_session_id = if label.is_empty() {
+            session_id.clone()
+        } else {
+            let prefix = format!("roam:{label}:");
+            session_id
+                .strip_prefix(&prefix)
+                .unwrap_or(&session_id)
+                .to_string()
+        };
+        let (tool, arguments) = match project_id {
+            Some(project) => (
+                "session_tag_set",
+                json!({"sessionId": raw_session_id, "key": "grouse.project", "value": project}),
+            ),
+            None => (
+                "session_tag_delete",
+                json!({"sessionId": raw_session_id, "key": "grouse.project"}),
+            ),
+        };
+        match self.metadata_tool_call_inner(session_id, tool.to_string(), arguments) {
+            Ok((_, false)) => {}
+            Ok((text, true)) => self.listener.on_error(
+                "_goose/unstable/session/project/update".to_string(),
+                text,
+            ),
+            Err(text) => self.listener.on_error(
+                "_goose/unstable/session/project/update".to_string(),
+                text,
+            ),
+        }
         self.relist_projects(&*conn);
+        if let Some(core) = self.owner_core() {
+            core.list_sessions();
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -237,6 +273,17 @@ impl GrouseUnstable {
 
     pub fn projects_enabled(&self) -> bool {
         self.projects_enabled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn metadata_enabled(&self) -> bool {
+        if let Some(core) = self.owner_core() {
+            core.features() && core.grouse_tools_enabled()
+        } else {
+            // Standalone shims and tests use the project gate as their metadata
+            // gate; real clients use the master Grouse/tools switches instead,
+            // so project organization does not depend on the memory editor toggle.
+            self.projects_enabled()
+        }
     }
 
     pub fn project_memory_read(&self, session_id: String, project_id: String, key: String) {
@@ -475,6 +522,9 @@ impl GrouseUnstable {
         {
             let mut sources = result.get("sources").cloned().unwrap_or(Value::Null);
             if source_type == "project" {
+                if let Some(core) = self.owner_core() {
+                    core.note_project_catalog();
+                }
                 // The assistant's own project is not one of the user's groups: its
                 // sessions are hidden from every chat list (session.rs), so surfacing
                 // the project would paint an empty group with no way into it.
@@ -1094,24 +1144,25 @@ impl GrouseUnstable {
         Ok(wire)
     }
 
-    fn project_tool_call_inner(
+    fn tool_call_inner(
         &self,
         session_id: String,
         tool: String,
         arguments: Value,
+        group: crate::grouse_tools::ToolGroup,
     ) -> Result<(String, bool), String> {
-        if !self.projects_enabled() {
+        let allowed = match group {
+            crate::grouse_tools::ToolGroup::Projects => self.projects_enabled(),
+            crate::grouse_tools::ToolGroup::Metadata => self.metadata_enabled(),
+            _ => true,
+        };
+        if !allowed {
             return Err("project tools are disabled".to_string());
         }
         let conn = self.route(&session_id).ok_or_else(|| "not connected".to_string())?;
         let label = self.project_owner_label(&session_id);
         let wire = self.project_wire(&*conn, &label)?;
-        let params = crate::grouse_tools::params(
-            &wire,
-            crate::grouse_tools::ToolGroup::Projects,
-            &tool,
-            arguments,
-        );
+        let params = crate::grouse_tools::params(&wire, group, &tool, arguments);
         match self.rpc_ready(&*conn, "_goose/unstable/tools/call", params) {
             Ok(reply) => {
                 let (text, is_error, _) = parse_tool_call_reply(&reply);
@@ -1125,6 +1176,34 @@ impl GrouseUnstable {
                 Err(error.to_string())
             }
         }
+    }
+
+    fn project_tool_call_inner(
+        &self,
+        session_id: String,
+        tool: String,
+        arguments: Value,
+    ) -> Result<(String, bool), String> {
+        self.tool_call_inner(
+            session_id,
+            tool,
+            arguments,
+            crate::grouse_tools::ToolGroup::Projects,
+        )
+    }
+
+    fn metadata_tool_call_inner(
+        &self,
+        session_id: String,
+        tool: String,
+        arguments: Value,
+    ) -> Result<(String, bool), String> {
+        self.tool_call_inner(
+            session_id,
+            tool,
+            arguments,
+            crate::grouse_tools::ToolGroup::Metadata,
+        )
     }
 
     fn project_tool_call(&self, session_id: String, tool: String, arguments: Value) {
@@ -1560,6 +1639,9 @@ impl GrouseUnstable {
 
     fn relist_projects(&self, conn: &dyn RpcConn) {
         if let Some(result) = self.call(conn, "_goose/unstable/sources/list", json!({"type": "project"})) {
+            if let Some(core) = self.owner_core() {
+                core.note_project_catalog();
+            }
             let projects = result.get("sources").cloned().unwrap_or(Value::Null);
             self.listener.on_projects(projects.to_string());
         }
@@ -1730,6 +1812,7 @@ mod tests {
         script: Mutex<Vec<Result<Value, spine::AcpError>>>,
         session: Mutex<Option<String>>,
         ready: Mutex<bool>,
+        tags: AtomicBool,
         working_dir_updates: Mutex<Vec<(String, String)>>,
     }
 
@@ -1740,6 +1823,7 @@ mod tests {
                 script: Mutex::new(Vec::new()),
                 session: Mutex::new(None),
                 ready: Mutex::new(true),
+                tags: AtomicBool::new(false),
                 working_dir_updates: Mutex::new(Vec::new()),
             })
         }
@@ -1756,6 +1840,10 @@ mod tests {
             *self.ready.lock() = ready;
         }
 
+        fn set_tags(&self, supported: bool) {
+            self.tags.store(supported, std::sync::atomic::Ordering::Relaxed);
+        }
+
         fn calls(&self) -> Vec<(String, Value)> {
             self.calls.lock().clone()
         }
@@ -1764,6 +1852,10 @@ mod tests {
     impl RpcConn for StubConn {
         fn supports_goose(&self) -> bool {
             true
+        }
+
+        fn supports_tags(&self) -> bool {
+            self.tags.load(std::sync::atomic::Ordering::Relaxed)
         }
 
         fn is_ready(&self) -> bool {
@@ -2709,25 +2801,55 @@ mod tests {
     }
 
     #[test]
-    fn session_project_update_relists_projects_and_unfiles_with_null() {
+    fn session_project_refuses_unproven_tags_without_legacy_fallback() {
         let _guard = TEST_LOCK.lock();
         let stub = StubConn::new();
-        stub.script(vec![
-            Ok(Value::Null), // project/update reply
-            Ok(json!({"sources": []})),
-        ]);
-        let (g, _rec) = harness(stub.clone());
+        let (g, rec) = harness(stub.clone());
 
         g.session_project("s1".to_string(), None);
 
-        // Empty project id must travel as an explicit JSON null, never an omitted key.
-        assert_calls(
-            &stub,
-            &[
-                ("_goose/unstable/session/project/update", json!({"sessionId": "s1", "projectId": null})),
-                ("_goose/unstable/sources/list", json!({"type": "project"})),
-            ],
+        assert!(stub.calls().is_empty(), "no legacy project mutation is allowed");
+        assert!(matches!(
+            rec.events().last(),
+            Some(Ev::Error(method, message))
+                if method == "_goose/unstable/session/project/update"
+                    && message.contains("proven Grouse tags")
+        ));
+    }
+
+    #[test]
+    fn session_project_uses_grouse_tools_tags_when_supported() {
+        let _guard = TEST_LOCK.lock();
+        let stub = StubConn::new();
+        stub.set_tags(true);
+        stub.script(vec![
+            Ok(json!({"sessionId": "hidden"})),
+            Ok(Value::Null),
+            Ok(json!({"content": [{"type": "text", "text": "{}"}]})),
+            Ok(json!({"sources": []})),
+        ]);
+        let (g, _rec) = harness(stub.clone());
+        g.set_projects_enabled(true);
+
+        g.session_project("s1".to_string(), Some("alpha".to_string()));
+
+        let calls = stub.calls();
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        assert_eq!(calls[0].0, "session/new");
+        assert_eq!(calls[1].0, "session/set_mode");
+        assert_eq!(calls[2].0, "_goose/unstable/tools/call");
+        let params = &calls[2].1;
+        assert_eq!(params["sessionId"], "hidden");
+        assert_eq!(params["extensionName"], "grouse-tools");
+        assert_eq!(params["name"], "grouse-tools__session_tag_set");
+        assert_eq!(
+            params["arguments"],
+            json!({"sessionId": "s1", "key": "grouse.project", "value": "alpha"})
         );
+        assert_eq!(calls[3].0, "_goose/unstable/sources/list");
+        assert!(!calls.iter().any(|(method, _)| {
+            method == "_goose/unstable/session/project/update"
+        }));
     }
 
     #[test]
