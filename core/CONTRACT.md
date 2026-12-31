@@ -109,7 +109,7 @@ pub struct EndpointCapabilities {
 | `list_sessions()` | — | refreshes `session/list` |
 | `send_prompt(prompt: Prompt, expect: Option<SendExpect>)` | — | text/image/resource blocks; ONE path for both transports. Routes by `expect.session_id` (fallback: the displayed id) through `Core::owner_for`; an id the core has never opened is rejected instead of mis-routed. Queues per SESSION when that chat's owner is not ready or already has a turn in flight — a turn in another chat never blocks this one (turns are concurrent per session). Echoes the prompt once (`TranscriptStore::echo_prompt`) and finalizes in `Core::on_turn_ended` (run end, cache save with the incomplete-stamp rule, stamp re-baseline, per-session queue flush) |
 | `cancel()` | — | `session/cancel` (notification) |
-| `set_config_option(config_id: String, value: String)` | — | provider/model/mode/thinking_effort |
+| `set_config_option(config_id: String, value: String)` | — | any session config option reported by the server. Select values remain strings; an option whose ACP `kind` is `boolean` is written as `type: "boolean"` with a JSON boolean `value` (`"true"`/`"false"` at this FFI boundary), and invalid boolean text is rejected with an advisory |
 | `rename_session(session_id, title)` / `archive_session` / `unarchive_session` / `delete_session` | — | re-list after |
 | `roam_connect(card, label)` | — | parallel peer (see §6) |
 | `roam_disconnect(label)` | | |
@@ -343,9 +343,13 @@ a cached chat paints within milliseconds, so a spinner on every tap is a flash.
   capabilities for the session's owning endpoint (empty id selects the main wire);
   C ABI `grouse_capabilities(session_id)`, ABI 39. Clients use it to hide or disable
   Goose-only and unsupported history controls without affecting basic ACP chat
-- `config(): Vec<ConfigOption>` — carries id, value, name, and the choices
-  list for dropdowns (empty on the config_option_update path; the schema
-  has no choices there).
+- `config(): Vec<ConfigOption>` — carries id, value, name, `kind`, and the
+  choices list for dropdowns (empty on the config_option_update path; the schema
+  has no choices there). `kind` is `select`, `boolean`, or `unknown`; an empty
+  choice list never implies boolean. The additive JSON `kind` field remains ABI
+  41: no symbol or listener signature changed, and clients default a missing
+  field to `unknown`. Per-session replies update only their owning chat's cached
+  options and repaint the picker only while that chat is displayed.
 - `load_older(count: u32)` — an **intent**: extend the window backward by
   `count` items. The store is served first; at its origin the core fetches ONE
   page of history from the server (`_meta.replaySkipped`, §3.5) and then serves

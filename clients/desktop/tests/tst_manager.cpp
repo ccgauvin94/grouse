@@ -49,6 +49,7 @@ private slots:
     void openFailureIsVisibleInStatus();
     void configuredProviderFilter();
     void configuredProvidersParse();
+    void configOptionKindsAreMapped();
     void roamTitleComesFromThePeerList();
     void localSessionsKeepTheirProjectsAfterARoamChat();
     void providerChoicesDisambiguateDuplicateLabels();
@@ -1203,6 +1204,23 @@ void TstManager::gooseConfigInvokablesMaskSecretsWithoutCore()
     const QVariantList after = mgr.gooseConfigRows();
     QCOMPARE(after.size(), 1);
     QVERIFY(after.at(0).toMap().value(QStringLiteral("secret")).toBool());
+}
+
+void TstManager::configOptionKindsAreMapped()
+{
+    Manager mgr;
+    mgr.coreOnConfig(QStringLiteral(
+        R"json([{"id":"provider","name":"Provider","value":"openai","kind":"select","choices":[{"value":"openai","name":"OpenAI"}]},{"id":"web_search","name":"Web search","value":"true","kind":"boolean","choices":[]},{"id":"legacy","name":"Legacy","value":"x","kind":"unknown","choices":[]},{"id":"old","name":"Old","value":"y","choices":[]}])json"));
+
+    const QVariantList rows = mgr.config().toList();
+    QCOMPARE(rows.size(), 4);
+    QCOMPARE(rows.at(0).toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("select"));
+    QCOMPARE(rows.at(1).toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("boolean"));
+    QCOMPARE(rows.at(1).toMap().value(QStringLiteral("currentValue")).toString(), QStringLiteral("true"));
+    QCOMPARE(rows.at(2).toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("unknown"));
+    // A core without kind is unknown, never a boolean inferred from choices.
+    QCOMPARE(rows.at(3).toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("unknown"));
+    QCOMPARE(rows.at(0).toMap().value(QStringLiteral("choices")).toList().size(), 1);
 }
 
 /** A live-models reply only applies to the provider still on screen, and switching

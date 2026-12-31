@@ -232,6 +232,7 @@ record_surface!(
     id,
     value,
     name,
+    kind,
     choices,
 );
 
@@ -545,7 +546,7 @@ mod tests {
             (WINDOW_FIELDS, 4),
             (OWNER_FIELDS, 2),
             (CAPABILITIES_FIELDS, 7),
-            (CONFIG_FIELDS, 4),
+            (CONFIG_FIELDS, 5),
             (CHOICE_FIELDS, 2),
             (ELICITATION_FIELDS, 4),
             (PERMISSION_FIELDS, 6),

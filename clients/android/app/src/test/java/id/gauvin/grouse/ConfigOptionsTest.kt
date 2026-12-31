@@ -3,7 +3,10 @@
 package id.gauvin.grouse
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.grouse_core.ConfigOption as CoreConfigOption
 
 class ConfigOptionsTest {
 
@@ -11,30 +14,63 @@ class ConfigOptionsTest {
         id: String,
         value: String,
         choices: List<Choice> = listOf(Choice("a", "A"), Choice("b", "B")),
-    ) = ConfigOption(id, id.replaceFirstChar { it.uppercase() }, value, choices)
+        kind: String = "unknown",
+    ) = ConfigOption(id, id.replaceFirstChar { it.uppercase() }, value, choices, kind)
 
     @Test
-    fun `an authoritative empty response clears the previous picker state`() {
-        val previous = listOf(option("provider", "openai"), option("model", "gpt-4o"))
-        assertEquals(emptyList<ConfigOption>(), configOptionsAfterResponse(previous, emptyList()))
-    }
-
-    @Test
-    fun `a partial non-empty response merges without dropping siblings`() {
-        val previous = listOf(option("provider", "openai"), option("model", "gpt-4o"), option("mode", "auto"))
-        val updated = configOptionsAfterResponse(
-            previous,
-            listOf(option("model", "gpt-4o-mini", choices = emptyList())),
+    fun `core boolean mapping retains kind value and name`() {
+        val coreOption = CoreConfigOption(
+            id = "verbose",
+            value = "true",
+            name = "Verbose",
+            kind = "boolean",
+            choices = emptyList(),
         )
-        assertEquals(listOf("openai", "gpt-4o-mini", "auto"), updated.map { it.currentValue })
-        assertEquals(previous[1].choices, updated[1].choices)
+        val mapped = coreOption.toApp()
+        assertEquals("verbose", mapped.id)
+        assertEquals("Verbose", mapped.name)
+        assertEquals("true", mapped.currentValue)
+        assertEquals("boolean", mapped.kind)
+        assertTrue(mapped.booleanValue())
     }
 
     @Test
-    fun `a new option is added without replacing existing choices`() {
-        val previous = listOf(option("provider", "openai"))
-        val updated = configOptionsAfterResponse(previous, listOf(option("model", "gpt-4o")))
-        assertEquals(listOf("provider", "model"), updated.map { it.id })
-        assertEquals(previous[0].choices, updated[0].choices)
+    fun `core snapshots replace the previous chat options`() {
+        var visible = listOf(
+            option("provider", "openai", kind = "select"),
+            option("verbose", "false", choices = emptyList(), kind = "boolean"),
+        )
+        val snapshot = coreConfigSnapshot(
+            listOf(
+                CoreConfigOption(
+                    id = "model",
+                    value = "m-b",
+                    name = "Model",
+                    kind = "select",
+                    choices = emptyList(),
+                ),
+            ),
+        )
+        visible = snapshot
+        assertEquals(listOf("model"), visible.map { it.id })
+        assertEquals("select", visible.single().kind)
+        assertTrue(coreConfigSnapshot(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `boolean values are read as strings without inventing choices`() {
+        assertTrue(option("verbose", "true", choices = emptyList(), kind = "boolean").booleanValue())
+        assertFalse(option("verbose", "false", choices = emptyList(), kind = "boolean").booleanValue())
+        assertFalse(option("verbose", "", choices = emptyList(), kind = "boolean").booleanValue())
+    }
+
+    @Test
+    fun `only established global select options are eligible for default persistence`() {
+        assertTrue(shouldPersistConfigOption("provider", "select"))
+        assertTrue(shouldPersistConfigOption("thinking_effort", "unknown"))
+        assertFalse(shouldPersistConfigOption("verbose", "boolean"))
+        assertFalse(shouldPersistConfigOption("provider", "boolean"))
+        assertFalse(shouldPersistConfigOption("verbose", "unknown"))
+        assertFalse(shouldPersistConfigOption("provider", "future-kind"))
     }
 }

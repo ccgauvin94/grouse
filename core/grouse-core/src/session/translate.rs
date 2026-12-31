@@ -440,63 +440,129 @@ pub(crate) fn config_option_value(
     }
 }
 
+pub(crate) fn config_option_kind(
+    option: &agent_client_protocol::schema::v1::SessionConfigOption,
+) -> String {
+    use agent_client_protocol::schema::v1::SessionConfigKind;
+    match &option.kind {
+        SessionConfigKind::Select(_) => "select".to_string(),
+        SessionConfigKind::Boolean(_) => "boolean".to_string(),
+        _ => "unknown".to_string(),
+    }
+}
+
+/// Translate the SDK's typed option without discarding its kind or choices.
+pub(crate) fn config_option_from_typed(
+    option: &agent_client_protocol::schema::v1::SessionConfigOption,
+) -> ConfigOption {
+    use agent_client_protocol::schema::v1::{SessionConfigKind, SessionConfigSelectOptions};
+    let choices = match &option.kind {
+        SessionConfigKind::Select(select) => match &select.options {
+            SessionConfigSelectOptions::Ungrouped(options) => options
+                .iter()
+                .map(|choice| ConfigChoice {
+                    value: choice.value.to_string(),
+                    name: choice.name.clone(),
+                })
+                .collect(),
+            SessionConfigSelectOptions::Grouped(groups) => groups
+                .iter()
+                .flat_map(|group| group.options.iter())
+                .map(|choice| ConfigChoice {
+                    value: choice.value.to_string(),
+                    name: choice.name.clone(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    ConfigOption {
+        id: option.id.to_string(),
+        value: config_option_value(option),
+        name: option.name.clone(),
+        kind: config_option_kind(option),
+        choices,
+    }
+}
+
 fn compact_json(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
-/// Parse a reply's `configOptions`. Selectable values arrive under `options`
-/// (never `choices`); preserving them across partial updates is the caller's
-/// merge job.
-pub(crate) fn parse_config_options_present(result: &Value) -> Option<Vec<ConfigOption>> {
-    result
-        .get("configOptions")
+fn scalar_string(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Parse one raw ACP option. Legacy goose replies omit `type` and put select
+/// choices in `options`; typed ACP replies include the `type` discriminator.
+fn parse_config_option(option: &Value) -> Option<ConfigOption> {
+    let obj = option.as_object()?;
+    let id = obj.get("id")?.as_str()?.to_string();
+    let current = obj.get("currentValue");
+    let value = scalar_string(current);
+    let kind = match obj.get("type").and_then(Value::as_str) {
+        Some("boolean") => "boolean",
+        Some("select") => "select",
+        Some(_) => "unknown",
+        None if obj.contains_key("options") || obj.contains_key("choices") => "select",
+        // A JSON boolean is explicit value evidence, unlike an empty choices
+        // array, which says nothing about the option's kind.
+        None if matches!(current, Some(Value::Bool(_))) => "boolean",
+        None => "unknown",
+    };
+    let name = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let choices = obj
+        .get("options")
+        .or_else(|| obj.get("choices"))
         .and_then(Value::as_array)
-        .map(|options| {
-            options
+        .map(|choices| {
+            choices
                 .iter()
-                .filter_map(|option| {
-                    let obj = option.as_object()?;
-                    let id = obj.get("id")?.as_str()?.to_string();
-                    let value = match obj.get("currentValue") {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(Value::Bool(b)) => b.to_string(),
-                        Some(Value::Number(n)) => n.to_string(),
-                        _ => String::new(),
-                    };
-                    let name = obj
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let choices = obj
-                        .get("options")
-                        .and_then(Value::as_array)
-                        .map(|choices| {
-                            choices
-                                .iter()
-                                .filter_map(|c| {
-                                    let c = c.as_object()?;
-                                    Some(ConfigChoice {
-                                        value: c.get("value")?.as_str()?.to_string(),
-                                        name: c
-                                            .get("name")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("")
-                                            .to_string(),
-                                    })
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    Some(ConfigOption {
-                        id,
-                        value,
-                        name,
-                        choices,
+                .filter_map(|choice| {
+                    let choice = choice.as_object()?;
+                    let value = choice.get("value")?;
+                    if !matches!(value, Value::String(_) | Value::Bool(_) | Value::Number(_)) {
+                        return None;
+                    }
+                    Some(ConfigChoice {
+                        value: scalar_string(Some(value)),
+                        name: choice
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                     })
                 })
                 .collect()
         })
+        .unwrap_or_default();
+    Some(ConfigOption {
+        id,
+        value,
+        name,
+        kind: kind.to_string(),
+        choices,
+    })
+}
+
+/// Parse a reply's `configOptions`. Selectable values arrive under `options`
+/// (never `choices` in the current goose reply); preserving them across partial
+/// updates is the caller's merge job.
+pub(crate) fn parse_config_options_present(result: &Value) -> Option<Vec<ConfigOption>> {
+    result
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .map(|options| options.iter().filter_map(parse_config_option).collect())
 }
 
 pub(crate) fn parse_config_options(result: &Value) -> Vec<ConfigOption> {
@@ -744,6 +810,31 @@ pub(crate) fn permission_response(outcome: PermissionOutcome) -> RequestPermissi
 mod tests {
     use super::*;
     use agent_client_protocol::schema::v1::ToolCallId;
+
+    #[test]
+    fn config_options_preserve_raw_and_typed_kinds() {
+        let raw = parse_config_options(&json!({"configOptions": [
+            {"id": "verbose", "name": "Verbose", "type": "boolean", "currentValue": false},
+            {"id": "model", "name": "Model", "currentValue": "m-a",
+             "options": [{"value": "m-a", "name": "A"}]},
+            {"id": "mystery", "name": "Mystery", "currentValue": "x"}
+        ]}));
+        assert_eq!(raw[0].kind, "boolean");
+        assert_eq!(raw[0].value, "false");
+        assert_eq!(raw[1].kind, "select");
+        assert_eq!(raw[1].choices.len(), 1);
+        assert_eq!(
+            raw[2].kind, "unknown",
+            "an empty/missing choice list is not boolean evidence"
+        );
+
+        let typed = agent_client_protocol::schema::v1::SessionConfigOption::boolean(
+            "verbose", "Verbose", true,
+        );
+        let translated = config_option_from_typed(&typed);
+        assert_eq!(translated.kind, "boolean");
+        assert_eq!(translated.value, "true");
+    }
 
     fn call(raw_input: Value) -> ToolCall {
         ToolCall::new(ToolCallId::new("t1"), "Delegating").raw_input(raw_input)

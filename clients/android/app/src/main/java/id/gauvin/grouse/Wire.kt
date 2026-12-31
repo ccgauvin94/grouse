@@ -85,8 +85,17 @@ internal fun encodeAppTemplates(templates: Map<String, String>, cap: Int = 32): 
             .forEach { (k, v) -> put(k, JsonPrimitive(v)) }
     }.toString()
 
-/** The four selectable config ids the app drives via `setConfigOption`. */
+/** The global selectable config ids the app drives via `setConfigOption` and restores.
+ *  Session-specific options, including booleans, are deliberately not global defaults. */
 internal val CONFIG_IDS = listOf("provider", "model", "mode", "thinking_effort")
+
+/** Whether a config value may be stored as one of the app's global defaults. */
+internal fun shouldPersistConfigOption(id: String, kind: String): Boolean =
+    id in CONFIG_IDS && (kind == "select" || kind == "unknown")
+
+/** Boolean options use ACP's string boolean value, never an empty choice list. */
+internal fun ConfigOption.isBoolean(): Boolean = kind == "boolean"
+internal fun ConfigOption.booleanValue(): Boolean = currentValue.equals("true", ignoreCase = true)
 
 // ---------------------------------------------------------------------------
 // Record translation (core -> app DTO)
@@ -132,31 +141,13 @@ internal fun CoreConfigOption.toApp(): ConfigOption = ConfigOption(
     name = name,
     currentValue = value,
     choices = choices.map { Choice(it.value, it.name) },
+    kind = kind,
 )
 
-/** Apply one config response without losing options omitted by a partial update.
- *  An empty response is authoritative and clears the previous session's state. */
-internal fun configOptionsAfterResponse(
-    existing: List<ConfigOption>,
-    response: List<ConfigOption>,
-): List<ConfigOption> {
-    if (response.isEmpty()) return emptyList()
-    val merged = existing.toMutableList()
-    response.forEach { update ->
-        val index = merged.indexOfFirst { it.id == update.id }
-        if (index < 0) {
-            merged.add(update)
-        } else {
-            val current = merged[index]
-            merged[index] = current.copy(
-                name = update.name.ifEmpty { current.name },
-                currentValue = update.currentValue,
-                choices = update.choices.ifEmpty { current.choices },
-            )
-        }
-    }
-    return merged
-}
+/** The core emits a complete snapshot for the displayed session. Replace the
+ *  visible list rather than merging it with the previously displayed chat. */
+internal fun coreConfigSnapshot(options: List<CoreConfigOption>): List<ConfigOption> =
+    options.map { it.toApp() }
 
 internal fun ProjectSummary.toInfo(): ProjectInfo = ProjectInfo(
     id = path.substringAfterLast('/').removeSuffix(".md").ifEmpty { name },

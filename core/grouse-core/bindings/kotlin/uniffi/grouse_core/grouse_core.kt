@@ -8277,7 +8277,8 @@ public object FfiConverterTypeConfigChoice: FfiConverterRustBuffer<ConfigChoice>
 
 
 /**
- * A config entry (`provider` | `model` | `mode` | `thinking_effort`).
+ * A session config entry reported by ACP (provider/model/mode/thinking_effort
+ * are the common goose options, but servers may expose others).
  */
 data class ConfigOption (
     var `id`: kotlin.String
@@ -8288,6 +8289,13 @@ data class ConfigOption (
      * Human-readable label (the SDK's SessionConfigOption.name).
      */
     var `name`: kotlin.String
+    ,
+    /**
+     * ACP option kind: `select`, `boolean`, or `unknown` when the server did
+     * not provide enough information to identify one. An empty choice list
+     * alone never makes an option boolean.
+     */
+    var `kind`: kotlin.String
     ,
     /**
      * Selectable choices for dropdowns, from the reply's `choices` array
@@ -8314,6 +8322,7 @@ public object FfiConverterTypeConfigOption: FfiConverterRustBuffer<ConfigOption>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterSequenceTypeConfigChoice.read(buf),
         )
     }
@@ -8322,6 +8331,7 @@ public object FfiConverterTypeConfigOption: FfiConverterRustBuffer<ConfigOption>
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`value`) +
             FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`kind`) +
             FfiConverterSequenceTypeConfigChoice.allocationSize(value.`choices`)
     )
 
@@ -8329,6 +8339,7 @@ public object FfiConverterTypeConfigOption: FfiConverterRustBuffer<ConfigOption>
             FfiConverterString.write(value.`id`, buf)
             FfiConverterString.write(value.`value`, buf)
             FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`kind`, buf)
             FfiConverterSequenceTypeConfigChoice.write(value.`choices`, buf)
     }
 }

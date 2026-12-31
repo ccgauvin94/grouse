@@ -3671,7 +3671,10 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     fun setOption(configId: String, value: String) {
-        store.saveOption(configId, value)
+        // Only the established global picks are persistent defaults. In particular, a
+        // session's boolean switch must not become a global default on another chat.
+        val kind = config.value.firstOrNull { it.id == configId }?.kind ?: "unknown"
+        if (shouldPersistConfigOption(configId, kind)) store.saveOption(configId, value)
         core.setConfigOption(configId, value)
     }
 
@@ -5542,29 +5545,32 @@ private fun decisionFrom(el: kotlinx.serialization.json.JsonElement?): Decision?
     }
 
     private fun onCoreConfig(options: List<CoreConfigOption>) {
-        // An empty response is authoritative for the newly bound session, not a
-        // transient notification to ignore. Non-empty responses are already
-        // merged snapshots from the core; keep that merge behavior intact.
-        val updated = configOptionsAfterResponse(config.value, options.map { it.toApp() })
+        // The core emits a complete snapshot for the session that owns this
+        // callback. Replace it rather than merging into the previous chat's
+        // options: a full list may omit an option, and an unknown kind must not
+        // resurrect the previous session's boolean/select metadata.
         if (options.isEmpty()) {
             clearSessionConfigState()
             return
         }
-        config.value = updated
+        config.value = coreConfigSnapshot(options)
         // A federated session's options are the PEER's (session/load passes them
         // through). Persisting them would overwrite the sticky local defaults with
         // the peer's model/provider, and fetching "supported models" would ask
         // the LOCAL provider registry about the peer's provider id. Display only.
         if (currentEndpointPeer != null) return
-        // Persist the true current values so re-apply on reconnect can't drift.
-        config.value.forEach { if (it.currentValue.isNotBlank()) store.saveOption(it.id, it.currentValue) }
+        // Persist only the established global picks so re-apply on reconnect can't drift.
+        // Session-specific booleans (and any other session-only option) stay display-only.
+        config.value.filter { shouldPersistConfigOption(it.id, it.kind) }.forEach {
+            if (it.currentValue.isNotBlank()) store.saveOption(it.id, it.currentValue)
+        }
         // Re-apply persisted picks once per connection (provider first for the model cascade).
         if (!desiredApplied) {
             desiredApplied = true
             val saved = store.savedOptions(optionIds)
             if (saved.isNotEmpty()) {
                 val current = config.value.associate { it.id to it.currentValue }
-                for (id in listOf("provider", "model", "mode", "thinking_effort")) {
+                for (id in CONFIG_IDS) {
                     val want = saved[id] ?: continue
                     if (want.isNotBlank() && want != current[id]) core.setConfigOption(id, want)
                 }

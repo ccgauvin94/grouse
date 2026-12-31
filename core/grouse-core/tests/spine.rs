@@ -1190,12 +1190,14 @@ fn spine_e2e_connect_prompt_stream() {
                 id: "provider".to_string(),
                 value: "openai".to_string(),
                 name: "Provider".to_string(),
+                kind: "unknown".to_string(),
                 choices: vec![],
             },
             ConfigOption {
                 id: "model".to_string(),
                 value: "m-a".to_string(),
                 name: "Model".to_string(),
+                kind: "select".to_string(),
                 choices: vec![
                     ConfigChoice { value: "m-a".to_string(), name: "A".to_string() },
                     ConfigChoice { value: "m-b".to_string(), name: "B".to_string() },
@@ -1225,6 +1227,16 @@ fn spine_e2e_connect_prompt_stream() {
             .is_none(),
         "the discovery handshake must be portable ACP"
     );
+    for frame in &init {
+        assert_eq!(
+            frame
+                .pointer("/params/clientCapabilities/session/configOptions/boolean")
+                .and_then(Value::as_object)
+                .map(|capabilities| capabilities.is_empty()),
+            Some(true),
+            "both initialize builders must advertise boolean config options"
+        );
+    }
     assert_eq!(
         init[1]
             .pointer("/params/clientCapabilities/_meta/goose/recipeParameterRequests")
@@ -1409,6 +1421,73 @@ fn set_config_update_merges_and_preserves_choices() {
         2,
         "an update without choices must not erase the initial list"
     );
+
+    core.disconnect();
+}
+
+#[test]
+fn boolean_config_round_trip_uses_json_boolean() {
+    let h = spine_harness();
+    let (server, port) = h.server();
+    *server.boolean_config.lock() = Some(json!({
+        "id": "verbose",
+        "name": "Verbose",
+        "type": "boolean",
+        "currentValue": false
+    }));
+
+    let (ev_tx, ev_rx) = h.listener();
+    let core = h.core(ev_tx);
+    core.connect(server_config(port));
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)),
+        "Ready",
+    );
+
+    let verbose = core
+        .config()
+        .into_iter()
+        .find(|option| option.id == "verbose")
+        .expect("the seeded boolean option is visible");
+    assert_eq!(verbose.kind, "boolean");
+    assert_eq!(verbose.value, "false");
+    assert!(verbose.choices.is_empty());
+
+    core.set_config_option("verbose".to_string(), "true".to_string());
+    let Ev::Config(emitted) = wait_for(
+        &ev_rx,
+        |ev| {
+            matches!(ev, Ev::Config(options)
+                if options.iter().any(|o| o.id == "verbose" && o.value == "true"))
+        },
+        "boolean config update",
+    ) else {
+        unreachable!()
+    };
+    let verbose = emitted
+        .iter()
+        .find(|option| option.id == "verbose")
+        .expect("the emitted boolean option");
+    assert_eq!(verbose.kind, "boolean");
+    assert_eq!(verbose.value, "true");
+    assert!(verbose.choices.is_empty());
+
+    let frames = server.frames_for("session/set_config_option");
+    assert_eq!(frames.len(), 1, "one boolean config write");
+    let params = frames[0].get("params").expect("set_config_option params");
+    assert_eq!(params.get("type").and_then(Value::as_str), Some("boolean"));
+    assert_eq!(params.get("value"), Some(&Value::Bool(true)));
+    assert!(params.get("value").is_some_and(Value::is_boolean));
+    assert_eq!(params.get("value").and_then(Value::as_str), None);
+
+    let returned = core
+        .config()
+        .into_iter()
+        .find(|option| option.id == "verbose")
+        .expect("the returned boolean option");
+    assert_eq!(returned.value, "true");
+    assert_eq!(returned.kind, "boolean");
 
     core.disconnect();
 }

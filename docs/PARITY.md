@@ -147,6 +147,7 @@ excluded = 38
 | `config.id` | yes: Wire.kt#id = id | yes: src/manager.cpp#o.value("id").toString() |
 | `config.value` | yes: Wire.kt#currentValue = value | yes: src/manager.cpp#o.value("value").toString() |
 | `config.name` | yes: Wire.kt#name = name | yes: src/manager.cpp#{"name", o.value("name").toString()} |
+| `config.kind` | yes: Wire.kt#kind = kind | yes: src/manager.cpp#o.value("kind") |
 | `config.choices` | yes: Wire.kt#choices = choices.map | yes: src/manager.cpp#o.value("choices").toArray() |
 | `choice.value` | yes: Wire.kt#Choice(it.value, it.name) | yes: src/manager.cpp#co.value("value") |
 | `choice.name` | yes: Wire.kt#Choice(it.value, it.name) | yes: src/manager.cpp#co.value("name") |
@@ -265,6 +266,7 @@ excluded = 38
 | `ui.chat-keyboard-nav` | excluded: a touch-first client; the drawer has no cross-row key navigation, only Compose focus order within a screen | yes: ui/main.qml#function moveKeyboardRow+ui/ChatPage.qml#forceActiveFocus() |
 | `ui.chat-raw-output-copy` | excluded: tool output renders as plain Text with no copy gesture — the phone's SelectionContainer covers bubble markdown and the catalog, not a tool call's output | yes: ui/ChatPage.qml#Copy output+ui/ChatPage.qml#Copy this error |
 | `ui.model-picker` | yes: SettingsScreens.kt#internal fun ModelSheet | yes: ui/ModelPickerDialog.qml#function providerName+ui/ChatPage.qml#modelPicker |
+| `ui.boolean-config-options` | yes: SettingsScreens.kt#SettingsSwitchRow | yes: ui/ModelPickerDialog.qml#booleanOptions |
 | `ui.recipe-model-picker` | yes: RecipeScreens.kt#private fun RecipeModelSheet | yes: ui/RecipesDialog.qml#function modelChoicesFor |
 | `ui.advisor-model-picker` | yes: SettingsScreens.kt#internal fun AdvisorModelSheet | yes: ui/AdvisorModelDialog.qml#function usableProviders+ui/SettingsDialog.qml#advisorModelDialog |
 | `ui.advisor-model-endpoint` | yes: RoamScreens.kt#peer = label | yes: ui/main.qml#peerAdvisorDialog.openFor |

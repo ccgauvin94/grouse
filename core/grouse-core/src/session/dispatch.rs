@@ -767,12 +767,7 @@ pub(crate) fn dispatch(
             let options = config
                 .config_options
                 .iter()
-                .map(|option| ConfigOption {
-                    id: option.id.to_string(),
-                    value: config_option_value(option),
-                    name: option.name.clone(),
-                    choices: Vec::new(),
-                })
+                .map(config_option_from_typed)
                 .collect();
             host.config(&key, options, false);
         }

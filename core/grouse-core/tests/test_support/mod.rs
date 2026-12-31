@@ -546,6 +546,10 @@ pub(crate) struct FakeServer {
     /// reply is `{"value": null}` instead of the default `value-<key>` echo.
     /// Tests that want the "no operator pin" path mark the GROUSE_LABEL_* keys.
     pub(crate) config_absent: Arc<Mutex<Vec<String>>>,
+    /// An optional typed ACP option appended to session/new and session/load
+    /// config replies. Tests use this to seed booleans without changing the
+    /// default string/select fixture used by the existing spine tests.
+    pub(crate) boolean_config: Arc<Mutex<Option<Value>>>,
     /// A per-turn counter so the scripted tool call gets a fresh id each turn
     /// (`tc-1`, `tc-2`, …) — a second turn must not collide with the first.
     pub(crate) tool_call_seq: Arc<std::sync::atomic::AtomicU64>,
@@ -603,6 +607,7 @@ impl FakeServer {
             release_initialize: Arc::new(tokio::sync::Notify::new()),
             fresh_session_row: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             config_absent: Arc::new(Mutex::new(Vec::new())),
+            boolean_config: Arc::new(Mutex::new(None)),
             tool_call_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             prompt_seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             persist_prompts: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -723,6 +728,24 @@ impl FakeServer {
             panic!("no fake connection at index {index}");
         }
     }
+}
+
+/// Default provider/model options plus the test's optional typed boolean.
+fn session_config_options(server: &FakeServer) -> Vec<Value> {
+    let mut options = vec![
+        json!({ "id": "provider", "name": "Provider", "currentValue": "openai" }),
+        json!({
+            "id": "model", "name": "Model", "currentValue": "m-a",
+            "options": [
+                { "value": "m-a", "name": "A" },
+                { "value": "m-b", "name": "B" }
+            ]
+        }),
+    ];
+    if let Some(option) = server.boolean_config.lock().as_ref() {
+        options.push(option.clone());
+    }
+    options
 }
 
 /// The strict method/param table. Anything else is a PROTOCOL FAILURE, not
@@ -1055,12 +1078,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 }
                 json!({
                     "sessionId": "sess-e2e",
-                    "configOptions": [
-                        { "id": "provider", "name": "Provider", "currentValue": "openai" },
-                        { "id": "model", "name": "Model", "currentValue": "m-a",
-                          "options": [ { "value": "m-a", "name": "A" },
-                                       { "value": "m-b", "name": "B" } ] }
-                    ]
+                    "configOptions": session_config_options(&server)
                 })
             }
             "session/list" => {
@@ -1152,12 +1170,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                     }
                     let mut reply = json!({
                         "sessionId": session,
-                        "configOptions": [
-                            { "id": "provider", "name": "Provider", "currentValue": "openai" },
-                            { "id": "model", "name": "Model", "currentValue": "m-a",
-                              "options": [ { "value": "m-a", "name": "A" },
-                                           { "value": "m-b", "name": "B" } ] }
-                        ]
+                        "configOptions": session_config_options(&server)
                     });
                     if skip > 0 && !plain_acp {
                         reply["_meta"] = json!({ "replaySkipped": skip });
@@ -1222,12 +1235,7 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
                 }
                 json!({
                     "sessionId": session,
-                    "configOptions": [
-                        { "id": "provider", "name": "Provider", "currentValue": "openai" },
-                            { "id": "model", "name": "Model", "currentValue": "m-a",
-                              "options": [ { "value": "m-a", "name": "A" },
-                                           { "value": "m-b", "name": "B" } ] }
-                    ]
+                        "configOptions": session_config_options(&server)
                 })
                 }
             }
@@ -1400,12 +1408,12 @@ async fn serve_connection(server: Arc<FakeServer>, stream: tokio::net::TcpStream
             // typo in configId/value cannot hide behind a canned answer.
             "session/set_config_option" => {
                 let id = params.get("configId").and_then(Value::as_str).unwrap_or("");
-                let value = params.get("value").and_then(Value::as_str).unwrap_or("");
-                json!({
-                    "configOptions": [
-                        { "id": id, "name": id, "currentValue": value }
-                    ]
-                })
+                let value = params.get("value").cloned().unwrap_or(Value::Null);
+                let mut option = json!({ "id": id, "name": id, "currentValue": value });
+                if let Some(kind) = params.get("type") {
+                    option["type"] = kind.clone();
+                }
+                json!({ "configOptions": [option] })
             }
             "session/set_mode" => json!({
                 "modeId": params.get("modeId").cloned().unwrap_or(Value::Null)
