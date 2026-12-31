@@ -255,7 +255,12 @@ impl Conn {
 
     /// Best-effort project-instruction synchronization for the tag-only path.
     /// Failure to read or apply instructions must never prevent session creation.
-    async fn apply_project_instructions(&self, session_id: &str, project_id: &str) {
+    async fn apply_project_prompt(
+        &self,
+        session_id: &str,
+        project_id: &str,
+        include_instructions: bool,
+    ) {
         if !self.supports_goose() || project_id.trim().is_empty() {
             return;
         }
@@ -293,6 +298,7 @@ impl Conn {
             eprintln!("grouse-core: project instructions read returned no JSON payload");
             return;
         };
+        let content = if include_instructions { content } else { String::new() };
         let prompt = crate::session::project_prompt_text(self, project_id, &content).await;
         let set = json!({
             "sessionId": session_id,
@@ -307,6 +313,10 @@ impl Conn {
             Ok(_) => *self.inner.project_instruction_version.lock() = version,
             Err(error) => eprintln!("grouse-core: project instructions apply failed: {error}"),
         }
+    }
+
+    async fn apply_project_instructions(&self, session_id: &str, project_id: &str) {
+        self.apply_project_prompt(session_id, project_id, true).await;
     }
 
     fn record_created_session_mode(
@@ -383,9 +393,9 @@ impl Conn {
             .unwrap_or_default()
             .to_string();
         self.record_created_session_mode(&session_id, mode.as_deref(), tags_supported);
-        if self.projects() && tag_only {
+        if tag_only {
             if let Some(project) = project_id.as_deref() {
-                self.apply_project_instructions(&session_id, project).await;
+                self.apply_project_prompt(&session_id, project, self.projects()).await;
             }
         }
         // A cold `connect()` may create a throwaway session while the UI still
@@ -449,9 +459,9 @@ impl Conn {
             .unwrap_or_default()
             .to_string();
         self.record_created_session_mode(&session_id, mode.as_deref(), tags_supported);
-        if self.projects() && tag_only {
+        if tag_only {
             if let Some(project) = project_id.as_deref() {
-                self.apply_project_instructions(&session_id, project).await;
+                self.apply_project_prompt(&session_id, project, self.projects()).await;
             }
         }
         if self.is_closing() || self.generation() != generation {

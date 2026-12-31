@@ -442,6 +442,9 @@ fn format_project_prompt(project_id: &str, project_name: &str, instructions: &st
         text.push_str("\n\n");
         text.push_str(instructions);
     }
+    text.push_str(&format!(
+        "\n\n## Project memory\nProject memories for this project are in grouse-tools, not in this chat. Read them with `grouse-tools__project_memory_read` using `projectId: \"{project_id}\"` and `key` (usually `\"notes\"`). Use `grouse-tools__project_memory_update` with the same project ID to update them."
+    ));
     text
 }
 
@@ -1087,14 +1090,12 @@ mod tests {
     #[test]
     fn project_prompt_contains_project_identity_name_and_instructions() {
         let prompt = format_project_prompt("alpha", "Alpha Project", "Be precise.");
-        assert_eq!(
-            prompt,
-            "# Grouse project chat: Alpha Project\n\nProject ID: alpha\n\nBe precise."
-        );
-        assert_eq!(
-            format_project_prompt("alpha", "Alpha Project", ""),
-            "# Grouse project chat: Alpha Project\n\nProject ID: alpha"
-        );
+        assert!(prompt.starts_with("# Grouse project chat: Alpha Project\n\nProject ID: alpha\n\nBe precise."));
+        assert!(prompt.contains("grouse-tools__project_memory_read"));
+        assert!(prompt.contains("projectId: \"alpha\""));
+        let empty = format_project_prompt("alpha", "Alpha Project", "");
+        assert!(empty.starts_with("# Grouse project chat: Alpha Project\n\nProject ID: alpha"));
+        assert!(empty.contains("grouse-tools__project_memory_read"));
     }
 
     #[test]
@@ -1203,10 +1204,9 @@ mod tests {
             "alpha",
             "Be precise.",
         ));
-        assert_eq!(
-            prompt,
-            "# Grouse project chat: Alpha Project\n\nProject ID: alpha\n\nBe precise."
-        );
+        assert!(prompt.starts_with("# Grouse project chat: Alpha Project\n\nProject ID: alpha\n\nBe precise."));
+        assert!(prompt.contains("grouse-tools__project_memory_read"));
+        assert!(prompt.contains("projectId: \"alpha\""));
     }
 
     struct TagEndpoint {
