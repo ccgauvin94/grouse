@@ -81,6 +81,12 @@ class SessionMetadata(unittest.TestCase):
         con.close()
         return row[0] if row else None
 
+    def legacy_project(self, session="s1"):
+        con = sqlite3.connect(self.db)
+        row = con.execute("SELECT project_id FROM sessions WHERE id=?", (session,)).fetchone()
+        con.close()
+        return row[0] if row else None
+
     def test_set_update_delete_and_read_back(self):
         error, payload = self.call(
             "session_tag_set",
@@ -89,6 +95,7 @@ class SessionMetadata(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual(payload["value"], "alpha")
         self.assertEqual(self.tag(), "alpha")
+        self.assertIsNone(self.legacy_project())
 
         error, _ = self.call(
             "session_tag_set",
@@ -97,12 +104,43 @@ class SessionMetadata(unittest.TestCase):
         self.assertFalse(error)
         self.assertEqual(self.tag(), "beta")
 
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE sessions SET project_id='alpha' WHERE id='s1'")
+        con.commit()
+        con.close()
         error, payload = self.call(
-            "session_tag_delete", {"sessionId": "s1", "key": "grouse.project"}
+            "session_tag_delete",
+            {"sessionId": "s1", "key": "grouse.project"},
         )
         self.assertFalse(error)
         self.assertTrue(payload["deleted"])
         self.assertIsNone(self.tag())
+        self.assertIsNone(self.legacy_project())
+
+    def test_non_project_tags_do_not_clear_legacy_project_id(self):
+        error, _ = self.call(
+            "session_tag_set",
+            {"sessionId": "s1", "key": "grouse.mode", "value": "dev"},
+        )
+        self.assertFalse(error)
+        self.assertEqual(self.legacy_project(), "alpha")
+
+    def test_project_tag_never_preserves_legacy_project_id(self):
+        error, _ = self.call(
+            "session_tag_set",
+            {"sessionId": "s2", "key": "grouse.project", "value": "beta"},
+        )
+        self.assertFalse(error)
+        self.assertIsNone(self.legacy_project("s2"))
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE sessions SET project_id='beta' WHERE id='s2'")
+        con.commit()
+        con.close()
+        error, _ = self.call(
+            "session_tag_delete", {"sessionId": "s2", "key": "grouse.project"}
+        )
+        self.assertFalse(error)
+        self.assertIsNone(self.legacy_project("s2"))
 
     def test_validation_and_authorization_fail_closed(self):
         for arguments in [

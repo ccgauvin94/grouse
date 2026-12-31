@@ -73,7 +73,9 @@ capability. Option descriptions are folded into titles because Goose's typed sch
 - **Projects:** project-scoped memory and instruction read/update tools with versioned storage,
   independent of working directories. Global Goose memory remains a separate layer.
 - **Session metadata:** `session_tag_set` and `session_tag_delete` mutate Grouse-owned `grouse.*`
-  tags in Goose's sessions database with transaction and read-back verification.
+  tags in Goose's sessions database with transaction and read-back verification. For
+  `grouse.project`, they also clear Goose's legacy `project_id` in the same transaction; there is
+  no legacy project fallback.
 
 See [`docs/TOOLS.md`](docs/TOOLS.md) for the complete client-required inventory and argument shapes.
 

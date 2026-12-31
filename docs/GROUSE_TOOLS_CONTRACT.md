@@ -129,18 +129,19 @@ boundary; an empty allowlist fails closed, while `*` explicitly opts into the si
 deployment.
 
 The native Android and desktop **Project memory and instructions** settings provide the client
-gate (default OFF) and are pushed to both Core and the unstable tool caller. Tags are used only
-after the endpoint proves filtered tag support; unknown support preserves legacy `projectId`.
-When enabled and supported, new project chats use tag-only association (`grouse.project` without
-legacy `projectId`). A persistent local `project-index.json` is only a compatibility/version hint,
-never authority for authorization or fan-out. Saving instructions fans out only to sessions whose
-association the owning server confirms; an ignored filter or an unconfirmed row refuses the write.
-The keyed prompt extra identifies the project chat and includes its display name, project ID, and
-instructions; project memory is not auto-loaded by this append. Pre-existing legacy Goose-project
-chats stay on Goose's legacy instruction path; enabling the new setting does not implicitly clear
-or migrate their `projectId`. These tools have no legacy fallback. `expectedVersion` is optional
-for compatibility: updates supply it for compare-and-swap when a version is known, while an
-omitted version deliberately permits last-write-wins rather than inventing a concurrency guarantee.
+gate (default OFF) and are pushed to both Core and the unstable tool caller. Grouse projects are
+always tag-only: `grouse.project` is written only after the endpoint proves filtered tag support,
+and project creation or filing fails closed otherwise. Legacy `projectId` is never emitted or
+trusted. Read-only project grouping uses fresh filtered session-list claims even when the memory
+editor is off; `project-index.json` is only a compatibility/version hint, never authority for
+authorization or fan-out. Saving instructions fans out only to sessions whose association the
+owning server confirms; an ignored filter or an unconfirmed row refuses the write. The keyed
+prompt extra identifies the project chat and includes its display name, project ID, and
+instructions; project memory is not auto-loaded by this append. `session_tag_set` and
+`session_tag_delete` clear Goose's legacy `project_id` in the same transaction for `grouse.project`.
+`expectedVersion` is optional for compatibility: updates supply it for compare-and-swap when a
+version is known, while an omitted version deliberately permits last-write-wins rather than
+inventing a concurrency guarantee.
 
 ## 6. Installation
 

@@ -88,7 +88,7 @@ use pins::{pins_path, verify_card_fingerprint, verify_card_pin};
 pub(crate) use transport::{RoamCodec, RoamTransport};
 pub(crate) use state::{active_peer, all_peer_sessions, freshness_stamp, peer_by_label, peer_for_session};
 pub(crate) use supervisor::{
-    list_all_peer_sessions, peer_session_modes, probe_peer_tag_support,
+    list_all_peer_sessions, peer_project_claims, peer_session_modes, probe_peer_tag_support,
 };
 
 
@@ -153,6 +153,8 @@ pub(crate) struct RoamPeer {
     /// Master Grouse feature gate for this peer's creation-time tags. This is
     /// mirrored from Core and never inferred from Goose identity.
     features: AtomicBool,
+    /// The project catalog has been loaded on the main endpoint.
+    project_tags: AtomicBool,
     /// Fingerprinted endpoint identity used for caches and hidden hosts. A
     /// reusable label does not identify the machine behind it.
     endpoint_id: String,
@@ -323,6 +325,14 @@ impl RoamPeer {
         self.features.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn set_project_tags(&self, enabled: bool) {
+        self.project_tags.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(crate) fn project_tags(&self) -> bool {
+        self.project_tags.load(Ordering::Relaxed)
+    }
+
     /// A cwd known on this peer, used only for a new session when the caller
     /// did not supply one. Prefer the open chat, then the newest listed chat;
     /// never consult the main connection's configuration.
@@ -441,6 +451,12 @@ impl RoamPeer {
 impl RpcConn for RoamPeer {
     fn supports_goose(&self) -> bool {
         RoamPeer::supports_goose(self)
+    }
+
+    fn supports_tags(&self) -> bool {
+        self
+            .server_capabilities()
+            .is_some_and(|capabilities| capabilities.supports_tags())
     }
 
     fn is_ready(&self) -> bool {
@@ -847,6 +863,7 @@ pub(crate) mod tests {
         let peer = Arc::new(RoamPeer {
             label: label.to_string(),
             features: AtomicBool::new(true),
+            project_tags: AtomicBool::new(false),
             endpoint_id: format!("roam:{label}:test"),
             inner: Mutex::new(PeerInner::new()),
             cmd_tx,

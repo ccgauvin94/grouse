@@ -885,7 +885,7 @@ fn spine_e2e_active_run_commands_and_recipe_connect() {
 
     core.connect(grouse_core::ServerConfig {
         initial_recipe_id: Some("r-42".to_string()),
-        initial_project_id: Some("proj-7".to_string()),
+        initial_project_id: None,
         ..server_config(port)
     });
 
@@ -897,10 +897,9 @@ fn spine_e2e_active_run_commands_and_recipe_connect() {
         Some("r-42"),
         "recipeId must ride _meta on session/new"
     );
-    assert_eq!(
-        new_frames[0].pointer("/params/_meta/projectId").and_then(Value::as_str),
-        Some("proj-7"),
-        "projectId must ride _meta on session/new (grouse#5 P0)"
+    assert!(
+        new_frames[0].pointer("/params/_meta/projectId").is_none(),
+        "recipe creation must never emit a legacy projectId"
     );
 
     // The run-id event (gap 1) and the commands event (gap 2) arrived.
@@ -2150,7 +2149,7 @@ fn strict_subset_proves_modes_and_the_chat_complement() {
 }
 
 #[test]
-fn unproven_project_creation_preserves_legacy_project_id_without_grouse_injection() {
+fn unproven_project_creation_fails_closed_without_legacy_project_id() {
     let h = spine_harness();
     let (server, port) = h.server();
     let (ev_tx, ev_rx) = h.listener();
@@ -2160,21 +2159,15 @@ fn unproven_project_creation_preserves_legacy_project_id_without_grouse_injectio
     core.set_projects_enabled(true);
 
     core.new_session_with_mode(None, Some("media".to_string()), Some("dev".to_string()));
-    wait_for(&ev_rx, |ev| matches!(ev, Ev::Status(ConnectionStatus::Ready)), "new project chat");
-    let created = server
-        .frames_for("session/new")
-        .last()
-        .cloned()
-        .expect("project session/new");
-    assert_eq!(
-        created.pointer("/params/_meta/projectId").and_then(Value::as_str),
-        Some("media")
+    wait_for(
+        &ev_rx,
+        |ev| matches!(ev, Ev::Status(ConnectionStatus::Error { .. })),
+        "project creation refused",
     );
-    assert!(created.pointer("/params/_meta/tags").is_none());
-    assert!(
-        server.frames_for("_goose/unstable/tools/call").is_empty(),
-        "legacy projectId must use Goose's instruction path, not a duplicate Grouse injection"
-    );
+    assert!(server.frames_for("session/new").iter().all(|frame| {
+        frame.pointer("/params/_meta/projectId").is_none()
+    }));
+    assert!(server.frames_for("_goose/unstable/session/project/update").is_empty());
     core.disconnect();
 }
 

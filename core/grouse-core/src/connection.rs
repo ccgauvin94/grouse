@@ -217,6 +217,11 @@ impl Core {
         conn.set_projects(
             self.projects_enabled() && self.features() && self.grouse_tools_enabled(),
         );
+        conn.set_project_tags(
+            self.inner
+                .project_tags
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
         conn.set_suppress_replay(suppress_replay);
         conn.set_merge_replay(merge_replay);
         // Every hook is generation-bound. A superseded wire can still deliver a

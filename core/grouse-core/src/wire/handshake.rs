@@ -351,7 +351,11 @@ impl Conn {
         let tags_supported = self
             .server_capabilities()
             .is_some_and(|caps| caps.supports_tags());
-        let tag_only = self.projects() && self.features() && tags_supported;
+        if project_id.is_some() && (!self.features() || !tags_supported) {
+            return Err(AcpError::method_not_found()
+                .data("project sessions require proven Grouse tags"));
+        }
+        let tag_only = project_id.is_some() && self.features() && tags_supported;
         let params = session_new_params(
             &self.inner.config,
             recipe_id.as_deref(),
@@ -379,7 +383,7 @@ impl Conn {
             .unwrap_or_default()
             .to_string();
         self.record_created_session_mode(&session_id, mode.as_deref(), tags_supported);
-        if tag_only {
+        if self.projects() && tag_only {
             if let Some(project) = project_id.as_deref() {
                 self.apply_project_instructions(&session_id, project).await;
             }
@@ -421,7 +425,11 @@ impl Conn {
         let tags_supported = self
             .server_capabilities()
             .is_some_and(|caps| caps.supports_tags());
-        let tag_only = self.projects() && self.features() && tags_supported;
+        if project_id.is_some() && (!self.features() || !tags_supported) {
+            return Err(AcpError::method_not_found()
+                .data("project sessions require proven Grouse tags"));
+        }
+        let tag_only = project_id.is_some() && self.features() && tags_supported;
         let params = session_new_params(
             &self.inner.config,
             recipe_id.as_deref(),
@@ -441,7 +449,7 @@ impl Conn {
             .unwrap_or_default()
             .to_string();
         self.record_created_session_mode(&session_id, mode.as_deref(), tags_supported);
-        if tag_only {
+        if self.projects() && tag_only {
             if let Some(project) = project_id.as_deref() {
                 self.apply_project_instructions(&session_id, project).await;
             }
@@ -472,19 +480,23 @@ impl Conn {
             return Err(AcpError::method_not_found()
                 .data("thread sessions require a Goose-compatible endpoint"));
         }
-        // Internal assistant/thread chats still use Goose's legacy project
-        // instructions (the assistant persona). The opt-in tag-only path is for
-        // user-created project chats, not these detached internal sessions.
+        let tags_supported = self
+            .server_capabilities()
+            .is_some_and(|capabilities| capabilities.supports_tags());
+        if project_id.is_some() && (!self.features() || !tags_supported) {
+            return Err(AcpError::method_not_found()
+                .data("project sessions require proven Grouse tags"));
+        }
         let mut params = session_new_params(
             &self.inner.config,
             None,
             project_id,
             None,
-            false,
+            project_id.is_some(),
             crate::session::SessionNewGates::new(
                 self.features(),
                 self.supports_goose(),
-                false,
+                tags_supported,
             ),
         );
         // Organising tags (`grouse.role`, `grouse.item`, `grouse.area`): goose stores
@@ -500,11 +512,18 @@ impl Conn {
             crate::session::add_tags(&mut params, tags);
         }
         let reply: Value = self.rpc_async("session/new", params).await?;
-        Ok(reply
+        let session_id = reply
             .get("sessionId")
             .and_then(Value::as_str)
             .unwrap_or_default()
-            .to_string())
+            .to_string();
+        if let Some(project) = project_id {
+            // Detached sessions are the assistant's own chats. Apply the
+            // Grouse-owned persona directly; empty new sessions are not yet
+            // listable, so this path intentionally does not use a list proof.
+            self.apply_project_instructions(&session_id, project).await;
+        }
+        Ok(session_id)
     }
 
     /// Live-wire `session/load` — same wire-reuse rationale as
@@ -567,10 +586,9 @@ impl Conn {
 
 }
 /// The `session/new` params. `_meta.client` present ⇒ `SessionType::User`, so
-/// Desktop/CLI can see these chats. `recipeId` starts a recipe session;
-/// `projectId` files the chat under a project *at creation* — stock goose
-/// persists it to the `project_id` column, which is the create-time bridge off
-/// the doomed `session/project/update` mutation (see grouse#5).
+/// Desktop/CLI can see these chats. `recipeId` starts a recipe session. Grouse
+/// project association is written only as a proven `grouse.project` tag; the
+/// legacy Goose `projectId` field is never emitted.
 pub(crate) fn session_new_params_with_project_mode(
     config: &ServerConfig,
     recipe_id: Option<&str>,

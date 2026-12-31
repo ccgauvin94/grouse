@@ -259,9 +259,9 @@ impl SessionNewGates {
 }
 
 /// `session/new`. `_meta.client` present ⇒ goose's `SessionType::User`, so the
-/// desktop/CLI can see these chats. `recipeId` starts a recipe session;
-/// `projectId` is persisted at creation (the stock-goose project bridge) and
-/// mirrored into `_meta.tags` (`PROJECT_TAG_KEY`) for the day it is not.
+/// desktop/CLI can see these chats. `recipeId` starts a recipe session. Grouse
+/// project association is written only as `_meta.tags[PROJECT_TAG_KEY]`; the
+/// legacy Goose `projectId` field is never emitted.
 pub(crate) fn session_new_params(
     client_id: &str,
     cwd: &str,
@@ -290,11 +290,8 @@ pub(crate) fn session_new_params(
     let mode = mode
         .map(str::trim)
         .filter(|m| MODE_VALUES.contains(m));
-    if goose_support {
-        if let Some(project) = project {
-            meta.insert("projectId".into(), Value::String(project.to_string()));
-        }
-    }
+    // Grouse projects are tag-only. Never emit Goose's legacy projectId:
+    // callers must prove tag filtering before requesting a project session.
     // The forward-compatible half, used only after a strict-subset probe proves
     // that the server stores and filters these tags. Unknown support deliberately
     // takes the legacy path instead of relying on a server to ignore the keys.
@@ -320,11 +317,11 @@ pub(crate) fn session_new_params(
 
 /// Build `session/new` params for the tag-only project association path.
 ///
-/// New project-memory chats must not set the legacy `projectId` column: Goose's
+/// Grouse project chats never set the legacy `projectId` column: Goose's
 /// `ProjectOperation` would inject its old project instructions in addition to the
 /// Grouse-owned instructions. The `grouse.project` tag remains available for
-/// `session/list` filtering. Plain Goose clients and endpoints without proven tag
-/// support retain the legacy behavior.
+/// `session/list` filtering. Endpoints without proven tag support must refuse
+/// project creation rather than use the legacy behavior.
 pub(crate) fn session_new_params_tag_only(
     client_id: &str,
     cwd: &str,
@@ -366,27 +363,21 @@ pub(crate) fn add_tags(params: &mut Value, tags: &[(String, String)]) {
     }
 }
 
-/// A session's project, from a `session/list` entry's `_meta`.
+/// A session's Grouse project, from a `session/list` entry's `_meta`.
 ///
-/// Column first, tag second, and blank counts as absent in both: a client that sends
-/// `"  "` should not create a project named two spaces. Unknown extra tags are
-/// ignored — the tag bag is shared with whatever else a client (or a future goose)
-/// puts in it.
+/// Only `grouse.project` is authoritative. Goose's legacy `projectId` column is
+/// deliberately ignored: this client has no legacy project fallback. Blank tags
+/// count as absent, and unrelated tags are ignored.
 pub(crate) fn project_from_meta(meta: Option<&Map<String, Value>>) -> Option<String> {
     let meta = meta?;
-    let column = meta
-        .get("projectId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|project| !project.is_empty());
-    let tag = meta
+    meta
         .get("tags")
         .and_then(Value::as_object)
         .and_then(|tags| tags.get(PROJECT_TAG_KEY))
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|project| !project.is_empty());
-    column.or(tag).map(str::to_string)
+        .filter(|project| !project.is_empty())
+        .map(str::to_string)
 }
 
 /// Read a mode only when the endpoint is Goose and the row actually carries a
@@ -782,6 +773,168 @@ pub(crate) async fn walk_endpoint_sessions(
     complete.then_some(rows)
 }
 
+pub(crate) type ProjectTagClaims =
+    std::collections::HashMap<String, std::collections::HashSet<String>>;
+
+pub(crate) fn project_claims_by_session(claims: &ProjectTagClaims) -> HashMap<String, String> {
+    let mut by_session = HashMap::new();
+    for (project, ids) in claims {
+        for id in ids {
+            by_session.insert(id.clone(), project.clone());
+        }
+    }
+    by_session
+}
+
+pub(crate) fn apply_project_claims(
+    sessions: &mut [crate::SessionSummary],
+    claims: &HashMap<String, String>,
+) {
+    for session in sessions {
+        // There is no legacy fallback: a row is filed only when a fresh tag
+        // claim names it. Any legacy value is replaced by that evidence (or
+        // cleared when the claim is absent).
+        session.project_id = claims.get(&session.id).cloned();
+    }
+}
+
+/// Read project membership from Goose's tag-filtered session lists. Ordinary
+/// session/list rows do not carry Grouse tags, so a row's missing projectId is
+/// not evidence that the chat is unfiled. Every claim comes from a fresh,
+/// complete filtered walk on the same endpoint generation as the baseline.
+pub(crate) async fn project_tag_claims(
+    owner: &dyn ChatEndpoint,
+    all_ids: &std::collections::HashSet<String>,
+) -> ProjectTagClaims {
+    let mut claims = ProjectTagClaims::new();
+    if all_ids.is_empty()
+        || !owner.supports_goose()
+        || !owner
+            .server_capabilities()
+            .is_some_and(|capabilities| capabilities.supports_tags())
+    {
+        return claims;
+    }
+    let generation = owner.connection_generation();
+    let current = || {
+        owner.connection_generation() == generation
+            && owner.supports_goose()
+            && owner
+                .server_capabilities()
+                .is_some_and(|capabilities| capabilities.supports_tags())
+    };
+    let reply = match request(
+        owner,
+        "_goose/unstable/sources/list",
+        json!({"type": "project"}),
+    )
+    .await
+    {
+        Ok(reply) => reply,
+        Err(_) => return claims,
+    };
+    let Some(sources) = reply.get("sources").and_then(Value::as_array) else {
+        return claims;
+    };
+    let mut projects = std::collections::BTreeSet::new();
+    for source in sources {
+        let name = source
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let path_slug = source
+            .get("path")
+            .and_then(Value::as_str)
+            .map(|path| {
+                path.rsplit('/')
+                    .next()
+                    .unwrap_or(path)
+                    .strip_suffix(".md")
+                    .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path))
+                    .to_string()
+            })
+            .filter(|slug| !slug.is_empty());
+        let project = match (name, path_slug) {
+            (Some(name), _) if !name.contains('/') && !name.ends_with(".md") => {
+                name.to_string()
+            }
+            (_, Some(slug)) => slug,
+            (Some(name), None) => name.to_string(),
+            (None, None) => continue,
+        };
+        projects.insert(project);
+    }
+    for project in projects {
+        if !current() {
+            return ProjectTagClaims::new();
+        }
+        let filter = [(PROJECT_TAG_KEY.to_string(), project.clone())];
+        let Some(rows) = walk_endpoint_sessions(owner, &filter, true).await else {
+            // One failed project walk must not turn into a claim or erase other
+            // freshly-proven claims. The next full list refresh retries it.
+            continue;
+        };
+        if !current() {
+            return ProjectTagClaims::new();
+        }
+        let filtered = session_ids_from_values(&rows);
+        // An ignored filter returns the baseline (or foreign IDs); neither is
+        // membership evidence. An empty result is valid once filtering itself
+        // has been proven by the connection's positive control.
+        if !filtered.is_subset(all_ids)
+            || (!filtered.is_empty() && filtered.len() >= all_ids.len())
+        {
+            continue;
+        }
+        claims.insert(project, filtered);
+    }
+    claims
+}
+
+/// Fresh membership for one project, used by instruction fan-out. Unlike the
+/// UI's directory claims, this performs its own baseline and filtered walks so
+/// a partial session-list refresh can never authorize a write.
+pub(crate) async fn project_session_ids(
+    owner: &dyn ChatEndpoint,
+    project_id: &str,
+) -> Option<std::collections::HashSet<String>> {
+    if project_id.trim().is_empty()
+        || !owner.supports_goose()
+        || !owner
+            .server_capabilities()
+            .is_some_and(|capabilities| capabilities.supports_tags())
+    {
+        return None;
+    }
+    let generation = owner.connection_generation();
+    let current = || {
+        owner.connection_generation() == generation
+            && owner.supports_goose()
+            && owner
+                .server_capabilities()
+                .is_some_and(|capabilities| capabilities.supports_tags())
+    };
+    let all = walk_endpoint_sessions(owner, &[], true).await?;
+    if !current() {
+        return None;
+    }
+    let filter = [(PROJECT_TAG_KEY.to_string(), project_id.to_string())];
+    let filtered = walk_endpoint_sessions(owner, &filter, true).await?;
+    if !current() {
+        return None;
+    }
+    let all_ids = session_ids_from_values(&all);
+    let filtered_ids = session_ids_from_values(&filtered);
+    if all_ids.is_empty()
+        || !filtered_ids.is_subset(&all_ids)
+        || (!filtered_ids.is_empty() && filtered_ids.len() >= all_ids.len())
+    {
+        return None;
+    }
+    Some(filtered_ids)
+}
+
 /// Pure association proof shared by the async server check and its regressions.
 /// A legacy column on the target always selects Goose's old instruction path;
 /// otherwise an explicit tag is direct evidence, or a filtered walk must be a
@@ -1054,6 +1207,111 @@ mod tests {
             prompt,
             "# Grouse project chat: Alpha Project\n\nProject ID: alpha\n\nBe precise."
         );
+    }
+
+    struct TagEndpoint {
+        ignore_filters: bool,
+    }
+
+    impl ChatEndpoint for TagEndpoint {
+        fn request(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> futures::future::BoxFuture<'static, Result<Value, AcpError>> {
+            let ignore_filters = self.ignore_filters;
+            let method = method.to_string();
+            Box::pin(async move {
+                match method.as_str() {
+                    "_goose/unstable/sources/list" => Ok(json!({
+                        "sources": [
+                            {"name": "alpha", "path": "projects/alpha.md"},
+                            {"name": "beta", "path": "projects/beta.md"}
+                        ]
+                    })),
+                    "session/list" => {
+                        let project = params
+                            .pointer("/_meta/tags/grouse.project")
+                            .and_then(Value::as_str);
+                        let all = vec![
+                            json!({"sessionId": "s1", "_meta": {"projectId": "beta"}}),
+                            json!({"sessionId": "s2", "_meta": {}}),
+                            json!({"sessionId": "s3", "_meta": {}}),
+                        ];
+                        let rows = if ignore_filters || project.is_none() {
+                            all
+                        } else if project == Some("alpha") {
+                            vec![json!({"sessionId": "s2", "_meta": {}})]
+                        } else {
+                            Vec::new()
+                        };
+                        Ok(json!({"sessions": rows}))
+                    }
+                    _ => Err(AcpError::internal_error().data("unexpected method")),
+                }
+            })
+        }
+
+        fn notify(&self, _method: &str, _params: Value) -> Result<(), AcpError> {
+            Ok(())
+        }
+
+        fn wire_id(&self, display: &str) -> String {
+            display.to_string()
+        }
+
+        fn accepts_prompt(&self) -> bool {
+            true
+        }
+
+        fn label(&self) -> Option<String> {
+            None
+        }
+
+        fn supports_goose(&self) -> bool {
+            true
+        }
+
+        fn server_capabilities(&self) -> Option<ServerCapabilities> {
+            Some(ServerCapabilities {
+                goose_support: Some(true),
+                session_list: true,
+                tags_supported: Some(true),
+                tag_probe_attempted: true,
+                ..Default::default()
+            })
+        }
+    }
+
+    #[test]
+    fn project_claims_use_filtered_rows_and_reject_ignored_filters() {
+        let endpoint = TagEndpoint { ignore_filters: false };
+        let all = std::collections::HashSet::from([
+            "s1".to_string(),
+            "s2".to_string(),
+            "s3".to_string(),
+        ]);
+        let claims = crate::roam::runtime().block_on(project_tag_claims(&endpoint, &all));
+        assert_eq!(
+            claims.get("alpha"),
+            Some(&std::collections::HashSet::from(["s2".to_string()]))
+        );
+        assert_eq!(
+            claims.get("beta"),
+            Some(&std::collections::HashSet::new())
+        );
+        let members = crate::roam::runtime()
+            .block_on(project_session_ids(&endpoint, "alpha"))
+            .unwrap();
+        assert_eq!(members, std::collections::HashSet::from(["s2".to_string()]));
+
+        let ignored = TagEndpoint { ignore_filters: true };
+        assert!(crate::roam::runtime()
+            .block_on(project_tag_claims(&ignored, &all))
+            .is_empty());
+        assert!(crate::roam::runtime()
+            .block_on(project_session_ids(&ignored, "alpha"))
+            .is_none());
     }
 }
 

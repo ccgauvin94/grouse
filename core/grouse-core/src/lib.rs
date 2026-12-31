@@ -103,10 +103,9 @@ pub struct ServerConfig {
     /// Start the fresh session as a recipe session (`session/new` recipeId),
     /// for recipe runs on a cold start (gap 4: no connect happened yet).
     pub initial_recipe_id: Option<String>,
-    /// Start the fresh session filed under this project (`session/new`
-    /// `_meta.projectId`), for a project chat on a cold start (mirrors
-    /// `initial_recipe_id`). Stock goose persists it to the `project_id`
-    /// column, so no post-creation `session/project/update` is needed.
+    /// Start the fresh session under this Grouse project on a cold start.
+    /// The association is emitted only as a proven `grouse.project` tag;
+    /// legacy Goose `projectId` is never used.
     #[serde(default)]
     pub initial_project_id: Option<String>,
 }
@@ -139,8 +138,8 @@ pub struct SessionSummary {
     /// Server timestamp; the core compares it against its transcript cache.
     pub updated_at: String,
     pub last_message_snippet: Option<String>,
-    /// The session's project, from the reply's `_meta.projectId` (absent for
-    /// un-filed sessions and for roam peer sessions).
+    /// The session's Grouse project, learned from fresh `grouse.project`
+    /// filtered-list claims (absent for unfiled sessions).
     pub project_id: Option<String>,
     /// From the reply's `_meta.messageCount`.
     pub message_count: i64,
@@ -1601,6 +1600,9 @@ struct CoreInner {
     /// Opt-in project memory/instructions. Default OFF so existing Goose projects
     /// keep their legacy behavior until the client explicitly enables the new path.
     projects: std::sync::atomic::AtomicBool,
+    /// The project catalog has been loaded; tag-based grouping may be read even
+    /// when the project memory editor is off.
+    project_tags: std::sync::atomic::AtomicBool,
     /// Every session's transcript store, keyed by display id, with the one
     /// display gate the UI follows. Both transports feed it.
     hub: Arc<crate::session::SessionHub>,
@@ -1886,6 +1888,25 @@ async fn walk_session_list(
     complete.then_some(rows)
 }
 
+fn project_session_ids_blocking(
+    owner: Arc<dyn crate::session::ChatEndpoint>,
+    project_id: String,
+) -> Option<HashSet<String>> {
+    let future = async move {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            crate::session::project_session_ids(owner.as_ref(), &project_id),
+        )
+        .await
+        .ok()
+        .flatten()
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
+        Err(_) => crate::roam::runtime().block_on(future),
+    }
+}
+
 #[uniffi::export]
 impl Core {
     /// Construct the core. The UI supplies its `CacheDir` (CONTRACT §7.4):
@@ -1935,6 +1956,7 @@ impl Core {
                 grouse_tools: std::sync::atomic::AtomicBool::new(true),
                 assistant: std::sync::atomic::AtomicBool::new(true),
                 projects: std::sync::atomic::AtomicBool::new(false),
+                project_tags: std::sync::atomic::AtomicBool::new(false),
                 hub,
                 cache: Arc::new(CacheStore::new(cache_dir)),
                 endpoint_lock: Mutex::new(()),
@@ -2250,22 +2272,25 @@ impl Core {
         if project_id.is_empty() {
             return Vec::new();
         }
-        let mut seen = HashSet::new();
-        let mut ids = Vec::new();
-        let mut append = |session: SessionSummary| {
-            if !session.cached
-                && session.project_id.as_deref() == Some(project_id.as_str())
-                && seen.insert(session.id.clone())
-            {
-                ids.push(session.id);
-            }
-        };
-        for session in self.inner.state.lock().sessions.clone() {
-            append(session);
+        let mut endpoints: Vec<(Arc<dyn crate::session::ChatEndpoint>, Option<String>)> = Vec::new();
+        if let Some(conn) = self.inner.conn.lock().clone() {
+            endpoints.push((conn, None));
         }
         for peer in self.inner.peers.lock().clone() {
-            for session in peer.sessions() {
-                append(session);
+            let label = peer.label().to_string();
+            endpoints.push((peer, Some(label)));
+        }
+        let mut seen = HashSet::new();
+        let mut ids = Vec::new();
+        for (owner, label) in endpoints {
+            let Some(members) = project_session_ids_blocking(owner, project_id.clone()) else {
+                continue;
+            };
+            for member in members {
+                let display = crate::session::display_id(label.as_deref(), &member);
+                if seen.insert(display.clone()) {
+                    ids.push(display);
+                }
             }
         }
         ids
@@ -2961,8 +2986,9 @@ impl Core {
             // entirely rather than sending `session/list` calls with a `_meta.tags`
             // filter the server does not understand.
             let mut modes = serde_json::Map::new();
+            let mut tags_supported = false;
             if goose && !rows.is_empty() {
-                let tags_supported = probe_tag_support(&conn, &rows).await;
+                tags_supported = probe_tag_support(&conn, &rows).await;
                 if core.inner.state.lock().conn_gen != gen || conn.generation() != gen {
                     return;
                 }
@@ -3016,8 +3042,18 @@ impl Core {
                     }
                 }
             }
+            let project_claims = if conn.project_tags() && tags_supported {
+                let all_ids = crate::session::session_ids_from_values(&rows);
+                crate::session::project_tag_claims(&*conn, &all_ids).await
+            } else {
+                crate::session::ProjectTagClaims::new()
+            };
+            if core.inner.state.lock().conn_gen != gen || conn.generation() != gen {
+                return;
+            }
+            let project_tags = crate::session::project_claims_by_session(&project_claims);
             core.on_sessions_reply_for_gen(
-                json!({ "sessions": rows, "modes": modes }),
+                json!({ "sessions": rows, "modes": modes, "projectTags": project_tags }),
                 gen,
                 goose,
             );
@@ -3431,6 +3467,11 @@ impl Core {
             self.inner.cache.clone(),
         );
         peer.set_features(self.features());
+        peer.set_project_tags(
+            self.inner
+                .project_tags
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
         self.inner.peers.lock().push(peer);
     }
 
@@ -3935,6 +3976,18 @@ impl Core {
         self.inner
             .projects
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn note_project_catalog(&self) {
+        self.inner
+            .project_tags
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(conn) = self.inner.conn.lock().clone() {
+            conn.set_project_tags(true);
+        }
+        for peer in self.inner.peers.lock().iter() {
+            peer.set_project_tags(true);
+        }
     }
 
     /// Sub-switch under the master: the assistant stack only (My Day, threads, the Assistant
@@ -5751,6 +5804,15 @@ impl Core {
                 }
             }
         }
+        if let Some(project_tags) = reply.get("projectTags").and_then(Value::as_object) {
+            let claims: HashMap<String, String> = project_tags
+                .iter()
+                .filter_map(|(id, project)| {
+                    Some((id.clone(), project.as_str()?.to_string()))
+                })
+                .collect();
+            crate::session::apply_project_claims(&mut sessions, &claims);
+        }
         for session in &mut sessions {
             // Absence of a proven mode claim is not proof of chat. In particular
             // an ignored filter must never turn every row into a dev chat (or a
@@ -6432,7 +6494,25 @@ impl Core {
             let state = self.inner.state.lock();
             modes_for_rows(&rows, &state.session_modes, goose)
         };
-        self.on_sessions_reply_for_gen(json!({ "sessions": rows, "modes": modes }), gen, goose);
+        let project_claims = if conn.project_tags()
+            && conn
+                .server_capabilities()
+                .is_some_and(|capabilities| capabilities.supports_tags())
+        {
+            let all_ids = crate::session::session_ids_from_values(&rows);
+            crate::session::project_tag_claims(&*conn, &all_ids).await
+        } else {
+            crate::session::ProjectTagClaims::new()
+        };
+        if self.inner.state.lock().conn_gen != gen || conn.generation() != gen {
+            return;
+        }
+        let project_tags = crate::session::project_claims_by_session(&project_claims);
+        self.on_sessions_reply_for_gen(
+            json!({ "sessions": rows, "modes": modes, "projectTags": project_tags }),
+            gen,
+            goose,
+        );
         if self.inner.state.lock().conn_gen != gen {
             return;
         }
@@ -9501,12 +9581,21 @@ mod tests {
             .lock()
             .sessions
             .extend([server_row, cached_row]);
-        assert_eq!(
-            core.project_sessions("alpha".into()),
-            vec!["server-row"],
-            "paint-only directory rows are hints, not server authority"
+        assert!(
+            core.project_sessions("alpha".into()).is_empty(),
+            "without a live endpoint, directory rows cannot authorize fan-out"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_claims_are_the_only_project_authority() {
+        let mut sessions = vec![summary("legacy", "Legacy"), summary("tagged", "Tagged")];
+        sessions[0].project_id = Some("beta".into());
+        let claims = HashMap::from([("tagged".to_string(), "alpha".to_string())]);
+        crate::session::apply_project_claims(&mut sessions, &claims);
+        assert_eq!(sessions[0].project_id, None);
+        assert_eq!(sessions[1].project_id.as_deref(), Some("alpha"));
     }
 
 }

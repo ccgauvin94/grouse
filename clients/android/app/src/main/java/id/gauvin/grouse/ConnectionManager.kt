@@ -2536,9 +2536,11 @@ class ConnectionManager private constructor(context: Context) {
      *  the client maintaining a second roam store; `listSessions` asks the main wire to
      *  refresh its side first and the onSessions event republishes the answer. */
     fun refreshSidebar() {
+        // Load the project catalog first: it enables fresh grouse.project
+        // membership claims for the session list that follows.
+        if (mainCapabilities?.gooseSupport == true) io { unstable.sourcesList("project") }
         core.listSessions()
         coreAllSessions()?.let(::publishSessions)
-        if (mainCapabilities?.gooseSupport == true) io { unstable.sourcesList("project") }
         // Presence for chats that are not on screen (grouse#62, tier 2): a chat running
         // on another device gets its marker from `on_active_run`, which the lists already
         // draw — the core caps the batch, throttles per chat and routes per peer.

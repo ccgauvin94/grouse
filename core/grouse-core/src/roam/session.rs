@@ -671,7 +671,14 @@ impl RoamPeer {
                         )
                     };
                 self.inner.lock().server_capabilities = Some(capabilities);
-                self.apply_sessions_with_modes(&list, &modes, tags_supported, modes_complete);
+                let project_claims = crate::roam::peer_project_claims(self, &list).await;
+                self.apply_sessions_with_modes_and_projects(
+                    &list,
+                    &modes,
+                    tags_supported,
+                    modes_complete,
+                    &project_claims,
+                );
             }
         }
         Ok(())
@@ -755,12 +762,30 @@ impl RoamPeer {
     /// mode, for the sessions that are NOT plain chats. `modes_complete` is true
     /// only when every non-default filtered walk succeeded; otherwise unclaimed
     /// rows remain unknown instead of being relabelled chat.
+    #[cfg(test)]
     pub(crate) fn apply_sessions_with_modes(
         &self,
         list: &ListSessionsResponse,
         modes: &HashMap<String, String>,
         tags_supported: bool,
         modes_complete: bool,
+    ) {
+        self.apply_sessions_with_modes_and_projects(
+            list,
+            modes,
+            tags_supported,
+            modes_complete,
+            &HashMap::new(),
+        );
+    }
+
+    pub(crate) fn apply_sessions_with_modes_and_projects(
+        &self,
+        list: &ListSessionsResponse,
+        modes: &HashMap<String, String>,
+        tags_supported: bool,
+        modes_complete: bool,
+        project_claims: &HashMap<String, String>,
     ) {
         let goose = self
             .inner
@@ -795,6 +820,18 @@ impl RoamPeer {
                 Some(summary)
             })
             .collect();
+        let display_claims: HashMap<String, String> = project_claims
+            .iter()
+            .map(|(raw, project)| {
+                let display = if raw.starts_with(&format!("roam:{}:", self.label)) {
+                    raw.clone()
+                } else {
+                    format!("roam:{}:{raw}", self.label)
+                };
+                (display, project.clone())
+            })
+            .collect();
+        crate::session::apply_project_claims(&mut sessions, &display_claims);
         {
             let mut inner = self.inner.lock();
             // A session the server USED to list but no longer does was

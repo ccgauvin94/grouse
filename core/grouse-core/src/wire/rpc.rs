@@ -72,6 +72,12 @@ impl RpcConn for Conn {
         Conn::supports_goose(self)
     }
 
+    fn supports_tags(&self) -> bool {
+        self
+            .server_capabilities()
+            .is_some_and(|capabilities| capabilities.supports_tags())
+    }
+
     fn is_ready(&self) -> bool {
         Conn::is_ready(self)
     }
