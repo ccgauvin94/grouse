@@ -492,6 +492,10 @@ impl crate::session::ChatEndpoint for RoamPeer {
         matches!(self.status(), ConnectionStatus::Ready)
     }
 
+    fn is_closing(&self) -> bool {
+        self.inner.lock().closing
+    }
+
     fn supports_load_session(&self) -> bool {
         self.server_capabilities()
             .is_some_and(|caps| caps.load_session)

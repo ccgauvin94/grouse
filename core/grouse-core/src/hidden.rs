@@ -186,6 +186,28 @@ impl Core {
         })
     }
 
+    const FILE_ENDPOINT_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// File host sessions need a live Goose endpoint, but a Roam peer can be in
+    /// `Syncing` while a replay is catching up. Wait for that short transition
+    /// instead of misreporting it as a missing capability. Plain ACP and an
+    /// explicitly closed endpoint still fail without waiting or sending an RPC.
+    async fn wait_for_file_endpoint(
+        owner: &Arc<dyn crate::session::ChatEndpoint>,
+    ) -> Result<(), String> {
+        if !owner.supports_goose() {
+            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+        }
+        let deadline = tokio::time::Instant::now() + Self::FILE_ENDPOINT_READY_TIMEOUT;
+        while !owner.is_ready() {
+            if owner.is_closing() || tokio::time::Instant::now() >= deadline {
+                return Err("grouse-tools endpoint is not ready; retry the file operation".to_string());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Ok(())
+    }
+
     /// The hidden session a file fetch runs on for `owner`'s endpoint.
     ///
     /// Like the My Day task session, this is hidden and in auto mode because
@@ -205,9 +227,9 @@ impl Core {
             .inner
             .hidden_generation
             .load(std::sync::atomic::Ordering::SeqCst);
-        if !owner.is_ready() || !owner.supports_goose() {
+        if let Err(error) = Self::wait_for_file_endpoint(owner).await {
             self.inner.file_sessions.lock().remove(&key);
-            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+            return Err(error);
         }
         // Resolve the target cwd BEFORE consulting the cache. A host created
         // for an older cwd is not reusable merely because the session id and
@@ -433,9 +455,7 @@ impl Core {
         if !self.grouse_tools_wanted() {
             return Err("grouse-tools is disabled in Grouse settings".to_string());
         }
-        if !owner.is_ready() || !owner.supports_goose() {
-            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
-        }
+        Self::wait_for_file_endpoint(owner).await?;
         let host_key = file_host_key(owner.as_ref(), target);
         let drop_wire = || {
             self.inner.file_sessions.lock().remove(&host_key);
@@ -501,9 +521,9 @@ impl Core {
             .owner_for(display)
             .ok_or_else(|| "no connection for that chat".to_string())?;
         let host_key = file_host_key(owner.as_ref(), display);
-        if !owner.is_ready() || !owner.supports_goose() {
+        if let Err(error) = Self::wait_for_file_endpoint(&owner).await {
             self.inner.file_sessions.lock().remove(&host_key);
-            return Err("grouse-tools requires a Goose-compatible endpoint".to_string());
+            return Err(error);
         }
         // Deterministic calls run on the endpoint's hidden session, not the chat's
         // (see `file_wire`): the chat may be in approve mode, which refuses them.
@@ -2147,6 +2167,7 @@ rules, cwd={cwd}",
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn canonical_extension_entry() -> Value {
         json!({
@@ -2208,6 +2229,64 @@ mod tests {
             .block_on(core.file_wire(&owner, "s1"))
             .expect_err("a plain endpoint must refuse the hidden host");
         assert!(error.contains("Goose-compatible endpoint"), "{error}");
+    }
+
+    #[test]
+    fn file_endpoint_waits_for_sync_to_finish() {
+        struct SyncEndpoint {
+            ready: AtomicBool,
+        }
+
+        impl crate::session::ChatEndpoint for SyncEndpoint {
+            fn request(
+                &self,
+                method: &str,
+                _params: Value,
+            ) -> futures::future::BoxFuture<'static, Result<Value, crate::spine::AcpError>> {
+                panic!("readiness wait must not send RPC {method}")
+            }
+
+            fn notify(
+                &self,
+                _method: &str,
+                _params: Value,
+            ) -> Result<(), crate::spine::AcpError> {
+                Ok(())
+            }
+
+            fn wire_id(&self, display: &str) -> String {
+                display.to_string()
+            }
+
+            fn accepts_prompt(&self) -> bool {
+                true
+            }
+
+            fn label(&self) -> Option<String> {
+                None
+            }
+
+            fn supports_goose(&self) -> bool {
+                true
+            }
+
+            fn is_ready(&self) -> bool {
+                self.ready.load(Ordering::SeqCst)
+            }
+        }
+
+        let endpoint = Arc::new(SyncEndpoint {
+            ready: AtomicBool::new(false),
+        });
+        let owner: Arc<dyn crate::session::ChatEndpoint> = endpoint.clone();
+        let ready = endpoint.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            ready.ready.store(true, Ordering::SeqCst);
+        });
+        crate::roam::runtime()
+            .block_on(Core::wait_for_file_endpoint(&owner))
+            .expect("a syncing Goose peer becomes ready instead of failing the fetch");
     }
 
     #[test]
